@@ -10,7 +10,11 @@ namespace Medinilla.Core.Events;
 /// </summary>
 public sealed class BootupEventMapper
 {
-    public BootupEvent Map(Guid accountId, string chargerId, BootNotificationRequest request)
+    public BootupEvent Map(
+        Guid accountId,
+        string chargerId,
+        BootNotificationRequest request,
+        DateTime timestampUtc)
     {
         var @event = new BootupEvent
         {
@@ -19,6 +23,7 @@ public sealed class BootupEventMapper
             BootReason = request.Reason.ToString(),
             VendorName = request.ChargingStation.VendorName ?? string.Empty,
             Model = request.ChargingStation.Model ?? string.Empty,
+            Timestamp = Timestamp.FromDateTime(timestampUtc),
         };
 
         if (!string.IsNullOrWhiteSpace(request.ChargingStation.SerialNumber))
@@ -51,7 +56,7 @@ public sealed class StatusNotificationEventMapper
             EvseId = snapshot.EvseId,
             ConnectorId = snapshot.ConnectorId,
             ConnectorStatus = snapshot.ConnectorStatus,
-            StatusTimestamp = Timestamp.FromDateTime(snapshot.StatusTimestampUtc),
+            Timestamp = Timestamp.FromDateTime(snapshot.StatusTimestampUtc),
         };
     }
 }
@@ -69,6 +74,7 @@ public sealed class TransactionLifecycleEventMapper
             ChargerId = snapshot.ChargerId,
             AccountId = snapshot.AccountId.ToString("D"),
             TransactionId = snapshot.TransactionId,
+            Timestamp = Timestamp.FromDateTime(snapshot.TimestampUtc),
         };
 
         if (snapshot.ConsumptionWh.HasValue)
@@ -92,6 +98,7 @@ public sealed class ChargerRegistrationCompletedEventMapper
         {
             ChargerId = snapshot.ChargerId,
             AccountId = snapshot.AccountId.ToString("D"),
+            Timestamp = Timestamp.FromDateTime(snapshot.TimestampUtc),
         };
 
         foreach (var connector in snapshot.Connectors

@@ -1,5 +1,7 @@
 syntax = "proto3";
 
+import "google/protobuf/timestamp.proto";
+
 option csharp_namespace = "Medinilla.Core.SharedContracts.Events";
 
 message TransactionLifecycleEvent {
@@ -7,4 +9,5 @@ message TransactionLifecycleEvent {
   string transaction_id = 2;
   optional double consumption_wh = 3;
   string account_id = 4;
+  google.protobuf.Timestamp timestamp = 5;
 }

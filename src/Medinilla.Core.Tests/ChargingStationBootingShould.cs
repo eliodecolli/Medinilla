@@ -86,6 +86,9 @@ public class ChargingStationBootingShould
         Assert.Equal("PowerUp", payload.BootReason);
         Assert.Equal("Vendor", payload.VendorName);
         Assert.Equal("Model", payload.Model);
+        var stored = context.Set<DbChargingStation>().Single();
+        Assert.NotNull(stored.ModifiedAt);
+        Assert.Equal(stored.ModifiedAt.Value, payload.Timestamp.ToDateTime());
     }
 
     [Fact]

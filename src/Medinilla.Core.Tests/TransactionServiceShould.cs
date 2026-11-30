@@ -743,6 +743,7 @@ public class TransactionServiceShould : IDisposable
                 Assert.Equal("transaction-1", payload.TransactionId);
                 Assert.Equal(station.AccountId.ToString("D"), payload.AccountId);
                 Assert.False(payload.HasConsumptionWh);
+                Assert.Equal(EventTimestamp, payload.Timestamp.ToDateTime());
             },
             ended =>
             {
@@ -751,6 +752,7 @@ public class TransactionServiceShould : IDisposable
                 Assert.Equal("transaction-1", payload.TransactionId);
                 Assert.True(payload.HasConsumptionWh);
                 Assert.Equal(12.5, payload.ConsumptionWh);
+                Assert.Equal(EventTimestamp, payload.Timestamp.ToDateTime());
             });
     }
 

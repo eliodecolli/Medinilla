@@ -99,6 +99,7 @@ public class ChargingStationBooting(
     {
         var bootStatus = BootupResult.Ok;
         Guid accountId;
+        DateTime bootTimestampUtc;
         try
         {
             var chargingStation = await context.GetChargingStation(clientIdentifier);
@@ -113,6 +114,7 @@ public class ChargingStationBooting(
 
             chargingStation.ModifiedAt = DateTime.UtcNow;
             await context.SaveChangesAsync();
+            bootTimestampUtc = chargingStation.ModifiedAt.Value;
         }
         catch (AggregateRootNotFoundException)
         {
@@ -130,12 +132,15 @@ public class ChargingStationBooting(
             entity.AccountId = account!.Id;
             entity.Account = account;
             accountId = entity.AccountId;
-            entity.CreatedAt = DateTime.UtcNow;
+            var bootedAt = DateTime.UtcNow;
+            entity.CreatedAt = bootedAt;
+            entity.ModifiedAt = bootedAt;
             entity.LatestBootNotificationReason = GetBootupReason(request);
             entity.Booted = true;
 
             await TryBootstrapChargingStatation(entity);
             await context.SaveChangesAsync();
+            bootTimestampUtc = entity.ModifiedAt.Value;
 
             bootStatus = BootupResult.FirstBoot;
         }
@@ -144,7 +149,7 @@ public class ChargingStationBooting(
         await eventEmitter.TryEmitAsync(
             WebhookEventTypes.ChargerBootup,
             completedAtUtc,
-            () => bootupEventMapper.Map(accountId, clientIdentifier, request));
+            () => bootupEventMapper.Map(accountId, clientIdentifier, request, bootTimestampUtc));
 
         return bootStatus;
     }

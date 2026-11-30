@@ -20,7 +20,8 @@ public sealed record TransactionLifecycleSnapshot(
     string ChargerId,
     Guid AccountId,
     string TransactionId,
-    decimal? ConsumptionWh);
+    decimal? ConsumptionWh,
+    DateTime TimestampUtc);
 
 /// <summary>
 /// Fully materialized registration inventory snapshot prepared from the charger's stored
@@ -29,7 +30,8 @@ public sealed record TransactionLifecycleSnapshot(
 public sealed record ChargerRegistrationSnapshot(
     string ChargerId,
     Guid AccountId,
-    IReadOnlyList<RegisteredConnectorSnapshot> Connectors);
+    IReadOnlyList<RegisteredConnectorSnapshot> Connectors,
+    DateTime TimestampUtc);
 
 public sealed record RegisteredConnectorSnapshot(
     int EvseId,

@@ -289,7 +289,8 @@ public class TransactionService(
                 clientIdentifier,
                 chargingStation.AccountId,
                 request.TransactionInfo.TransactionId,
-                lifecycleConsumptionWh);
+                lifecycleConsumptionWh,
+                @event.Timestamp);
 
             var completedAtUtc = DateTimeOffset.UtcNow;
             await eventEmitter.TryEmitAsync(

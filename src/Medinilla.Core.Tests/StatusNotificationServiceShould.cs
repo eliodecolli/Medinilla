@@ -64,7 +64,7 @@ public class StatusNotificationServiceShould : IDisposable
             Assert.Equal(2, payload.EvseId);
             Assert.Equal(1, payload.ConnectorId);
             Assert.Equal("Available", payload.ConnectorStatus);
-            Assert.Equal(ReportedAt, payload.StatusTimestamp.ToDateTime());
+            Assert.Equal(ReportedAt, payload.Timestamp.ToDateTime());
         });
         Assert.Single(_context.Set<EvseConnector>());
     }

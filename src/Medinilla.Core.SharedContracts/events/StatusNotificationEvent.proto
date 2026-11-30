@@ -9,6 +9,6 @@ message StatusNotificationEvent {
   int32 evse_id = 2;
   int32 connector_id = 3;
   string connector_status = 4;
-  google.protobuf.Timestamp status_timestamp = 5;
+  google.protobuf.Timestamp timestamp = 5;
   string account_id = 6;
 }
