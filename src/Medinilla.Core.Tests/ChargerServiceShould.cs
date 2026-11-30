@@ -1,0 +1,129 @@
+using Medinilla.Core.v1.Exceptions;
+using Medinilla.Core.v1.Services;
+using Medinilla.DataAccess.Exceptions;
+using Medinilla.DataAccess.Relational;
+using Medinilla.DataAccess.Relational.Models;
+using Medinilla.DataAccess.Relational.Models.Authorization;
+using Medinilla.DataAccess.Relational.Models.ChargerConfig;
+using Medinilla.DataTypes.Contracts.Constants;
+using Microsoft.EntityFrameworkCore;
+
+namespace Medinilla.Core.Tests;
+
+public class ChargerServiceShould : IDisposable
+{
+    private static readonly Guid AccountId =
+        Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    private static readonly DateTime CreatedAt =
+        new(2026, 11, 14, 10, 30, 0, DateTimeKind.Utc);
+
+    private static readonly DateTime ModifiedAt = CreatedAt.AddMinutes(5);
+
+    private readonly TestDbContext _context;
+
+    public ChargerServiceShould()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        _context = new TestDbContext(options);
+    }
+
+    [Fact]
+    public async Task ReturnAMaterializedReadModelWithTheReportedConnectorType()
+    {
+        await SeedCharger("station-1", "CCS2");
+        var service = new ChargerService(_context);
+
+        var charger = await service.GetByClientIdentifier("station-1");
+
+        Assert.Equal("station-1", charger.ClientIdentifier);
+        Assert.Equal("Model", charger.Model);
+        Assert.Equal(AccountId, charger.AccountId);
+        var connector = Assert.Single(charger.Connectors);
+        Assert.Equal(1, connector.EvseId);
+        Assert.Equal("CCS2", connector.ConnectorType);
+        Assert.Equal(ModifiedAt, connector.ModifiedAt);
+    }
+
+    [Fact]
+    public async Task TranslateAMissingChargerIntoChargerNotFoundException()
+    {
+        var service = new ChargerService(_context);
+
+        var exception = await Assert.ThrowsAsync<ChargerNotFoundException>(
+            () => service.GetByClientIdentifier("missing-station"));
+
+        Assert.Equal("missing-station", exception.ClientIdentifier);
+        Assert.IsType<AggregateRootNotFoundException>(exception.InnerException);
+    }
+
+    [Fact]
+    public async Task ListChargersAsReadModelsOrderedByClientIdentifier()
+    {
+        await SeedCharger("station-b", "CCS2");
+        await SeedCharger("station-a", "Type2");
+        var service = new ChargerService(_context);
+
+        var chargers = await service.ListPaged(0, 50);
+
+        Assert.Equal(["station-a", "station-b"], chargers.Select(c => c.ClientIdentifier));
+        Assert.Equal("Type2", Assert.Single(chargers[0].Connectors).ConnectorType);
+    }
+
+    public void Dispose() => _context.Dispose();
+
+    private async Task SeedCharger(string clientIdentifier, string connectorType)
+    {
+        var station = new ChargingStation
+        {
+            Id = Guid.NewGuid(),
+            AccountId = AccountId,
+            ClientIdentifier = clientIdentifier,
+            Model = "Model",
+            Vendor = "Vendor",
+            LatestBootNotificationReason = "PowerUp",
+            Booted = true,
+            Alias = "Alias",
+            Location = "Location",
+            CreatedAt = CreatedAt,
+        };
+        var connector = new EvseConnector
+        {
+            EvseId = 1,
+            ConnectorId = 1,
+            ConnectorStatus = "Available",
+            ModifiedAt = ModifiedAt,
+        };
+        var component = new ChargerComponent
+        {
+            ClientIdentifier = clientIdentifier,
+            ComponentName = Ocpp201ComponentNames.Connector,
+            ChargingStation = station,
+            ComponentVariables = new List<ComponentVariable>(),
+        };
+        component.ComponentVariables.Add(new ComponentVariable
+        {
+            Name = "ConnectorType",
+            Value = connectorType,
+            Component = component,
+        });
+        connector.Components.Add(component);
+        station.EvseConnectors.Add(connector);
+
+        _context.Add(station);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+    }
+
+    private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
+        : MedinillaOcppDbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<AuthorizationDetails>().Ignore(details => details.AuthBlob);
+        }
+    }
+}

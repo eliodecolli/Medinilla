@@ -1,7 +1,9 @@
 using Grpc.Core;
+using Medinilla.Core.Contracts;
 using Medinilla.Core.gRPC.Query;
 using Medinilla.Core.Interfaces.Services;
 using Medinilla.Core.Service.Communication.Mapping;
+using Medinilla.Core.v1.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -21,8 +23,12 @@ internal sealed class MedinillaQueryGrpc(
         using var scope = serviceProvider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerService>();
 
-        var cs = await service.GetByClientIdentifier(request.ClientIdentifier);
-        if (cs is null)
+        ChargerReadModel charger;
+        try
+        {
+            charger = await service.GetByClientIdentifier(request.ClientIdentifier);
+        }
+        catch (ChargerNotFoundException)
         {
             throw new RpcException(new Status(StatusCode.NotFound, $"Charger not found: {request.ClientIdentifier}"));
         }
@@ -31,7 +37,7 @@ internal sealed class MedinillaQueryGrpc(
 
         return new GetChargerResponse
         {
-            Charger = MedinillaMapping.MapCharger(cs),
+            Charger = MedinillaMapping.MapCharger(charger),
         };
     }
 

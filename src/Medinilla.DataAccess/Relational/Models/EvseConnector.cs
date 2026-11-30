@@ -18,5 +18,5 @@ public class EvseConnector
 
     public virtual ChargingStation ChargingStation { get; set; }
     
-    public virtual IEnumerable<ChargerComponent>? Components { get; set; }
+    public virtual ICollection<ChargerComponent> Components { get; set; } = new List<ChargerComponent>();
 }

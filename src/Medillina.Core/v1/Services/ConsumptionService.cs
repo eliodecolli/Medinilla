@@ -50,6 +50,11 @@ public class ConsumptionService : IConsumptionService
             return null;
         }
 
-        return current.Value - begin.Value;
+        // Some chargers reset their session register to zero after reporting the
+        // begin reading, so a lower end value means the counter restarted rather
+        // than negative consumption. The end reading is then the energy delivered.
+        return current.Value < begin.Value
+            ? current.Value
+            : current.Value - begin.Value;
     }
 }

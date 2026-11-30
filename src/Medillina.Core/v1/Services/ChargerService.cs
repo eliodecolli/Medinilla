@@ -1,20 +1,36 @@
+using Medinilla.Core.Contracts;
 using Medinilla.Core.Interfaces.Services;
+using Medinilla.Core.v1.Exceptions;
+using Medinilla.DataAccess.Exceptions;
 using Medinilla.DataAccess.Relational;
 using Medinilla.DataAccess.Relational.Models;
-using Medinilla.DataAccess.Relational.UnitOfWork;
+using Medinilla.DataAccess.Relational.Models.ChargerConfig;
+using Medinilla.DataTypes.Contracts.Constants;
 using Microsoft.EntityFrameworkCore;
 
 namespace Medinilla.Core.v1.Services;
 
 public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerService
 {
-    
-    public async Task<ChargingStation> GetByClientIdentifier(string clientIdentifier)
+    private const string ConnectorTypeVariableName = "ConnectorType";
+
+    public async Task<ChargerReadModel> GetByClientIdentifier(string clientIdentifier)
     {
-        return await context.GetChargingStation(clientIdentifier);
+        try
+        {
+            var station = await context.GetChargingStation(
+                clientIdentifier,
+                query => WithConnectorDetails(query));
+
+            return MapToReadModel(station);
+        }
+        catch (AggregateRootNotFoundException exception)
+        {
+            throw new ChargerNotFoundException(clientIdentifier, exception);
+        }
     }
 
-    public async Task<IReadOnlyList<ChargingStation>> ListPaged(int offset, int limit)
+    public async Task<IReadOnlyList<ChargerReadModel>> ListPaged(int offset, int limit)
     {
         const int defaultLimit = 50;
         const int maxLimit = 200;
@@ -22,11 +38,46 @@ public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerSer
         var safeOffset = Math.Max(offset, 0);
         var safeLimit = limit <= 0 ? defaultLimit : Math.Min(limit, maxLimit);
 
-        return await context.Set<ChargingStation>()
-            .Include(c => c.EvseConnectors)
+        var stations = await WithConnectorDetails(context.Set<ChargingStation>())
             .OrderBy(c => c.ClientIdentifier)
             .Skip(safeOffset)
             .Take(safeLimit)
             .ToListAsync();
+
+        return stations.Select(MapToReadModel).ToList();
     }
+
+    private static IQueryable<ChargingStation> WithConnectorDetails(IQueryable<ChargingStation> query) =>
+        query
+            .Include(c => c.EvseConnectors)
+            .ThenInclude(connector => connector.Components)
+            .ThenInclude(component => component.ComponentVariables);
+
+    private static ChargerReadModel MapToReadModel(ChargingStation station) => new(
+        station.ClientIdentifier,
+        station.Vendor,
+        station.Model,
+        station.Booted,
+        station.LatestBootNotificationReason,
+        station.CreatedAt,
+        station.ModifiedAt,
+        station.AccountId,
+        station.Alias,
+        station.Location,
+        station.EvseConnectors
+            .Select(connector => new ConnectorReadModel(
+                connector.EvseId,
+                connector.ConnectorId,
+                connector.ConnectorStatus,
+                ResolveConnectorType(connector),
+                connector.ModifiedAt))
+            .ToList());
+
+    private static string? ResolveConnectorType(EvseConnector connector) =>
+        connector.Components
+            .Where(component => component.ComponentName == Ocpp201ComponentNames.Connector)
+            .SelectMany(component => component.ComponentVariables ?? Enumerable.Empty<ComponentVariable>())
+            .Where(variable => variable.Name == ConnectorTypeVariableName && !string.IsNullOrWhiteSpace(variable.Value))
+            .Select(variable => variable.Value)
+            .FirstOrDefault();
 }

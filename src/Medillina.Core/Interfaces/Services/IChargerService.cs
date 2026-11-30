@@ -1,10 +1,10 @@
-using Medinilla.DataAccess.Relational.Models;
+using Medinilla.Core.Contracts;
 
 namespace Medinilla.Core.Interfaces.Services;
 
 public interface IChargerService
 {
-    Task<ChargingStation> GetByClientIdentifier(string clientIdentifier);
+    Task<ChargerReadModel> GetByClientIdentifier(string clientIdentifier);
 
-    Task<IReadOnlyList<ChargingStation>> ListPaged(int offset, int limit);
+    Task<IReadOnlyList<ChargerReadModel>> ListPaged(int offset, int limit);
 }
