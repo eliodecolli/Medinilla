@@ -43,13 +43,18 @@ internal sealed class MedinillaQueryGrpc(
 
     public override async Task<ListChargersResponse> ListChargers(ListChargersRequest request, ServerCallContext context)
     {
+        if (!Guid.TryParse(request.AccountId, out var accountId) || accountId == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "account_id must be a valid, non-empty GUID"));
+        }
+
         using var scope = serviceProvider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerService>();
 
-        var chargers = await service.ListPaged(request.Offset, request.Limit);
+        var chargers = await service.ListPaged(request.Offset, request.Limit, accountId);
 
-        log.LogInformation("Query ListChargers offset={o} limit={l} returned={n}",
-            request.Offset, request.Limit, chargers.Count);
+        log.LogInformation("Query ListChargers account={a} offset={o} limit={l} returned={n}",
+            accountId, request.Offset, request.Limit, chargers.Count);
 
         var response = new ListChargersResponse();
         response.Chargers.AddRange(chargers.Select(MedinillaMapping.MapCharger));

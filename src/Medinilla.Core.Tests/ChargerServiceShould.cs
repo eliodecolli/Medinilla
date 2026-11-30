@@ -66,20 +66,33 @@ public class ChargerServiceShould : IDisposable
         await SeedCharger("station-a", "Type2");
         var service = new ChargerService(_context);
 
-        var chargers = await service.ListPaged(0, 50);
+        var chargers = await service.ListPaged(0, 50, AccountId);
 
         Assert.Equal(["station-a", "station-b"], chargers.Select(c => c.ClientIdentifier));
         Assert.Equal("Type2", Assert.Single(chargers[0].Connectors).ConnectorType);
     }
 
+    [Fact]
+    public async Task ListOnlyChargersBelongingToTheRequestedAccount()
+    {
+        var otherAccountId = Guid.NewGuid();
+        await SeedCharger("station-a", "CCS2");
+        await SeedCharger("station-other", "CCS2", otherAccountId);
+        var service = new ChargerService(_context);
+
+        var chargers = await service.ListPaged(0, 50, otherAccountId);
+
+        Assert.Equal(["station-other"], chargers.Select(c => c.ClientIdentifier));
+    }
+
     public void Dispose() => _context.Dispose();
 
-    private async Task SeedCharger(string clientIdentifier, string connectorType)
+    private async Task SeedCharger(string clientIdentifier, string connectorType, Guid? accountId = null)
     {
         var station = new ChargingStation
         {
             Id = Guid.NewGuid(),
-            AccountId = AccountId,
+            AccountId = accountId ?? AccountId,
             ClientIdentifier = clientIdentifier,
             Model = "Model",
             Vendor = "Vendor",

@@ -30,7 +30,7 @@ public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerSer
         }
     }
 
-    public async Task<IReadOnlyList<ChargerReadModel>> ListPaged(int offset, int limit)
+    public async Task<IReadOnlyList<ChargerReadModel>> ListPaged(int offset, int limit, Guid accountId)
     {
         const int defaultLimit = 50;
         const int maxLimit = 200;
@@ -39,6 +39,7 @@ public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerSer
         var safeLimit = limit <= 0 ? defaultLimit : Math.Min(limit, maxLimit);
 
         var stations = await WithConnectorDetails(context.Set<ChargingStation>())
+            .Where(c => c.AccountId == accountId)
             .OrderBy(c => c.ClientIdentifier)
             .Skip(safeOffset)
             .Take(safeLimit)
