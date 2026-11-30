@@ -1,6 +1,6 @@
 ---
 name: webhook-event-generator
-description: Add or change a Medinilla webhook event end-to-end. Use when adding a new `EventType`, protobuf payload, completion snapshot, pure mapper, service-owned emission point, or when changing the data carried by existing webhook events. Covers producer ownership, account scoping, N+1 avoidance, failure isolation, tests, and consumer documentation.
+description: Add or change a Medinilla webhook event end-to-end. Use when adding a new `EventType`, protobuf payload, completion snapshot, pure mapper, service-owned emission point, or when changing the data carried by existing webhook events, including payload timestamps. Covers producer ownership, payload resource timestamps versus the envelope timestamp, account scoping, N+1 avoidance, failure isolation, tests, and consumer documentation.
 ---
 
 # Webhook Event Generator
@@ -18,7 +18,7 @@ is not a copy of an OCPP message and is not emitted from the transport layer.
 OCPP action (protocol adapter)
     -> owning application service processing entry point
         -> validate / resolve state / persist / commit
-        -> capture completion time + materialized snapshot
+        -> capture envelope completion time, resource timestamp, and materialized snapshot
         -> pure mapper
         -> IApplicationEventEmitter
             -> MedinillaHttpEvent protobuf wrapper
@@ -43,12 +43,12 @@ Ownership rules:
 
 Current producers:
 
-| Event type | Payload | Owner |
-|---|---|---|
-| `charger.bootup` | `BootupEvent` | `ChargingStationBooting` |
-| `connector.status` | `StatusNotificationEvent` | `StatusNotificationService` |
-| `transaction.started` / `transaction.ended` | `TransactionLifecycleEvent` | `TransactionService` |
-| `charger.registration.completed` | `ChargerRegistrationCompletedEvent` | `ChargerConfigService` |
+| Event type | Payload | Owner | Payload timestamp source |
+|---|---|---|---|
+| `charger.bootup` | `BootupEvent` | `ChargingStationBooting` | Persisted `ChargingStation.ModifiedAt` after boot |
+| `connector.status` | `StatusNotificationEvent` | `StatusNotificationService` | OCPP-reported status time, else Medinilla receipt time |
+| `transaction.started` / `transaction.ended` | `TransactionLifecycleEvent` | `TransactionService` | OCPP `TransactionEventRequest.timestamp` |
+| `charger.registration.completed` | `ChargerRegistrationCompletedEvent` | `ChargerConfigService` | Operation-completion time; OCPP defines none |
 
 Do not add a new event for something the existing events already represent. Extend the
 existing payload only when the new data belongs to the same milestone.
@@ -68,8 +68,15 @@ Answer these before editing files:
    `transaction.ended`. It is a consumer-facing contract.
 5. **What is the payload?**
    Include only fields consumers need. Include required identity fields
-   (`charger_id`, `account_id`) and operation-specific values.
-6. **What must not emit?**
+   (`charger_id`, `account_id`), the resource-change timestamp, and operation-specific
+   values.
+6. **What timestamp describes the resource change?**
+   Every payload carries a `google.protobuf.Timestamp timestamp` for the change it
+   describes. It is not the wrapper's `event_timestamp`. Check the OCPP 2.0.1
+   specification for the relevant message and use case before deciding: OCPP may define
+   the timestamp to use. If it does not, choose the appropriate business timestamp:
+   a resource-specific change time or the operation-completion time. See section 4.
+7. **What must not emit?**
    Failures, rejected operations, duplicates/replays, intermediate updates, and operations
    that did not persist.
 
@@ -100,22 +107,39 @@ Create `events/<Name>.proto`:
 ```proto
 syntax = "proto3";
 
+import "google/protobuf/timestamp.proto";
+
 option csharp_namespace = "Medinilla.Core.SharedContracts.Events";
 
 message <Name> {
   string charger_id = 1;
   string account_id = 2;
-  // Event-specific fields.
+  google.protobuf.Timestamp timestamp = 3;
+  // Event-specific fields. Use the next unused field numbers.
 }
 ```
 
-If the payload carries a timestamp, use protobuf's well-known timestamp:
+Every event payload MUST carry exactly one `google.protobuf.Timestamp timestamp` field
+describing the resource change. Map it with `Timestamp.FromDateTime(utcValue)`.
 
-```proto
-import "google/protobuf/timestamp.proto";
-```
+The payload timestamp is **not** `MedinillaHttpEvent.event_timestamp`. The envelope keeps
+its existing processing-completion meaning; consumers order resource updates by the
+payload timestamp, not by the envelope. Do not derive one from the other.
 
-Then map it with `Timestamp.FromDateTime(utcValue)`.
+Before choosing the payload timestamp source, consult the OCPP 2.0.1 specification for
+the relevant request, response, and use case. OCPP may already define the timestamp you
+should use; do not replace an OCPP-defined time with a locally generated one. If OCPP
+defines no timestamp for the milestone, choose the most meaningful business timestamp
+available.
+
+| Change represented | Timestamp source |
+|---|---|
+| Persisted resource state | The resource-specific timestamp that represents the change, when the model defines one (e.g. `ChargingStation.ModifiedAt` for boot, `EvseConnector.ModifiedAt` for connector status); otherwise the operation-completion time or another explicit domain timestamp |
+| OCPP event that defines a time | The OCPP-reported timestamp, normalized to UTC; use receipt time only when the charger omitted it |
+| Milestone with no OCPP-defined timestamp | The time the business operation completed, captured by the owning service |
+
+If a payload already has a timestamp field with this meaning, rename it to `timestamp` and
+keep its field number. Do not add a second timestamp to the same payload.
 
 Contract rules:
 
@@ -156,12 +180,14 @@ queries.
 public sealed record <Name>Snapshot(
     string ChargerId,
     Guid AccountId,
+    DateTime TimestampUtc,
     // Event-specific materialized values.
 );
 ```
 
-Use primitives, enums, and simple immutable collections. If a value is optional and not
-already available from processing, omit it rather than adding an enrichment query.
+Use primitives, enums, and simple immutable collections. `TimestampUtc` is the payload's
+resource-change timestamp, materialized by the owning service. If a value is optional and
+not already available from processing, omit it rather than adding an enrichment query.
 
 ## 7. Pure mapper
 
@@ -176,6 +202,7 @@ public sealed class <Name>EventMapper
         {
             ChargerId = snapshot.ChargerId,
             AccountId = snapshot.AccountId.ToString("D"),
+            Timestamp = Timestamp.FromDateTime(snapshot.TimestampUtc),
             // Copy event-specific values.
         };
     }
@@ -188,6 +215,8 @@ Mapper rules:
 - No `DbContext`, repository, unit of work, HTTP client, Redis, logger, or service
   dependency.
 - No clock reads. All timestamps come from the snapshot.
+- Do not choose the timestamp source in the mapper. The service materializes the correct
+  resource-change instant and the mapper only converts it to protobuf.
 - No database queries, lazy loading, or `IQueryable` enumeration.
 - No tracked entities. The caller passes primitives/snapshots only.
 - Preserve optional-field absence with protobuf presence; do not fabricate values.
@@ -208,12 +237,17 @@ Emit from the owning service at the successful completion point.
 ```csharp
 await context.SaveChangesAsync();
 
+// Payload timestamp: choose the source from section 4.
+var resourceTimestampUtc = chargingStation.ModifiedAt!.Value; // example: persisted resource
+
 var snapshot = new <Name>Snapshot(
     clientIdentifier,
     chargingStation.AccountId,
+    resourceTimestampUtc,
     // Values already used by the operation.
 );
 
+// Envelope timestamp: processing-completion time, independent of the payload timestamp.
 var completedAtUtc = DateTimeOffset.UtcNow;
 await eventEmitter.TryEmitAsync(
     WebhookEventTypes.<ConstantName>,
@@ -224,7 +258,12 @@ await eventEmitter.TryEmitAsync(
 Rules:
 
 - Emit **after** the operation's commit.
-- Capture `completedAtUtc` immediately after the commit, not after optional queries.
+- Capture `completedAtUtc` immediately after the commit, not after optional queries. It is
+  for the `MedinillaHttpEvent` wrapper only.
+- Materialize the payload's resource timestamp from its defined source. Do not substitute
+  `completedAtUtc` when a persisted or OCPP-reported timestamp exists.
+- For a persisted resource, read its timestamp after the commit rather than inventing one
+  with a second clock read.
 - Keep mapper invocation inside the synchronous payload factory.
 - Await publication. Do not use `Task.Run`, fire-and-forget, or request-scoped work after
   the scope ends.
@@ -280,7 +319,8 @@ Recommended minimum coverage:
 
 | Scenario | Why | Decision |
 |---|---|---|
-| Mapper transforms the snapshot, including `account_id` and optional presence | Protects the consumer contract | Include |
+| Mapper transforms the snapshot, including `account_id`, payload timestamp, and optional presence | Protects the consumer contract | Include |
+| Payload timestamp matches its defined source | Protects consumer ordering semantics | Include |
 | Owning service emits after a successful commit | Proves the operation boundary and ownership | Include |
 | Failure/duplicate/intermediate path does not emit | Prevents false milestones | Include when the branch exists |
 | Event mapping/transport failure leaves processing successful | Proves failure isolation | Reuse existing emitter coverage; add one service case if this producer is the first |
@@ -294,6 +334,7 @@ var emitted = Assert.Single(emitter.Events);
 Assert.Equal(WebhookEventTypes.<ConstantName>, emitted.EventType);
 var payload = Assert.IsType<<Name>>(emitted.Payload);
 Assert.Equal(accountId.ToString("D"), payload.AccountId);
+Assert.Equal(expectedResourceTimestampUtc, payload.Timestamp.ToDateTime());
 ```
 
 For failure isolation, use a real `ApplicationEventEmitter` with a throwing
@@ -320,6 +361,8 @@ Document:
 - When exactly the event is emitted.
 - Which service owns it.
 - Required identity fields (`charger_id`, `account_id`).
+- The payload timestamp source and that it is distinct from the envelope's
+  `event_timestamp`.
 - Optional-field absence semantics.
 - Any ordering or replay limitations.
 - Any unresolved payload-scope question. Do not silently present accumulated or partial
@@ -347,10 +390,13 @@ an event producer change. Do not run application startup or seed scripts as a sh
 [ ] Payload proto added under SharedContracts/events
 [ ] Proto added explicitly to SharedContracts.csproj with GrpcServices="None"
 [ ] EventType constant added to WebhookEventTypes
-[ ] Snapshot contains only materialized values and account_id
-[ ] Mapper is synchronous, pure, and has no I/O
+[ ] Snapshot contains only materialized values, account_id, and the payload timestamp
+[ ] Timestamp source checked against the OCPP 2.0.1 specification for the relevant message/use case
+[ ] Payload has exactly one resource-change timestamp sourced from persisted data, the OCPP event, or operation completion
+[ ] Mapper is synchronous, pure, and has no I/O or clock reads
 [ ] Mapper registered in AddMedinillaServices
-[ ] Service emits after commit with DateTimeOffset.UtcNow
+[ ] Service supplies the payload timestamp and emits after commit
+[ ] Envelope DateTimeOffset.UtcNow is captured after commit and kept separate from the payload timestamp
 [ ] account_id comes from the already-loaded ChargingStation (no N+1)
 [ ] No emission on failure, duplicate, replay, or intermediate state
 [ ] action/router emit nothing
@@ -363,7 +409,15 @@ an event producer change. Do not run application startup or seed scripts as a sh
 
 - Publishing from `OcppCallRouter` or an action.
 - Adding a second emitter for the same completion.
-- Capturing the timestamp before commit or after an optional query.
+- Capturing the envelope timestamp before commit or after an optional query.
+- Using the envelope's `event_timestamp`/`completedAtUtc` as the payload's resource
+  timestamp.
+- Adding a second timestamp to a payload instead of renaming an existing field that
+  already describes the resource change.
+- Using receipt or business-completion time when a persisted resource timestamp or an
+  OCPP-reported event timestamp exists.
+- Assuming every persisted resource has a `ModifiedAt` field, or choosing a timestamp
+  without checking what the OCPP specification defines for the message/use case.
 - Adding a per-event `Account` lookup, or querying account inside a mapper.
 - Passing a tracked `ChargingStation` into a mapper.
 - Adding a protobuf file without registering it in the csproj.

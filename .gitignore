@@ -7,6 +7,7 @@
 .idea/**
 
 .DS_Store
+__pycache__
 
 # ignore compiled protobufs
 /Medinilla.Core.SharedContracts/compiled/*
