@@ -15,8 +15,8 @@ public sealed class WebhookOptions
     public string ConsumerGroup { get; set; } = "medinilla.webhooks";
 
     /// <summary>
-    /// Optional stable consumer name. When omitted, a unique name is generated for this
-    /// process so replicas do not fight over the same group member.
+    ///     Optional stable consumer name. When omitted, a unique name is generated for this
+    ///     process so replicas do not fight over the same group member.
     /// </summary>
     public string? ConsumerName { get; set; }
 
@@ -42,15 +42,15 @@ public sealed class WebhookSubscriptionOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// Reference to a secret resolved through <c>Webhooks:Secrets:&lt;ref&gt;</c> or the
-    /// <c>MEDINILLA_WEBHOOK_SECRET_&lt;REF&gt;</c> environment variable. The secret value
-    /// itself is never stored in a delivery record.
+    ///     Reference to a secret resolved through <c>Webhooks:Secrets:&lt;ref&gt;</c> or the
+    ///     <c>MEDINILLA_WEBHOOK_SECRET_&lt;REF&gt;</c> environment variable. The secret value
+    ///     itself is never stored in a delivery record.
     /// </summary>
     public string? SigningSecretRef { get; set; }
 
     /// <summary>
-    /// Exact <c>EventType</c> values this subscription accepts. Omit or leave empty to
-    /// receive all supported event types.
+    ///     Exact <c>EventType</c> values this subscription accepts. Omit or leave empty to
+    ///     receive all supported event types.
     /// </summary>
     public List<string>? EventTypes { get; set; }
 }

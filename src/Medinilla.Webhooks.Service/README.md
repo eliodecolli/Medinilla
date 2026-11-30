@@ -18,12 +18,12 @@ Implemented:
 
 Producer ownership:
 
-| Event | Core producer |
-|---|---|
-| `charger.bootup` | `ChargingStationBooting` boot service |
-| `connector.status` | `StatusNotificationService` |
-| `transaction.started` / `transaction.ended` | `TransactionService` |
-| `charger.registration.completed` | `ChargerConfigService` report ingestion |
+| Event                                       | Core producer                           |
+|---------------------------------------------|-----------------------------------------|
+| `charger.bootup`                            | `ChargingStationBooting` boot service   |
+| `connector.status`                          | `StatusNotificationService`             |
+| `transaction.started` / `transaction.ended` | `TransactionService`                    |
+| `charger.registration.completed`            | `ChargerConfigService` report ingestion |
 
 OCPP actions are protocol adapters only. They await one service processing call and
 translate its outcome into an OCPP response; they do not publish events.
@@ -46,12 +46,12 @@ sent as the HTTP request body with `Content-Type: application/protobuf`.
 
 Consumers first parse the wrapper, then select the payload parser by `EventType`:
 
-| `EventType` | Payload protobuf |
-|---|---|
-| `charger.bootup` | `BootupEvent` |
-| `connector.status` | `StatusNotificationEvent` |
-| `transaction.started` | `TransactionLifecycleEvent` |
-| `transaction.ended` | `TransactionLifecycleEvent` |
+| `EventType`                      | Payload protobuf                    |
+|----------------------------------|-------------------------------------|
+| `charger.bootup`                 | `BootupEvent`                       |
+| `connector.status`               | `StatusNotificationEvent`           |
+| `transaction.started`            | `TransactionLifecycleEvent`         |
+| `transaction.ended`              | `TransactionLifecycleEvent`         |
 | `charger.registration.completed` | `ChargerRegistrationCompletedEvent` |
 
 `EventId` is a canonical UUID `D` string and stays stable for the logical event. The
@@ -120,12 +120,12 @@ the file as plain JSON, so comments are not preserved after running it.
 
 ## HTTP headers
 
-| Header | Meaning |
-|---|---|
-| `X-Medinilla-Event-Id` | Stable event UUID for consumer deduplication |
-| `X-Medinilla-Event-Type` | Wrapper `EventType` discriminator |
-| `X-Medinilla-Timestamp` | Unix epoch seconds used in the signature |
-| `X-Medinilla-Signature` | `v1=<lowercase hex HMAC-SHA256>` |
+| Header                   | Meaning                                      |
+|--------------------------|----------------------------------------------|
+| `X-Medinilla-Event-Id`   | Stable event UUID for consumer deduplication |
+| `X-Medinilla-Event-Type` | Wrapper `EventType` discriminator            |
+| `X-Medinilla-Timestamp`  | Unix epoch seconds used in the signature     |
+| `X-Medinilla-Signature`  | `v1=<lowercase hex HMAC-SHA256>`             |
 
 Signature input is the exact concatenation:
 

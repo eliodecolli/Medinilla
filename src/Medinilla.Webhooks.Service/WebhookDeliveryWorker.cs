@@ -2,20 +2,17 @@ using Google.Protobuf;
 using Medinilla.Core.SharedContracts.Events;
 using Medinilla.Webhooks.Service.Configuration;
 using Medinilla.Webhooks.Service.Delivery;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace Medinilla.Webhooks.Service;
 
 /// <summary>
-/// Reads accepted processed events from the Redis events consumer group and performs
-/// the initial HTTP fan-out. Successful deliveries (and events with no matching
-/// subscriptions) are acknowledged.
-///
-/// Durable retry scheduling, pending-entry recovery, and dead-lettering are
-/// intentionally not implemented in this phase. A failed delivery is therefore left
-/// pending in the consumer group rather than acknowledged and silently lost.
+///     Reads accepted processed events from the Redis events consumer group and performs
+///     the initial HTTP fan-out. Successful deliveries (and events with no matching
+///     subscriptions) are acknowledged.
+///     Durable retry scheduling, pending-entry recovery, and dead-lettering are
+///     intentionally not implemented in this phase. A failed delivery is therefore left
+///     pending in the consumer group rather than acknowledged and silently lost.
 /// </summary>
 public sealed class WebhookDeliveryWorker(
     IConnectionMultiplexer redis,
@@ -23,13 +20,15 @@ public sealed class WebhookDeliveryWorker(
     WebhookDispatcher dispatcher,
     ILogger<WebhookDeliveryWorker> logger) : BackgroundService
 {
-    private readonly IDatabase _database = redis.GetDatabase();
     private readonly int _batchSize = Math.Max(1, options.ReadBatchSize);
-    private readonly int _idleReadDelayMilliseconds = Math.Max(1, options.IdleReadDelayMilliseconds);
-    private readonly int _errorBackoffMilliseconds = Math.Max(1, options.ErrorBackoffSeconds * 1000);
+
     private readonly string _consumerName = string.IsNullOrWhiteSpace(options.ConsumerName)
         ? $"{Environment.MachineName}-{Environment.ProcessId}-{Guid.NewGuid():N}"
         : options.ConsumerName;
+
+    private readonly IDatabase _database = redis.GetDatabase();
+    private readonly int _errorBackoffMilliseconds = Math.Max(1, options.ErrorBackoffSeconds * 1000);
+    private readonly int _idleReadDelayMilliseconds = Math.Max(1, options.IdleReadDelayMilliseconds);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -52,7 +51,7 @@ public sealed class WebhookDeliveryWorker(
                     options.ConsumerGroup,
                     _consumerName,
                     ">",
-                    count: _batchSize).ConfigureAwait(false);
+                    _batchSize).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -74,10 +73,7 @@ public sealed class WebhookDeliveryWorker(
 
             foreach (var entry in entries)
             {
-                if (stoppingToken.IsCancellationRequested)
-                {
-                    break;
-                }
+                if (stoppingToken.IsCancellationRequested) break;
 
                 try
                 {
@@ -165,26 +161,21 @@ public sealed class WebhookDeliveryWorker(
             .ConfigureAwait(false);
 
         if (acknowledged == 0)
-        {
             logger.LogWarning(
                 "Webhook event {EventId} stream entry {EntryId} was not acknowledged (already claimed or trimmed?).",
                 httpEvent.EventId,
                 entry.Id);
-        }
         else
-        {
             logger.LogDebug(
                 "Acknowledged webhook event {EventType} {EventId} stream entry {EntryId}.",
                 httpEvent.EventType,
                 httpEvent.EventId,
                 entry.Id);
-        }
     }
 
     private async Task EnsureConsumerGroupAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
-        {
             try
             {
                 // Start at the beginning so events already in the stream are not skipped
@@ -192,8 +183,7 @@ public sealed class WebhookDeliveryWorker(
                 await _database.StreamCreateConsumerGroupAsync(
                     options.EventsStream,
                     options.ConsumerGroup,
-                    "0-0",
-                    true).ConfigureAwait(false);
+                    "0-0").ConfigureAwait(false);
                 return;
             }
             catch (RedisServerException ex) when (ex.Message.StartsWith("BUSYGROUP", StringComparison.Ordinal))
@@ -213,7 +203,6 @@ public sealed class WebhookDeliveryWorker(
                     options.EventsStream);
                 await DelayAsync(_errorBackoffMilliseconds, cancellationToken).ConfigureAwait(false);
             }
-        }
     }
 
     private static async Task DelayAsync(int milliseconds, CancellationToken cancellationToken)

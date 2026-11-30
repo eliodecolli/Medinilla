@@ -1,9 +1,6 @@
 using Medinilla.Webhooks.Service;
 using Medinilla.Webhooks.Service.Configuration;
 using Medinilla.Webhooks.Service.Delivery;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using StackExchange.Redis;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -19,15 +16,13 @@ builder.Services.AddSingleton<WebhookSubscriptionRegistry>();
 builder.Services.AddSingleton<WebhookDispatcher>();
 
 builder.Services
-    .AddHttpClient(WebhookDispatcher.HttpClientName, client =>
-    {
-        client.Timeout = TimeSpan.FromSeconds(Math.Max(1, webhookOptions.HttpTimeoutSeconds));
-    })
+    .AddHttpClient(WebhookDispatcher.HttpClientName,
+        client => { client.Timeout = TimeSpan.FromSeconds(Math.Max(1, webhookOptions.HttpTimeoutSeconds)); })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
         // Endpoints are deployment-controlled; never follow redirects.
         AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     });
 
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>

@@ -146,6 +146,22 @@ Implementation pieces:
 | `Medinilla.DataAccess/Relational/UnitOfWork/CommandExecutionUnitOfWork.cs` | `CreateExecution` / `FetchExecution` / `FetchExecutions` |
 | `Medillina.Core/v1/Services/CommandExecutionService.cs` | `ICommandExecutionService` implementation |
 
+## Query service
+
+`Communication/MedinillaQueryGrpc.cs` exposes `GetCharger` and `ListChargers`.
+
+`IChargerService` returns `ChargerReadModel` / `IReadOnlyList<ChargerReadModel>` from
+`Medillina.Core/Contracts`. `ChargerService` materializes the connector list, including the
+`ConnectorType` variable, so the read model carries no EF entity, navigation property, or
+deferred query.
+
+`Communication/Mapping/query/ChargerMapping.cs` is a pure read-model → protobuf mapper: it
+only converts in-memory values and formats timestamps.
+
+A missing charger surfaces as `ChargerNotFoundException` (owned by `Medillina.Core`), which
+`MedinillaQueryGrpc.GetCharger` translates to an `RpcException` with `StatusCode.NotFound`.
+Blank `client_identifier` remains `InvalidArgument`.
+
 ## gRPC mapping
 
 `Communication/MedinillaGrpc.cs` catches it in `SetVariables` and `GetVariables` and returns an `Error` whose `Message` is a serialised OCPP `CALLERROR` with code `GenericError` and a `NotConnected:` prefix. Any other exception falls through to the generic handler.
