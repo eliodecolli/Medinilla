@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using Medinilla.Core.SharedContracts.Events;
 using Medinilla.Webhooks.Service.Configuration;
-using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Webhooks.Service.Delivery;
 
@@ -12,9 +11,9 @@ public readonly record struct WebhookDispatchResult(int Matched, int Succeeded, 
 }
 
 /// <summary>
-/// Fans a single processed event out to the subscriptions that match its EventType.
-/// The exact serialized <see cref="MedinillaHttpEvent"/> bytes read from Redis are used
-/// as the HTTP body; the event-specific payload is never decoded or reshaped here.
+///     Fans a single processed event out to the subscriptions that match its EventType.
+///     The exact serialized <see cref="MedinillaHttpEvent" /> bytes read from Redis are used
+///     as the HTTP body; the event-specific payload is never decoded or reshaped here.
 /// </summary>
 public sealed class WebhookDispatcher(
     IHttpClientFactory httpClientFactory,
@@ -52,7 +51,7 @@ public sealed class WebhookDispatcher(
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = maxConcurrency,
-                CancellationToken = cancellationToken,
+                CancellationToken = cancellationToken
             },
             async (subscription, token) =>
             {
@@ -60,13 +59,9 @@ public sealed class WebhookDispatcher(
                     .ConfigureAwait(false);
 
                 if (delivered)
-                {
                     Interlocked.Increment(ref succeeded);
-                }
                 else
-                {
                     Interlocked.Increment(ref failed);
-                }
             }).ConfigureAwait(false);
 
         return new WebhookDispatchResult(targets.Count, succeeded, failed);
@@ -85,7 +80,7 @@ public sealed class WebhookDispatcher(
 
         using var request = new HttpRequestMessage(HttpMethod.Post, subscription.Url)
         {
-            Content = new ByteArrayContent(body),
+            Content = new ByteArrayContent(body)
         };
 
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/protobuf");

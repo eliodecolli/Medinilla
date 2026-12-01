@@ -98,9 +98,12 @@ public class ChargingStationBooting(
     public async Task<BootupResult> ProcessBootup(string clientIdentifier, BootNotificationRequest request)
     {
         var bootStatus = BootupResult.Ok;
+        Guid accountId;
+        DateTime bootTimestampUtc;
         try
         {
             var chargingStation = await context.GetChargingStation(clientIdentifier);
+            accountId = chargingStation.AccountId;
             chargingStation.LatestBootNotificationReason = GetBootupReason(request);
             chargingStation.Booted = true;
 
@@ -111,6 +114,7 @@ public class ChargingStationBooting(
 
             chargingStation.ModifiedAt = DateTime.UtcNow;
             await context.SaveChangesAsync();
+            bootTimestampUtc = chargingStation.ModifiedAt.Value;
         }
         catch (AggregateRootNotFoundException)
         {
@@ -127,12 +131,16 @@ public class ChargingStationBooting(
             // this logic will be replaced in https://github.com/eliodecolli/Medinilla/issues/24
             entity.AccountId = account!.Id;
             entity.Account = account;
-            entity.CreatedAt = DateTime.UtcNow;
+            accountId = entity.AccountId;
+            var bootedAt = DateTime.UtcNow;
+            entity.CreatedAt = bootedAt;
+            entity.ModifiedAt = bootedAt;
             entity.LatestBootNotificationReason = GetBootupReason(request);
             entity.Booted = true;
 
             await TryBootstrapChargingStatation(entity);
             await context.SaveChangesAsync();
+            bootTimestampUtc = entity.ModifiedAt.Value;
 
             bootStatus = BootupResult.FirstBoot;
         }
@@ -141,7 +149,7 @@ public class ChargingStationBooting(
         await eventEmitter.TryEmitAsync(
             WebhookEventTypes.ChargerBootup,
             completedAtUtc,
-            () => bootupEventMapper.Map(clientIdentifier, request));
+            () => bootupEventMapper.Map(accountId, clientIdentifier, request, bootTimestampUtc));
 
         return bootStatus;
     }

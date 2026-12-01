@@ -163,9 +163,15 @@ public class MedinillaOcppDbContext(DbContextOptions<MedinillaOcppDbContext> opt
             .HasForeignKey(cv => cv.ChargerComponentId);
     }
 
-    public async Task<ChargingStation> GetChargingStation(string clientIdentifier)
+    public async Task<ChargingStation> GetChargingStation(
+        string clientIdentifier,
+        Func<IQueryable<ChargingStation>, IQueryable<ChargingStation>>? include = null)
     {
-        var result = await Set<ChargingStation>()
+        var query = include is null
+            ? Set<ChargingStation>()
+            : include(Set<ChargingStation>());
+
+        var result = await query
             .FirstOrDefaultAsync(c => c.ClientIdentifier == clientIdentifier)
             .ConfigureAwait(false);
 

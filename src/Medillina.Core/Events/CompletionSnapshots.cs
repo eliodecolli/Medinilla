@@ -6,6 +6,7 @@ namespace Medinilla.Core.Events;
 /// </summary>
 public sealed record StatusNotificationSnapshot(
     string ChargerId,
+    Guid AccountId,
     int EvseId,
     int ConnectorId,
     string ConnectorStatus,
@@ -17,8 +18,10 @@ public sealed record StatusNotificationSnapshot(
 /// </summary>
 public sealed record TransactionLifecycleSnapshot(
     string ChargerId,
+    Guid AccountId,
     string TransactionId,
-    decimal? ConsumptionWh);
+    decimal? ConsumptionWh,
+    DateTime TimestampUtc);
 
 /// <summary>
 /// Fully materialized registration inventory snapshot prepared from the charger's stored
@@ -26,7 +29,9 @@ public sealed record TransactionLifecycleSnapshot(
 /// </summary>
 public sealed record ChargerRegistrationSnapshot(
     string ChargerId,
-    IReadOnlyList<RegisteredConnectorSnapshot> Connectors);
+    Guid AccountId,
+    IReadOnlyList<RegisteredConnectorSnapshot> Connectors,
+    DateTime TimestampUtc);
 
 public sealed record RegisteredConnectorSnapshot(
     int EvseId,

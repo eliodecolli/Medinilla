@@ -110,6 +110,18 @@ public class ConsumptionServiceShould
     }
 
     [Fact]
+    public async Task ReturnTheEndReadingWhenTheRegisterWasResetDuringTheTransaction()
+    {
+        var result = await _service.TryComputeConsumption(
+        [
+            Sample(ReadingContext.TransactionBegin, 53m),
+            Sample(ReadingContext.TransactionEnd, 19m, minute: 10),
+        ]);
+
+        Assert.Equal(19m, result);
+    }
+
+    [Fact]
     public async Task ReturnZeroWhenTheCounterHasNotChanged()
     {
         Assert.Equal(0m, await _service.TryComputeConsumption(

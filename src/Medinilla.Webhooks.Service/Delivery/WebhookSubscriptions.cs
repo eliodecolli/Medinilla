@@ -1,6 +1,4 @@
 using Medinilla.Webhooks.Service.Configuration;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Webhooks.Service.Delivery;
 
@@ -9,22 +7,14 @@ public sealed class WebhookSecretResolver(IConfiguration configuration)
     public string Resolve(string reference)
     {
         if (string.IsNullOrWhiteSpace(reference))
-        {
             throw new InvalidOperationException("Webhook subscription signing secret reference is required.");
-        }
 
         var configured = configuration[$"{WebhookOptions.SectionName}:Secrets:{reference}"];
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return configured;
-        }
+        if (!string.IsNullOrWhiteSpace(configured)) return configured;
 
         var environmentName = "MEDINILLA_WEBHOOK_SECRET_" + Normalize(reference);
         var fromEnvironment = Environment.GetEnvironmentVariable(environmentName);
-        if (!string.IsNullOrWhiteSpace(fromEnvironment))
-        {
-            return fromEnvironment;
-        }
+        if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment;
 
         throw new InvalidOperationException(
             $"Webhook signing secret '{reference}' was not found. Configure " +
@@ -66,13 +56,15 @@ public sealed class WebhookSubscription
 
     public IReadOnlySet<string>? EventTypes { get; }
 
-    public bool Accepts(string eventType) =>
-        EventTypes is null || EventTypes.Contains(eventType);
+    public bool Accepts(string eventType)
+    {
+        return EventTypes is null || EventTypes.Contains(eventType);
+    }
 }
 
 /// <summary>
-/// Immutable subscription snapshot loaded from configuration at startup. Matching uses
-/// only the wrapper envelope, not the event-specific payload.
+///     Immutable subscription snapshot loaded from configuration at startup. Matching uses
+///     only the wrapper envelope, not the event-specific payload.
 /// </summary>
 public sealed class WebhookSubscriptionRegistry
 {
@@ -95,22 +87,16 @@ public sealed class WebhookSubscriptionRegistry
             }
 
             if (string.IsNullOrWhiteSpace(configured.Id))
-            {
                 throw new InvalidOperationException("Every enabled webhook subscription requires a stable ID.");
-            }
 
             if (!ids.Add(configured.Id))
-            {
                 throw new InvalidOperationException(
                     $"Duplicate webhook subscription ID '{configured.Id}'.");
-            }
 
             if (!Uri.TryCreate(configured.Url, UriKind.Absolute, out var url) ||
                 (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
-            {
                 throw new InvalidOperationException(
                     $"Webhook subscription '{configured.Id}' has an invalid absolute HTTP(S) URL.");
-            }
 
             var eventTypes = configured.EventTypes is { Count: > 0 }
                 ? new HashSet<string>(
@@ -130,18 +116,16 @@ public sealed class WebhookSubscriptionRegistry
         _subscriptions = subscriptions;
 
         if (subscriptions.Count == 0)
-        {
             logger.LogWarning(
                 "No enabled webhook subscriptions are configured. Events will be acknowledged without delivery.");
-        }
         else
-        {
             logger.LogInformation(
                 "Loaded {SubscriptionCount} enabled webhook subscription(s).",
                 subscriptions.Count);
-        }
     }
 
-    public IReadOnlyList<WebhookSubscription> Match(string eventType) =>
-        _subscriptions.Where(subscription => subscription.Accepts(eventType)).ToArray();
+    public IReadOnlyList<WebhookSubscription> Match(string eventType)
+    {
+        return _subscriptions.Where(subscription => subscription.Accepts(eventType)).ToArray();
+    }
 }

@@ -132,7 +132,8 @@ public sealed class ChargerConfigService(
                 await unitOfWork.Save();
                 log.LogInformation("[{ci}]: Completed report id={ri} at seqNo={sn}", clientIdentifier, requestId, seqNumber);
 
-                await EmitRegistrationCompletedAsync(clientIdentifier);
+                var completedAtUtc = DateTimeOffset.UtcNow;
+                await EmitRegistrationCompletedAsync(clientIdentifier, chargingStation.AccountId, completedAtUtc);
             }
         }
         catch (Exception e)
@@ -152,7 +153,10 @@ public sealed class ChargerConfigService(
         }
     }
 
-    private async Task EmitRegistrationCompletedAsync(string clientIdentifier)
+    private async Task EmitRegistrationCompletedAsync(
+        string clientIdentifier,
+        Guid accountId,
+        DateTimeOffset completedAtUtc)
     {
         try
         {
@@ -168,6 +172,7 @@ public sealed class ChargerConfigService(
 
             var snapshot = new ChargerRegistrationSnapshot(
                 clientIdentifier,
+                accountId,
                 components
                     .GroupBy(component => new
                     {
@@ -182,11 +187,12 @@ public sealed class ChargerConfigService(
                             .Where(variable => variable.Name == "ConnectorType")
                             .Select(variable => variable.Value)
                             .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))))
-                    .ToArray());
+                    .ToArray(),
+                completedAtUtc.UtcDateTime);
 
             await eventEmitter.TryEmitAsync(
                 WebhookEventTypes.ChargerRegistrationCompleted,
-                DateTimeOffset.UtcNow,
+                completedAtUtc,
                 () => registrationEventMapper.Map(snapshot));
         }
         catch (Exception ex)

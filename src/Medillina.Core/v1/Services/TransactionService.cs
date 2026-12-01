@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json;
 using Medinilla.Core.Events;
 using Medinilla.Core.Interfaces.Services;
 using Medinilla.Core.SharedContracts.Events;
@@ -247,6 +248,17 @@ public class TransactionService(
             chargingStation.TransactionSnapshots.Add(snapshot);
             lifecycleConsumptionWh = snapshot.Consumption;
             
+            #if DEBUG
+            if (lifecycleConsumptionWh < 0)
+            {
+                if (!Directory.Exists("transactions"))
+                {
+                    Directory.CreateDirectory("transactions");
+                }
+                File.WriteAllText(Path.Combine("transactions", $"tx_{snapshot.TransactionId}.txt"), JsonSerializer.Serialize(request));
+            }
+            #endif
+            
             logger.LogInformation(
                 "{ci}: Transaction Event: Computed final consumption {cp} Wh for tx={tx}",
                 clientIdentifier,
@@ -275,8 +287,10 @@ public class TransactionService(
 
             var lifecycleSnapshot = new TransactionLifecycleSnapshot(
                 clientIdentifier,
+                chargingStation.AccountId,
                 request.TransactionInfo.TransactionId,
-                lifecycleConsumptionWh);
+                lifecycleConsumptionWh,
+                @event.Timestamp);
 
             var completedAtUtc = DateTimeOffset.UtcNow;
             await eventEmitter.TryEmitAsync(

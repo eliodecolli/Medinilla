@@ -1,12 +1,12 @@
 using Google.Protobuf.WellKnownTypes;
+using Medinilla.Core.Contracts;
 using Medinilla.Core.gRPC.Query;
-using Medinilla.DataAccess.Relational.Models;
 
 namespace Medinilla.Core.Service.Communication.Mapping;
 
 public partial class MedinillaMapping
 {
-    public static Charger MapCharger(ChargingStation cs) => new()
+    public static Charger MapCharger(ChargerReadModel cs) => new()
     {
         ClientIdentifier = cs.ClientIdentifier,
         Vendor = cs.Vendor,
@@ -20,14 +20,15 @@ public partial class MedinillaMapping
         AccountId = cs.AccountId.ToString(),
         Alias = cs.Alias ?? string.Empty,
         Location = cs.Location ?? string.Empty,
-        Connectors = { cs.EvseConnectors.Select(MapConnector) },
+        Connectors = { cs.Connectors.Select(MapConnector) },
     };
 
-    private static Connector MapConnector(EvseConnector ec) => new()
+    private static Connector MapConnector(ConnectorReadModel ec) => new()
     {
         EvseId = ec.EvseId,
         ConnectorId = ec.ConnectorId,
         ConnectorStatus = ec.ConnectorStatus,
+        ConnectorType = ec.ConnectorType ?? string.Empty,
         ModifiedAt = Timestamp.FromDateTime(ToUtc(ec.ModifiedAt)),
     };
 

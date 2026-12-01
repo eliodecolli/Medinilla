@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Medinilla.Webhooks.Service.Delivery;
 
 public static class WebhookHeaders
@@ -12,8 +15,8 @@ public static class WebhookHeaders
     public const string Timestamp = "X-Medinilla-Timestamp";
 
     /// <summary>
-    /// <c>v1=&lt;lowercase hex HMAC-SHA256&gt;</c> over
-    /// <c>UTF8(timestamp + ".") || exact request body bytes</c>.
+    ///     <c>v1=&lt;lowercase hex HMAC-SHA256&gt;</c> over
+    ///     <c>UTF8(timestamp + ".") || exact request body bytes</c>.
     /// </summary>
     public const string Signature = "X-Medinilla-Signature";
 }
@@ -27,13 +30,13 @@ public static class WebhookSigner
         string timestamp,
         ReadOnlySpan<byte> body)
     {
-        var prefix = System.Text.Encoding.UTF8.GetBytes(timestamp + ".");
+        var prefix = Encoding.UTF8.GetBytes(timestamp + ".");
         var signedInput = new byte[prefix.Length + body.Length];
         prefix.CopyTo(signedInput, 0);
         body.CopyTo(signedInput.AsSpan(prefix.Length));
 
-        var key = System.Text.Encoding.UTF8.GetBytes(signingSecret);
-        var hash = System.Security.Cryptography.HMACSHA256.HashData(key, signedInput);
+        var key = Encoding.UTF8.GetBytes(signingSecret);
+        var hash = HMACSHA256.HashData(key, signedInput);
 
         return $"{SignatureScheme}={Convert.ToHexString(hash).ToLowerInvariant()}";
     }

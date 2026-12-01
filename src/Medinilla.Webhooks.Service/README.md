@@ -18,12 +18,12 @@ Implemented:
 
 Producer ownership:
 
-| Event | Core producer |
-|---|---|
-| `charger.bootup` | `ChargingStationBooting` boot service |
-| `connector.status` | `StatusNotificationService` |
-| `transaction.started` / `transaction.ended` | `TransactionService` |
-| `charger.registration.completed` | `ChargerConfigService` report ingestion |
+| Event                                       | Core producer                           |
+|---------------------------------------------|-----------------------------------------|
+| `charger.bootup`                            | `ChargingStationBooting` boot service   |
+| `connector.status`                          | `StatusNotificationService`             |
+| `transaction.started` / `transaction.ended` | `TransactionService`                    |
+| `charger.registration.completed`            | `ChargerConfigService` report ingestion |
 
 OCPP actions are protocol adapters only. They await one service processing call and
 translate its outcome into an OCPP response; they do not publish events.
@@ -46,18 +46,22 @@ sent as the HTTP request body with `Content-Type: application/protobuf`.
 
 Consumers first parse the wrapper, then select the payload parser by `EventType`:
 
-| `EventType` | Payload protobuf |
-|---|---|
-| `charger.bootup` | `BootupEvent` |
-| `connector.status` | `StatusNotificationEvent` |
-| `transaction.started` | `TransactionLifecycleEvent` |
-| `transaction.ended` | `TransactionLifecycleEvent` |
+| `EventType`                      | Payload protobuf                    |
+|----------------------------------|-------------------------------------|
+| `charger.bootup`                 | `BootupEvent`                       |
+| `connector.status`               | `StatusNotificationEvent`           |
+| `transaction.started`            | `TransactionLifecycleEvent`         |
+| `transaction.ended`              | `TransactionLifecycleEvent`         |
 | `charger.registration.completed` | `ChargerRegistrationCompletedEvent` |
 
 `EventId` is a canonical UUID `D` string and stays stable for the logical event. The
 wrapper's `EventTimestamp` is the UTC processing-completion instant. Charge/transaction
 specific timestamps are inside the event payload where applicable. `EventData` is the
 raw serialized event-specific protobuf, not base64 or JSON.
+
+Every event-specific payload includes `account_id`, the owning account UUID in canonical
+`D` format. It is taken from the charging station already loaded for the operation; no
+additional per-event account lookup is performed.
 
 Delivery is at-least-once for accepted events, subject to the deferred retry/recovery
 work. There is no global or per-charger ordering guarantee. `EventId` is not a
@@ -80,6 +84,7 @@ all required sequence numbers have been received and persisted:
   not from a single report-scoped inventory. Historical connectors or variables can
   therefore appear in later events. **Do not treat this payload as an authoritative
   report-specific complete inventory until that contract is resolved.**
+- `account_id` identifies the owning account.
 - `connector_type` is absent when no stored value is known.
 - `EventId` identifies an individual published event and is stable across transport
   retries. It does not deduplicate independently reprocessed reports.
@@ -115,12 +120,12 @@ the file as plain JSON, so comments are not preserved after running it.
 
 ## HTTP headers
 
-| Header | Meaning |
-|---|---|
-| `X-Medinilla-Event-Id` | Stable event UUID for consumer deduplication |
-| `X-Medinilla-Event-Type` | Wrapper `EventType` discriminator |
-| `X-Medinilla-Timestamp` | Unix epoch seconds used in the signature |
-| `X-Medinilla-Signature` | `v1=<lowercase hex HMAC-SHA256>` |
+| Header                   | Meaning                                      |
+|--------------------------|----------------------------------------------|
+| `X-Medinilla-Event-Id`   | Stable event UUID for consumer deduplication |
+| `X-Medinilla-Event-Type` | Wrapper `EventType` discriminator            |
+| `X-Medinilla-Timestamp`  | Unix epoch seconds used in the signature     |
+| `X-Medinilla-Signature`  | `v1=<lowercase hex HMAC-SHA256>`             |
 
 Signature input is the exact concatenation:
 

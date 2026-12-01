@@ -10,14 +10,20 @@ namespace Medinilla.Core.Events;
 /// </summary>
 public sealed class BootupEventMapper
 {
-    public BootupEvent Map(string chargerId, BootNotificationRequest request)
+    public BootupEvent Map(
+        Guid accountId,
+        string chargerId,
+        BootNotificationRequest request,
+        DateTime timestampUtc)
     {
         var @event = new BootupEvent
         {
             ChargerId = chargerId,
+            AccountId = accountId.ToString("D"),
             BootReason = request.Reason.ToString(),
             VendorName = request.ChargingStation.VendorName ?? string.Empty,
             Model = request.ChargingStation.Model ?? string.Empty,
+            Timestamp = Timestamp.FromDateTime(timestampUtc),
         };
 
         if (!string.IsNullOrWhiteSpace(request.ChargingStation.SerialNumber))
@@ -46,10 +52,11 @@ public sealed class StatusNotificationEventMapper
         return new StatusNotificationEvent
         {
             ChargerId = snapshot.ChargerId,
+            AccountId = snapshot.AccountId.ToString("D"),
             EvseId = snapshot.EvseId,
             ConnectorId = snapshot.ConnectorId,
             ConnectorStatus = snapshot.ConnectorStatus,
-            StatusTimestamp = Timestamp.FromDateTime(snapshot.StatusTimestampUtc),
+            Timestamp = Timestamp.FromDateTime(snapshot.StatusTimestampUtc),
         };
     }
 }
@@ -65,7 +72,9 @@ public sealed class TransactionLifecycleEventMapper
         var @event = new TransactionLifecycleEvent
         {
             ChargerId = snapshot.ChargerId,
+            AccountId = snapshot.AccountId.ToString("D"),
             TransactionId = snapshot.TransactionId,
+            Timestamp = Timestamp.FromDateTime(snapshot.TimestampUtc),
         };
 
         if (snapshot.ConsumptionWh.HasValue)
@@ -88,6 +97,8 @@ public sealed class ChargerRegistrationCompletedEventMapper
         var @event = new ChargerRegistrationCompletedEvent
         {
             ChargerId = snapshot.ChargerId,
+            AccountId = snapshot.AccountId.ToString("D"),
+            Timestamp = Timestamp.FromDateTime(snapshot.TimestampUtc),
         };
 
         foreach (var connector in snapshot.Connectors
