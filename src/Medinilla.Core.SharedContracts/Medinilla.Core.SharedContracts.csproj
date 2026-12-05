@@ -27,6 +27,7 @@
     <Protobuf Include="ChargingStation.proto" />
     <Protobuf Include="comms\CommunicationMessage.proto" />
     <Protobuf Include="comms\QueuedMessage.proto" />
+    <Protobuf Include="comms\QueuedOutboundCall.proto" />
   </ItemGroup>
 
   <ItemGroup>

@@ -77,6 +77,9 @@ internal sealed class RedisWebSocketRoutingTable(
     public async Task<string?> GetResponseQueueAsync(string clientId, CancellationToken ct = default)
         => await db.StringGetAsync(Key(clientId));
 
+    public Task<ChargerRoute?> GetRouteAsync(string clientId, CancellationToken ct = default)
+        => throw new NotImplementedException();
+
     public Task RefreshEntryAsync(string clientId, CancellationToken ct = default)
     {
         if (_entries.TryGetValue(clientId, out var entry))

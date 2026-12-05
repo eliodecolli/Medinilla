@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package medinilla.core.SharedContracts.comms;
+
+// Item stored in a charger's outbound LIST.
+message QueuedOutboundCall {
+    string MessageId = 1;
+    string Action    = 2;
+    bytes  Payload   = 3;
+}

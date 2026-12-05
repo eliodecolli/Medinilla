@@ -1,5 +1,7 @@
 namespace Medinilla.RealTime;
 
+public sealed record ChargerRoute(string Queue, Guid ConnectionId);
+
 /// <summary>
 /// Maps a charger to the response queue of the WebApi instance currently hosting
 /// its WebSocket. Entries are TTL'd; the owning instance keeps them alive.
@@ -19,7 +21,11 @@ public interface IWebSocketRoutingTable
     Task UnregisterAsync(string clientId, Guid connectionId, CancellationToken ct = default);
 
     /// <summary>Returns null when no instance currently hosts the charger.</summary>
+    [Obsolete("Use GetRouteAsync.")]
     Task<string?> GetResponseQueueAsync(string clientId, CancellationToken ct = default);
+
+    // Null when no instance hosts the charger. Stored value is "queue|connectionId".
+    Task<ChargerRoute?> GetRouteAsync(string clientId, CancellationToken ct = default);
 
     /// <summary>SETEX primitive — the caller drives the cadence.</summary>
     Task RefreshEntryAsync(string clientId, CancellationToken ct = default);

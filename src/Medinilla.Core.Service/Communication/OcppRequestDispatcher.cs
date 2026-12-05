@@ -1,6 +1,6 @@
 using Google.Protobuf;
 using Medinilla.Core.Interfaces;
-using Medinilla.Core.Service.Exceptions;
+using Medinilla.Core.v1.Exceptions;
 using Medinilla.Core.SharedContracts.Comms;
 using Medinilla.RealTime;
 

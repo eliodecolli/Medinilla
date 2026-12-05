@@ -2,7 +2,6 @@ using Medinilla.Core.gRPC.Service;
 using Medinilla.Core.Interfaces;
 using Medinilla.Core.Interfaces.Services;
 using Medinilla.Core.Service.Communication;
-using Medinilla.Core.Service.Exceptions;
 using Medinilla.Core.v1.Exceptions;
 using Medinilla.DataAccess.Exceptions;
 using Medinilla.Infrastructure.WAMP;

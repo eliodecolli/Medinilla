@@ -1,6 +1,7 @@
 ﻿using Medinilla.Core.Actions;
 using Medinilla.Core.Commands;
 using Medinilla.Core.Interfaces;
+using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Interfaces.Services;
 using Medinilla.DataTypes.Core;
 using Medinilla.Infrastructure;
@@ -172,6 +173,21 @@ public class OcppCallRouter(
     {
         await chargingStationBootingService.DisconnectClient(clientIdentifier);
     }
+
+    public Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default)
+        => throw new NotImplementedException();
+
+    public Task HandleConnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
+        => throw new NotImplementedException();
+
+    public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
+        => throw new NotImplementedException();
+
+    public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
+        => throw new NotImplementedException();
+
+    public Task DispatchReadyAsync(string chargerId, CancellationToken ct = default)
+        => throw new NotImplementedException();
 
     private async Task<bool> ValidateRouting(string clientIdentifier, string actionName)
     {

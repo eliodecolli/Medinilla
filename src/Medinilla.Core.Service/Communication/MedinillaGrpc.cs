@@ -6,7 +6,6 @@ using Medinilla.Core.Interfaces.Services;
 using Medinilla.Core.v1.Exceptions;
 using Medinilla.DataAccess.Exceptions;
 using Medinilla.Core.Service.Communication.Mapping;
-using Medinilla.Core.Service.Exceptions;
 using Medinilla.Infrastructure;
 using Medinilla.Infrastructure.WAMP;
 using Microsoft.Extensions.DependencyInjection;

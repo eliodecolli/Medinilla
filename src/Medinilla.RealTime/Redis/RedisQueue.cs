@@ -61,5 +61,8 @@ public sealed class RedisReceiver : IReceiver
         return null;
     }
 
+    public Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default)
+        => throw new NotImplementedException();
+
     public void Dispose() { }
 }
