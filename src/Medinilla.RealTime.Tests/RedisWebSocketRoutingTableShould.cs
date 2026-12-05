@@ -18,6 +18,7 @@ public class RedisWebSocketRoutingTableShould
     private static readonly TimeSpan ExpectedTtl = TimeSpan.FromSeconds(60);
 
     private readonly Mock<IDatabase> _dbMock = new();
+    private readonly Mock<ITransaction> _transactionMock = new();
     private readonly Mock<ILogger<RedisWebSocketRoutingTable>> _loggerMock = new();
 
     public RedisWebSocketRoutingTableShould()
@@ -35,6 +36,18 @@ public class RedisWebSocketRoutingTableShould
         _dbMock
             .Setup(db => db.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync(RedisValue.Null);
+
+        _dbMock
+            .Setup(db => db.CreateTransaction(It.IsAny<object>()))
+            .Returns(_transactionMock.Object);
+
+        _transactionMock
+            .Setup(t => t.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(true);
+
+        _transactionMock
+            .Setup(t => t.ExecuteAsync(It.IsAny<CommandFlags>()))
+            .ReturnsAsync(true);
     }
 
     private RedisWebSocketRoutingTable CreateTable()
@@ -90,7 +103,9 @@ public class RedisWebSocketRoutingTableShould
 
         await table.UnregisterAsync(CLIENT_ID, Conn);
 
-        _dbMock.Verify(db => db.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
+        _transactionMock.Verify(t => t.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
+        _transactionMock.Verify(t => t.ExecuteAsync(It.IsAny<CommandFlags>()), Times.Once);
+        _dbMock.Verify(db => db.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
     }
 
     [Fact]
@@ -116,11 +131,13 @@ public class RedisWebSocketRoutingTableShould
 
         await table.UnregisterAsync(CLIENT_ID, Conn);
 
+        _dbMock.Verify(db => db.CreateTransaction(It.IsAny<object>()), Times.Never);
         _dbMock.Verify(db => db.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        _transactionMock.Verify(t => t.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
     }
 
     [Fact]
-    public async Task ReturnTheQueueForAKnownClient()
+    public async Task ReturnTheQueueAndConnectionForAKnownClient()
     {
         _dbMock
             .Setup(db => db.StringGetAsync(KEY, It.IsAny<CommandFlags>()))
@@ -128,11 +145,15 @@ public class RedisWebSocketRoutingTableShould
 
         var table = CreateTable();
 
-        Assert.Equal(QUEUE, await table.GetResponseQueueAsync(CLIENT_ID));
+        var route = await table.GetRouteAsync(CLIENT_ID);
+
+        Assert.NotNull(route);
+        Assert.Equal(QUEUE, route!.Queue);
+        Assert.Equal(Conn, route.ConnectionId);
     }
 
     [Fact]
-    public async Task ReturnTheWholeValueForALegacyQueueOnlyEntry()
+    public async Task ReturnNullRouteForALegacyQueueOnlyEntry()
     {
         _dbMock
             .Setup(db => db.StringGetAsync(KEY, It.IsAny<CommandFlags>()))
@@ -140,7 +161,6 @@ public class RedisWebSocketRoutingTableShould
 
         var table = CreateTable();
 
-        Assert.Equal(QUEUE, await table.GetResponseQueueAsync(CLIENT_ID));
         Assert.Null(await table.GetRouteAsync(CLIENT_ID));
     }
 
@@ -165,7 +185,7 @@ public class RedisWebSocketRoutingTableShould
     {
         var table = CreateTable();
 
-        Assert.Null(await table.GetResponseQueueAsync("NOBODY"));
+        Assert.Null(await table.GetRouteAsync("NOBODY"));
     }
 
     // An expired key is indistinguishable from an absent one at this layer: Redis
@@ -181,10 +201,13 @@ public class RedisWebSocketRoutingTableShould
         var table = CreateTable();
         await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
 
-        Assert.Equal(QUEUE, await table.GetResponseQueueAsync(CLIENT_ID));
+        var route = await table.GetRouteAsync(CLIENT_ID);
+        Assert.NotNull(route);
+        Assert.Equal(QUEUE, route!.Queue);
+        Assert.Equal(Conn, route.ConnectionId);
 
         expired = true;
-        Assert.Null(await table.GetResponseQueueAsync(CLIENT_ID));
+        Assert.Null(await table.GetRouteAsync(CLIENT_ID));
 
         await table.UnregisterAsync(CLIENT_ID, Conn);
     }
@@ -224,7 +247,9 @@ public class RedisWebSocketRoutingTableShould
         await table.UnregisterAsync(CLIENT_ID, Conn);
         await table.RefreshEntryAsync(CLIENT_ID);
 
+        _dbMock.Verify(db => db.CreateTransaction(It.IsAny<object>()), Times.Never);
         _dbMock.Verify(db => db.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        _transactionMock.Verify(t => t.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
         // The successor's register and the refresh. The first register wrote the old
         // connection's value, and the stale unregister left it alone.
         _dbMock.Verify(db => db.StringSetAsync(
@@ -232,6 +257,41 @@ public class RedisWebSocketRoutingTableShould
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(2));
 
         await table.UnregisterAsync(CLIENT_ID, newConn);
-        _dbMock.Verify(db => db.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
+        _transactionMock.Verify(t => t.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CompareTheKeyAgainstThisConnectionsValueOnUnregister()
+    {
+        var table = CreateTable();
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
+
+        _transactionMock.Invocations.Clear();
+
+        await table.UnregisterAsync(CLIENT_ID, Conn);
+
+        _transactionMock.Verify(t => t.AddCondition(
+            It.Is<Condition>(c => c.ToString() == $"{KEY} == {StoredValue}")), Times.Once);
+        _transactionMock.Verify(t => t.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DoNotTouchRedisWhenAStaleConnectionUnregisters()
+    {
+        var newConn = Guid.NewGuid();
+
+        var table = CreateTable();
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, newConn, QUEUE);
+
+        _dbMock.Invocations.Clear();
+        _transactionMock.Invocations.Clear();
+
+        await table.UnregisterAsync(CLIENT_ID, Conn);
+
+        Assert.Empty(_dbMock.Invocations);
+        Assert.Empty(_transactionMock.Invocations);
+
+        await table.UnregisterAsync(CLIENT_ID, newConn);
     }
 }
