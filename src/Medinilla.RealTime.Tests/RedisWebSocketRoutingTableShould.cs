@@ -13,6 +13,8 @@ public class RedisWebSocketRoutingTableShould
 
     private static readonly Guid Conn = Guid.NewGuid();
 
+    private static readonly string StoredValue = $"{QUEUE}|{Conn}";
+
     private static readonly TimeSpan ExpectedTtl = TimeSpan.FromSeconds(60);
 
     private readonly Mock<IDatabase> _dbMock = new();
@@ -46,7 +48,7 @@ public class RedisWebSocketRoutingTableShould
         await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
 
         _dbMock.Verify(db => db.StringSetAsync(
-            KEY, QUEUE, ExpectedTtl,
+            KEY, StoredValue, ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Once);
 
         await table.UnregisterAsync(CLIENT_ID, Conn);
@@ -62,7 +64,7 @@ public class RedisWebSocketRoutingTableShould
 
         // Once for the register, once for the refresh — both with the full TTL.
         _dbMock.Verify(db => db.StringSetAsync(
-            KEY, QUEUE, ExpectedTtl,
+            KEY, StoredValue, ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(2));
 
         await table.UnregisterAsync(CLIENT_ID, Conn);
@@ -102,7 +104,7 @@ public class RedisWebSocketRoutingTableShould
 
         // Only the original register wrote the key; the entry is gone.
         _dbMock.Verify(db => db.StringSetAsync(
-            KEY, QUEUE, ExpectedTtl,
+            KEY, StoredValue, ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Once);
     }
 
@@ -122,11 +124,40 @@ public class RedisWebSocketRoutingTableShould
     {
         _dbMock
             .Setup(db => db.StringGetAsync(KEY, It.IsAny<CommandFlags>()))
+            .ReturnsAsync(StoredValue);
+
+        var table = CreateTable();
+
+        Assert.Equal(QUEUE, await table.GetResponseQueueAsync(CLIENT_ID));
+    }
+
+    [Fact]
+    public async Task ReturnTheWholeValueForALegacyQueueOnlyEntry()
+    {
+        _dbMock
+            .Setup(db => db.StringGetAsync(KEY, It.IsAny<CommandFlags>()))
             .ReturnsAsync(QUEUE);
 
         var table = CreateTable();
 
         Assert.Equal(QUEUE, await table.GetResponseQueueAsync(CLIENT_ID));
+        Assert.Null(await table.GetRouteAsync(CLIENT_ID));
+    }
+
+    [Fact]
+    public async Task ReturnTheRouteForAKnownClient()
+    {
+        _dbMock
+            .Setup(db => db.StringGetAsync(KEY, It.IsAny<CommandFlags>()))
+            .ReturnsAsync(StoredValue);
+
+        var table = CreateTable();
+
+        var route = await table.GetRouteAsync(CLIENT_ID);
+
+        Assert.NotNull(route);
+        Assert.Equal(QUEUE, route!.Queue);
+        Assert.Equal(Conn, route.ConnectionId);
     }
 
     [Fact]
@@ -145,7 +176,7 @@ public class RedisWebSocketRoutingTableShould
         var expired = false;
         _dbMock
             .Setup(db => db.StringGetAsync(KEY, It.IsAny<CommandFlags>()))
-            .ReturnsAsync(() => expired ? RedisValue.Null : QUEUE);
+            .ReturnsAsync(() => expired ? RedisValue.Null : StoredValue);
 
         var table = CreateTable();
         await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
@@ -173,7 +204,7 @@ public class RedisWebSocketRoutingTableShould
         await table.RefreshEntryAsync(CLIENT_ID);
 
         _dbMock.Verify(db => db.StringSetAsync(
-            KEY, newQueue, ExpectedTtl,
+            KEY, $"{newQueue}|{newConn}", ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(2));
 
         await table.UnregisterAsync(CLIENT_ID, newConn);
@@ -194,10 +225,11 @@ public class RedisWebSocketRoutingTableShould
         await table.RefreshEntryAsync(CLIENT_ID);
 
         _dbMock.Verify(db => db.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
-        // Two registers plus the refresh: the live entry is still being kept alive.
+        // The successor's register and the refresh. The first register wrote the old
+        // connection's value, and the stale unregister left it alone.
         _dbMock.Verify(db => db.StringSetAsync(
-            KEY, QUEUE, ExpectedTtl,
-            It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(3));
+            KEY, $"{QUEUE}|{newConn}", ExpectedTtl,
+            It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(2));
 
         await table.UnregisterAsync(CLIENT_ID, newConn);
         _dbMock.Verify(db => db.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);

@@ -1,6 +1,8 @@
 using Medinilla.Core;
 using Medinilla.Core.Actions;
+using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.SharedContracts.Events;
+using Medinilla.Core.v1;
 using Medinilla.DataAccess.Relational;
 using Medinilla.DataAccess.Relational.UnitOfWork;
 using Medinilla.DataTypes.Core;
@@ -37,6 +39,20 @@ public class ServiceRegistrationShould
         Assert.NotNull(factory.GetAction(OcppActionNames.NotifyReport));
         Assert.NotNull(factory.GetAction(OcppActionNames.Heartbeat));
         Assert.NotNull(factory.GetAction(OcppActionNames.SecurityEventNotification));
+    }
+
+    [Fact]
+    public void RegisterOcppCallTimeoutSweeperAsScoped()
+    {
+        var services = new ServiceCollection();
+
+        services.AddMedinillaServices();
+
+        var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(IOcppCallTimeoutSweeper));
+
+        Assert.NotNull(descriptor);
+        Assert.Equal(ServiceLifetime.Scoped, descriptor!.Lifetime);
+        Assert.Equal(typeof(OcppCallTimeoutSweeper), descriptor.ImplementationType);
     }
 
     private sealed class NoOpEventPublisher : IChargerEventPublisher

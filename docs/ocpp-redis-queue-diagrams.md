@@ -14,7 +14,7 @@ flowchart LR
         DEL[["delivery LIST<br/>per WebApi instance"]]
         ROUTE[("medinilla.ws.routing.{c}<br/>queue|connectionId")]
         OUTC[["medinilla.ocpp.out.{c}"]]
-        READY[["medinilla.ocpp.out.ready"]]
+        READY[["medinilla.ocpp.ready"]]
         AIN[("medinilla.ocpp.active.in.{c}")]
         AOUT[("medinilla.ocpp.active.out.{c}")]
     end

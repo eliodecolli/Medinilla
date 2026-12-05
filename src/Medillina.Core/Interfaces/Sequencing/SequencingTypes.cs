@@ -16,7 +16,8 @@ public static class OcppSequencing
     public static readonly TimeSpan CallDeadline = TimeSpan.FromSeconds(90);
     public static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
 
-    public const string ReadyQueue = "medinilla.ocpp.out.ready";
+    // Outside the out.* prefix so no charger ID can collide with it.
+    public const string ReadyQueue = "medinilla.ocpp.ready";
 
     public static string OutboundQueue(string chargerId) => $"medinilla.ocpp.out.{chargerId}";
 

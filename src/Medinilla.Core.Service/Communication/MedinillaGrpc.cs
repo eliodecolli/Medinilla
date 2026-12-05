@@ -361,7 +361,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
 
     private async Task SubmitAsync(string clientIdentifier, OcppCallRequest request, IOcppCallRouter router)
     {
-        await router.SubmitAsync(clientIdentifier, request);
+        await router.SubmitCallAsync(clientIdentifier, request);
     }
     
     private async Task SubmitAsync(string clientIdentifier, OcppCallRequest request)

@@ -31,8 +31,13 @@ public sealed class RedisReceiver : IReceiver
     private const int BlpopTimeoutSeconds = 3;
 
     public RedisReceiver(ConnectionMultiplexer consumerMux, ILogger<IReceiver> log)
+        : this(consumerMux.GetDatabase(), log)
     {
-        _db = consumerMux.GetDatabase();
+    }
+
+    internal RedisReceiver(IDatabase db, ILogger<IReceiver> log)
+    {
+        _db = db;
         _log = log;
     }
 
@@ -61,8 +66,34 @@ public sealed class RedisReceiver : IReceiver
         return null;
     }
 
-    public Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default)
-        => throw new NotImplementedException();
+    public async Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var args = queues
+                    .Cast<object>()
+                    .Append(BlpopTimeoutSeconds.ToString())
+                    .ToArray();
+
+                var result = await _db.ExecuteAsync(BLPOP, args).WaitAsync(ct);
+                if (result is not null && !result.IsNull)
+                {
+                    return new ReceivedMessage((string)result[0]!, (byte[])result[1]!);
+                }
+            }
+            catch (RedisTimeoutException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log.LogError("RedisReceiver: {queues}: {error}", string.Join(",", queues), ex.Message);
+            }
+        }
+
+        return null;
+    }
 
     public void Dispose() { }
 }

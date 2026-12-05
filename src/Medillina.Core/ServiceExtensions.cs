@@ -4,6 +4,7 @@ using Medinilla.Core.Commands;
 using Medinilla.Core.Commands.Ocpp201;
 using Medinilla.Core.Events;
 using Medinilla.Core.Interfaces;
+using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Interfaces.Services;
 using Medinilla.Core.Logic.Authorization;
 using Medinilla.Core.Logic.Authorization.Algorithms;
@@ -79,6 +80,7 @@ public static class ServiceExtensions
         serviceCollection.AddScoped<TransactionLifecycleEventMapper>();
         serviceCollection.AddScoped<ChargerRegistrationCompletedEventMapper>();
         serviceCollection.AddScoped<IOcppCallRouter, OcppCallRouter>();
+        serviceCollection.AddScoped<IOcppCallTimeoutSweeper, OcppCallTimeoutSweeper>();
         serviceCollection.AddScoped<AuthorizationAlgorithmFactory>();
     }
 }

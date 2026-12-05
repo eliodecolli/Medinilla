@@ -1,12 +1,8 @@
 ﻿using Google.Protobuf;
 using Medinilla.Core.SharedContracts.Comms;
-using Medinilla.Core.WebApi.Services.Domain;
-using Medinilla.Infrastructure;
-using Medinilla.Infrastructure.Exceptions;
 using Medinilla.RealTime;
 using Medinilla.WebApi.Interfaces;
 using System.Net.WebSockets;
-using System.Text;
 
 namespace Medinilla.Core.WebApi.Services;
 
@@ -18,6 +14,7 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
 
     private WebSocket? _webSocket;
     private string? _clientIdentifier;
+    private string? _ingressQueueName;
 
     // Identifies this socket among successive connections of the same charger, so
     // teardown only removes routing state this socket still owns.
@@ -30,29 +27,15 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
     private readonly IHostApplicationLifetime _hostLifetime;
 
     private bool _disposed;
-
-    // currently processing message id
-    private string? _processingInboundId;
-    private string? _processingOutboundId;
-
-    // Us -> Core
-    private string? _outboundQueueName;
+    private bool _registered;
 
     // keeps this charger's routing entry alive for as long as the WS is connected
     private CancellationTokenSource? _heartbeatCts;
 
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
 
-    // semaphore to coordinate sending data
+    // serialises socket writes; deliveries arrive from the subscription loop
     private readonly SemaphoreSlim _sendLock;
-
-    private readonly Lock _lock = new Lock();
-
-    private readonly IMessageQueue _inbound;
-    private readonly IMessageQueue _outbound;
-
-    private const string InboundDirection = "Inbound";
-    private const string OutboundDirection = "Outbound";
 
     public WebSocketDigestionService(
         IConfiguration config,
@@ -61,8 +44,7 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         ISubscriptionReceiver subscription,
         IWebSocketRoutingTable routing,
         IInstanceIdentifier instance,
-        IHostApplicationLifetime hostLifetime,
-        IMessageQueueFactory queueFactory)
+        IHostApplicationLifetime hostLifetime)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -71,17 +53,9 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         _routing = routing ?? throw new ArgumentNullException(nameof(routing));
         _instance = instance ?? throw new ArgumentNullException(nameof(instance));
         _hostLifetime = hostLifetime ?? throw new ArgumentNullException(nameof(hostLifetime));
-        ArgumentNullException.ThrowIfNull(queueFactory);
-
-        _inbound = queueFactory.Create();
-        _outbound = queueFactory.Create();
 
         _cts = new CancellationTokenSource();
-
         _sendLock = new SemaphoreSlim(1, 1);
-
-        _inbound.OnDrainQueue = DrainInbound;
-        _outbound.OnDrainQueue = DrainOutbound;
     }
 
     #region Setup
@@ -91,67 +65,7 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
     }
     #endregion
 
-    #region State Tracking
-    private void SetProcessingInboundId(string? inboundId)
-    {
-        if (inboundId is null)
-        {
-            _logger.LogInformation("[{ClientId}] Clearing processing inbound id, previous: {id}", _clientIdentifier, _processingInboundId);
-        }
-        else
-        {
-            _logger.LogInformation("[{ClientId}] Processing inbound id {prev} -> {new}", _clientIdentifier, _processingInboundId, inboundId);
-        }
-
-        _processingInboundId = inboundId;
-    }
-
-    private void SetProcessingOutboundId(string? outboundId)
-    {
-        if (outboundId is null)
-        {
-            _logger.LogInformation("[{ClientId}] Clearing processing outbound id, previous: {id}", _clientIdentifier, _processingOutboundId);
-        }
-        else
-        {
-            _logger.LogInformation("[{ClientId}] Processing outbound id {prev} -> {new}", _clientIdentifier, _processingOutboundId, outboundId);
-        }
-
-        _processingOutboundId = outboundId;
-    }
-    #endregion
-
     #region Message Processing
-    private OcppHeader GetMessageHeader(byte[] rawMessage)
-    {
-        try
-        {
-            var rawString = Encoding.UTF8.GetString(rawMessage);
-            var parser = new OcppMessageParser();
-            parser.LoadRaw(rawString);
-
-            var messageId = parser.TryExtractMessageId();
-            if (messageId is null)
-            {
-                throw new InvalidOcppMessageException(_clientIdentifier ?? "Unknown");
-            }
-
-            var type = parser.GetMessageType() switch
-            {
-                Infrastructure.WAMP.OcppJMessageType.CALL => CommsMessageType.OcppRequest,
-                Infrastructure.WAMP.OcppJMessageType.CALL_RESULT or Infrastructure.WAMP.OcppJMessageType.CALL_ERROR => CommsMessageType.OcppResponse,
-                _ => throw new NotImplementedException(),
-            };
-
-            return new OcppHeader(type, messageId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError("[{ClientId}] Error while peeking message ID: {error}", _clientIdentifier, ex.Message);
-            throw;
-        }
-    }
-
     private async Task SendRaw(byte[] data)
     {
         if (IsConnectionOpen())
@@ -212,164 +126,51 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
             return null;
         }
     }
-    #endregion
 
-    #region Queue Management
-    private async Task DrainQueue(
-        IMessageQueue queue,
-        string direction,
-        Func<OcppHeader, byte[], Task> processor)
-    {
-        byte[]? payload = null;
-        OcppHeader? header = null;
-
-        lock (_lock)
-        {
-            if (queue.PopMessage(out var next))
-            {
-                header = GetMessageHeader(next);
-
-                _logger.LogInformation("[{ClientId}] De-queueing message: {MessageId} ({Direction})",
-                    _clientIdentifier, header.MessageId, direction.ToLowerInvariant());
-
-                if (!string.IsNullOrEmpty(header.MessageId))
-                {
-                    if (direction == InboundDirection) SetProcessingInboundId(header.MessageId);
-                    else                              SetProcessingOutboundId(header.MessageId);
-                }
-                payload = next;
-            }
-        }
-
-        if (payload is not null && header is not null)
-            await processor(header, payload);
-    }
-
-    private Task DrainInbound()
-        => DrainQueue(_inbound, InboundDirection, (_, payload) =>
-            PublishCommsMessage(new Comms
-            {
-                MessageType = CommsMessageType.OcppRequest,
-                ClientIdentifier = _clientIdentifier!,
-                Payload = ByteString.CopyFrom(payload),
-            }));
-
-    private Task DrainOutbound()
-        => DrainQueue(_outbound, OutboundDirection, (_, payload) => SendRaw(payload));
-
-    private async Task PublishCommsMessage(Comms message)
+    // WebApi relays opaque packets: it never inspects the OCPP payload.
+    private async Task PublishComms(CommsMessageType type, byte[]? payload)
     {
         var envelope = new QueuedMessageRequest
         {
             ClientIdentifier = _clientIdentifier!,
             ResponseQueue = _instance.ResponseQueue,
-            Payload = message,
+            Payload = new Comms
+            {
+                MessageType = type,
+                ClientIdentifier = _clientIdentifier!,
+                Payload = payload is null ? ByteString.Empty : ByteString.CopyFrom(payload),
+                ConnectionIdentifier = _connectionId.ToString(),
+            },
         };
 
-        await _sender.SendAsync(_outboundQueueName!, envelope.ToByteArray());
+        await _sender.SendAsync(_ingressQueueName!, envelope.ToByteArray());
 
         _logger.LogInformation(
             "[{ClientId}] Comms: Sent {Type} to {Queue}",
             _clientIdentifier,
-            Enum.GetName(message.MessageType),
-            _outboundQueueName);
+            Enum.GetName(type),
+            _ingressQueueName);
     }
 
+    // Only this socket's deliveries may reach it. Anything addressed to a newer
+    // connection for the same charger is dropped; that socket will write its own.
     private async Task OnComms(Comms comms)
     {
         if (!IsConnectionOpen())
         {
-            // stop taking new work but finish processing this message
-            if (_clientIdentifier is not null) _subscription.Unsubscribe(_clientIdentifier, _connectionId);
+            _logger.LogWarning("[{ClientId}] Delivery received after socket closed - dropping", _clientIdentifier);
+            return;
         }
 
-        var message = comms.Payload.ToByteArray();
-        var rawString = Encoding.UTF8.GetString(message);
-        var header = GetMessageHeader(message);
-
-        var shouldDrainInbound = false;
-        var shouldForward = false;
-
-        lock (_lock)
+        if (!string.Equals(comms.ConnectionIdentifier, _connectionId.ToString(), StringComparison.Ordinal))
         {
-            if (header.Type == CommsMessageType.OcppResponse)
-            {
-                if (_processingInboundId == header.MessageId)
-                {
-                    _processingInboundId = null;
-                    shouldDrainInbound = true;
-                    shouldForward = true;
-                }
-                else
-                {
-                    _logger.LogWarning(
-                        "[{ClientId}] Received message {MessageId} of type {Type} - but it doesn't match our inbound ID",
-                        _clientIdentifier, header.MessageId, Enum.GetName(header.Type));
-                }
-            }
-            else if (header.Type == CommsMessageType.OcppRequest)
-            {
-                if (_processingOutboundId is null)
-                {
-                    _processingOutboundId = header.MessageId;
-                    shouldForward = true;
-
-                    _logger.LogInformation("[{ci}]: Sending Raw: {raw}", _clientIdentifier, rawString);
-                }
-                else
-                {
-                    _outbound.EnqueueMessage(message);
-                }
-            }
+            _logger.LogWarning(
+                "[{ClientId}] Dropping delivery for connection {Delivered}, ours is {Ours}",
+                _clientIdentifier, comms.ConnectionIdentifier, _connectionId);
+            return;
         }
 
-        if (shouldForward) await SendRaw(message);
-        if (shouldDrainInbound) await DrainInbound();
-    }
-
-    private async Task ProcessMessageInbound(byte[] message)
-    {
-        var header = GetMessageHeader(message);
-
-        var shouldDrainOutbound = false;
-        var shouldForward = false;
-        lock (_lock)
-        {
-            if (_processingOutboundId == header.MessageId)
-            {
-                SetProcessingOutboundId(null);
-                shouldDrainOutbound = true;
-                shouldForward = true;
-            }
-
-            else if (header.Type == CommsMessageType.OcppRequest)
-            {
-                if (_processingInboundId is null)
-                {
-                    SetProcessingInboundId(header.MessageId);
-                    shouldForward = true;
-                }
-                else
-                {
-                    _inbound.EnqueueMessage(message);
-                    _logger.LogWarning("[{ClientId}] Protocol violation: Charger sent us a new request before completion of the current one.", _clientIdentifier);
-                }
-            }
-
-            else
-            {
-                _logger.LogWarning("[{ClientId}] Received message {MessageId} of type {Type} - but it doesn't match our outbound ID",
-                    _clientIdentifier, header.MessageId, Enum.GetName(header.Type));
-            }
-        }
-
-        if (shouldForward) await PublishCommsMessage(new Comms
-        {
-            MessageType = header.Type,
-            ClientIdentifier = _clientIdentifier!,
-            Payload = ByteString.CopyFrom(message),
-        });
-        if (shouldDrainOutbound) await DrainOutbound();
+        await SendRaw(comms.Payload.ToByteArray());
     }
     #endregion
 
@@ -392,7 +193,7 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
 
             _heartbeatCts?.Cancel();
 
-            if (_clientIdentifier is not null)
+            if (_clientIdentifier is not null && _registered)
             {
                 _subscription.Unsubscribe(_clientIdentifier, _connectionId);
 
@@ -404,6 +205,8 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
                 {
                     _logger.LogWarning(ex, "[{ClientId}] Routing unregister failed", _clientIdentifier);
                 }
+
+                await PublishClientDisconnect();
             }
 
             if (_webSocket != null)
@@ -424,11 +227,27 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         }
         finally
         {
-            _inbound.Dispose();
-            _outbound.Dispose();
             _sendLock.Dispose();
             _cts.Dispose();
             _heartbeatCts?.Dispose();
+        }
+    }
+
+    // Published after the route is gone so Core sees the charger as disconnected.
+    private async Task PublishClientDisconnect()
+    {
+        if (_ingressQueueName is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await PublishComms(CommsMessageType.ClientDisconnect, null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[{ClientId}] Failed to publish ClientDisconnect", _clientIdentifier);
         }
     }
     #endregion
@@ -465,17 +284,19 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         _webSocket = webSocket ?? throw new ArgumentNullException(nameof(webSocket));
         _clientIdentifier = clientIdentifier ?? throw new ArgumentNullException(nameof(clientIdentifier));
 
-        _outboundQueueName = _config.GetSection("Comms")["RequestQueue"]
+        _ingressQueueName = _config.GetSection("Comms")["RequestQueue"]
             ?? throw new InvalidOperationException("'RequestQueue' configuration is not set.");
 
         await _routing.RegisterAsync(_clientIdentifier, _connectionId, _instance.ResponseQueue, _hostLifetime.ApplicationStopping);
+        _registered = true;
         _subscription.Subscribe(_clientIdentifier, _connectionId, (response, _) => OnComms(response.Payload));
+
+        // Tell Core only after the route and subscription exist, so a queued
+        // outbound CALL dispatched on connect can be delivered to this socket.
+        await PublishComms(CommsMessageType.ClientConnect, null);
 
         _heartbeatCts = new CancellationTokenSource();
         _ = Task.Run(() => HeartbeatLoop(_heartbeatCts.Token), CancellationToken.None);
-
-        var inboundVacuum = Task.Run(() => _inbound.ScheduleVacuum(_cts));
-        var outboundVacuum = Task.Run(() => _outbound.ScheduleVacuum(_cts));
 
         while (!_cts.Token.IsCancellationRequested && IsConnectionOpen())
         {
@@ -497,26 +318,16 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
 
                 try
                 {
-                    await ProcessMessageInbound(received);
+                    await PublishComms(CommsMessageType.OcppFrame, received);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "[{ClientId}] Error processing message — dropping.", clientIdentifier);
+                    _logger.LogError(ex, "[{ClientId}] Error forwarding frame — dropping.", clientIdentifier);
                 }
             }
         }
 
         await _cts.CancelAsync();
-
-        try
-        {
-            await Task.WhenAll(inboundVacuum, outboundVacuum);
-        }
-        catch (OperationCanceledException)
-        {
-            _logger.LogDebug("[{ClientId}] Vacuum Task ended.", _clientIdentifier);
-        }
-
         _heartbeatCts?.Cancel();
         _subscription.Unsubscribe(_clientIdentifier, _connectionId);
     }

@@ -10,6 +10,7 @@ using Moq;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
+using System.Threading.Channels;
 using Xunit.Abstractions;
 
 namespace Medinilla.Core.WebApi.Tests;
@@ -20,7 +21,6 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
 
     private readonly Mock<IConfiguration> _configMock;
     private readonly Mock<IConfigurationSection> _commsSectionMock;
-    private readonly Mock<IConfigurationSection> _generalSectionMock;
     private readonly Mock<ILogger<WebSocketDigestionService>> _loggerMock;
     private readonly Mock<ISender> _senderMock;
     private readonly Mock<ISubscriptionReceiver> _subscriptionMock;
@@ -35,6 +35,17 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     private readonly CancellationTokenSource _pumpCts = new();
     private Func<QueuedMessageResponse, CancellationToken, Task>? _subscriberCallback;
     private Task? _pump;
+    private readonly TaskCompletionSource _subscribed =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Everything the service published to the ingress queue, in order.
+    private readonly object _gate = new();
+    private readonly List<QueuedMessageRequest> _published = new();
+    private readonly List<string> _events = new();
+    private readonly List<Guid> _registeredIds = new();
+
+    private Guid _connectionId;
+    private Guid _subscriberConnectionId;
 
     private const string TEST_CLIENT_ID = "TEST-CHARGER-001";
     private const string TEST_REQUEST_QUEUE = "test-request-queue";
@@ -46,7 +57,6 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
 
         _configMock = new Mock<IConfiguration>();
         _commsSectionMock = new Mock<IConfigurationSection>();
-        _generalSectionMock = new Mock<IConfigurationSection>();
         _loggerMock = new Mock<ILogger<WebSocketDigestionService>>();
         _senderMock = new Mock<ISender>();
         _subscriptionMock = new Mock<ISubscriptionReceiver>();
@@ -57,23 +67,39 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         _commsSectionMock.Setup(s => s["RequestQueue"]).Returns(TEST_REQUEST_QUEUE);
         _configMock.Setup(c => c.GetSection("Comms")).Returns(_commsSectionMock.Object);
 
-        _generalSectionMock.Setup(s => s["MessageQueueTTL"]).Returns("5");
-        _configMock.Setup(c => c.GetSection("General")).Returns(_generalSectionMock.Object);
-
         _instanceMock.Setup(i => i.InstanceId).Returns("deadbeef");
         _instanceMock.Setup(i => i.ResponseQueue).Returns(TEST_RESPONSE_QUEUE);
 
         _hostLifetimeMock.Setup(h => h.ApplicationStopping).Returns(CancellationToken.None);
 
         _senderMock
-            .Setup(s => s.SendAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Callback<string, byte[], CancellationToken>((_, payload, _) =>
+            {
+                var request = QueuedMessageRequest.Parser.ParseFrom(payload);
+                lock (_gate)
+                {
+                    _published.Add(request);
+                    _events.Add($"send:{request.Payload.MessageType}");
+                }
+            })
             .Returns(Task.CompletedTask);
 
         _routingMock
             .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string, CancellationToken>((clientId, id, queue, _) =>
+            {
+                _connectionId = id;
+                lock (_gate)
+                {
+                    _registeredIds.Add(id);
+                    _events.Add($"register:{clientId}:{queue}");
+                }
+            })
             .Returns(Task.CompletedTask);
         _routingMock
             .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, CancellationToken>((_, _, _) => Record("unregister"))
             .Returns(Task.CompletedTask);
         _routingMock
             .Setup(r => r.RefreshEntryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -84,15 +110,22 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
                 It.IsAny<string>(),
                 It.IsAny<Guid>(),
                 It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()))
-            .Callback<string, Guid, Func<QueuedMessageResponse, CancellationToken, Task>>((_, _, callback) =>
+            .Callback<string, Guid, Func<QueuedMessageResponse, CancellationToken, Task>>((_, id, callback) =>
             {
+                _subscriberConnectionId = id;
                 _subscriberCallback = callback;
+                Record("subscribe");
                 _pump ??= Task.Run(PumpInbound);
+                _subscribed.TrySetResult();
             });
 
         _subscriptionMock
             .Setup(s => s.Unsubscribe(It.IsAny<string>(), It.IsAny<Guid>()))
-            .Callback<string, Guid>((_, _) => _subscriberCallback = null);
+            .Callback<string, Guid>((_, _) =>
+            {
+                Record("unsubscribe");
+                _subscriberCallback = null;
+            });
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -151,6 +184,42 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     }
 
     // ----------------------------------------------------------------
+    // Helpers — publishes and events
+    // ----------------------------------------------------------------
+
+    private void Record(string evt)
+    {
+        lock (_gate) _events.Add(evt);
+    }
+
+    private int IndexOfEvent(string prefix)
+    {
+        lock (_gate) return _events.FindIndex(e => e.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    private bool HasPublished(CommsMessageType type)
+    {
+        lock (_gate) return _published.Any(p => p.Payload.MessageType == type);
+    }
+
+    private QueuedMessageRequest? FindPublished(CommsMessageType type)
+    {
+        lock (_gate) return _published.LastOrDefault(p => p.Payload.MessageType == type);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string because, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition()) return;
+            await Task.Delay(10);
+        }
+
+        Assert.Fail($"Timed out waiting for {because}.");
+    }
+
+    // ----------------------------------------------------------------
     // Helpers — OCPP message builders
     // ----------------------------------------------------------------
 
@@ -160,31 +229,24 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     private static string CreateOcppCallResult(string messageId, string payload = "{}")
         => $"[3,\"{messageId}\",{payload}]";
 
-    private static QueuedMessageResponse BuildQueued(string clientId, CommsMessageType type, string ocpp)
+    private static QueuedMessageResponse BuildDelivery(string clientId, string connectionId, string ocpp)
         => new()
         {
             ClientIdentifier = clientId,
             Payload = new Comms
             {
-                MessageType = type,
+                MessageType = CommsMessageType.OcppFrame,
                 ClientIdentifier = clientId,
                 Payload = ByteString.CopyFrom(Encoding.UTF8.GetBytes(ocpp)),
+                ConnectionIdentifier = connectionId,
             },
         };
-
-    /// <summary>Envelope delivered when CSMS answers a charger request.</summary>
-    private static QueuedMessageResponse BuildCsmsResponse(string clientId, string ocppCallResult)
-        => BuildQueued(clientId, CommsMessageType.OcppResponse, ocppCallResult);
-
-    /// <summary>Envelope delivered when CSMS initiates a request to the charger.</summary>
-    private static QueuedMessageResponse BuildCsmsRequest(string clientId, string ocppCall)
-        => BuildQueued(clientId, CommsMessageType.OcppRequest, ocppCall);
 
     // ----------------------------------------------------------------
     // Helpers — WebSocket mocks
     // ----------------------------------------------------------------
 
-    private Mock<WebSocket> CreateClosingWebSocketMock()
+    private static Mock<WebSocket> CreateClosingWebSocketMock()
     {
         var wsMock = new Mock<WebSocket>();
         wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
@@ -202,16 +264,16 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         return wsMock;
     }
 
-    private List<byte[]> WireWebSocketSendCapture(Mock<WebSocket> wsMock)
+    private static ConcurrentQueue<byte[]> WireWebSocketSendCapture(Mock<WebSocket> wsMock)
     {
-        var sentToWs = new List<byte[]>();
+        var sentToWs = new ConcurrentQueue<byte[]>();
         wsMock.Setup(ws => ws.SendAsync(
                 It.IsAny<ArraySegment<byte>>(),
                 WebSocketMessageType.Text,
                 true,
                 It.IsAny<CancellationToken>()))
             .Callback<ArraySegment<byte>, WebSocketMessageType, bool, CancellationToken>(
-                (data, _, _, _) => sentToWs.Add(data.ToArray()))
+                (data, _, _, _) => sentToWs.Enqueue(data.ToArray()))
             .Returns(Task.CompletedTask);
         wsMock.Setup(ws => ws.CloseAsync(
                 It.IsAny<WebSocketCloseStatus>(),
@@ -221,9 +283,6 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         return sentToWs;
     }
 
-    private IMessageQueueFactory CreateQueueFactory() =>
-        new MessageQueueFactory(_configMock.Object);
-
     private WebSocketDigestionService CreateService() =>
         new(_configMock.Object,
             _loggerMock.Object,
@@ -231,8 +290,83 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
             _subscriptionMock.Object,
             _routingMock.Object,
             _instanceMock.Object,
-            _hostLifetimeMock.Object,
-            CreateQueueFactory());
+            _hostLifetimeMock.Object);
+
+    private async Task<(OpenWebSocket Ws, Task Consume, ConcurrentQueue<byte[]> Sent)> StartConsumeAsync(
+        WebSocketDigestionService service, string clientId = TEST_CLIENT_ID)
+    {
+        var ws = new OpenWebSocket();
+        var sent = WireWebSocketSendCapture(ws.Mock);
+        var consume = service.Consume(ws.Mock.Object, clientId);
+        await _subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        return (ws, consume, sent);
+    }
+
+    // A websocket the test drives: Push() hands the service one complete message,
+    // PushFragments() splits one message across frames, PushClose() ends the socket.
+    private sealed class OpenWebSocket
+    {
+        private sealed record Inbound(byte[][] Fragments, bool Close);
+
+        private readonly Channel<Inbound> _inbound = Channel.CreateUnbounded<Inbound>();
+        private readonly ConcurrentQueue<(byte[] Data, WebSocketReceiveResult Result)> _frames = new();
+        private volatile bool _closed;
+
+        public Mock<WebSocket> Mock { get; }
+
+        public OpenWebSocket()
+        {
+            Mock = new Mock<WebSocket>();
+            Mock.Setup(ws => ws.State).Returns(WebSocketState.Open);
+            Mock.Setup(ws => ws.CloseStatus).Returns(() => _closed ? WebSocketCloseStatus.NormalClosure : null);
+            Mock.Setup(ws => ws.ReceiveAsync(
+                    It.IsAny<ArraySegment<byte>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (ArraySegment<byte> buffer, CancellationToken ct) =>
+                {
+                    if (!_frames.TryDequeue(out var frame))
+                    {
+                        var inbound = await _inbound.Reader.ReadAsync(ct);
+                        if (inbound.Close)
+                        {
+                            _closed = true;
+                            frame = (Array.Empty<byte>(), new WebSocketReceiveResult(0,
+                                WebSocketMessageType.Close, true, WebSocketCloseStatus.NormalClosure, "done"));
+                        }
+                        else
+                        {
+                            for (var i = 0; i < inbound.Fragments.Length; i++)
+                            {
+                                var part = inbound.Fragments[i];
+                                _frames.Enqueue((part, new WebSocketReceiveResult(
+                                    part.Length, WebSocketMessageType.Text, i == inbound.Fragments.Length - 1)));
+                            }
+                            _frames.TryDequeue(out frame);
+                        }
+                    }
+
+                    if (frame.Result.CloseStatus.HasValue)
+                    {
+                        return frame.Result;
+                    }
+
+                    frame.Data.CopyTo(buffer.Array!, buffer.Offset);
+                    return frame.Result;
+                });
+            Mock.Setup(ws => ws.CloseAsync(
+                    It.IsAny<WebSocketCloseStatus>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+        }
+
+        public void Push(byte[] data) => _inbound.Writer.TryWrite(new Inbound([data], false));
+
+        public void PushFragments(params byte[][] fragments) =>
+            _inbound.Writer.TryWrite(new Inbound(fragments, false));
+
+        public void PushClose() => _inbound.Writer.TryWrite(new Inbound([], true));
+    }
 
     // ================================================================
     // Constructor validation
@@ -244,7 +378,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(null!, _loggerMock.Object, _senderMock.Object,
                 _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object, CreateQueueFactory()));
+                _hostLifetimeMock.Object));
     }
 
     [Fact]
@@ -253,7 +387,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, null!, _senderMock.Object,
                 _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object, CreateQueueFactory()));
+                _hostLifetimeMock.Object));
     }
 
     [Fact]
@@ -262,7 +396,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, null!,
                 _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object, CreateQueueFactory()));
+                _hostLifetimeMock.Object));
     }
 
     [Fact]
@@ -271,7 +405,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
                 null!, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object, CreateQueueFactory()));
+                _hostLifetimeMock.Object));
     }
 
     [Fact]
@@ -280,7 +414,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
                 _subscriptionMock.Object, null!, _instanceMock.Object,
-                _hostLifetimeMock.Object, CreateQueueFactory()));
+                _hostLifetimeMock.Object));
     }
 
     [Fact]
@@ -289,7 +423,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
                 _subscriptionMock.Object, _routingMock.Object, null!,
-                _hostLifetimeMock.Object, CreateQueueFactory()));
+                _hostLifetimeMock.Object));
     }
 
     [Fact]
@@ -298,16 +432,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
                 _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                null!, CreateQueueFactory()));
-    }
-
-    [Fact]
-    public void ThrowOnNullQueueFactory()
-    {
-        Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
-                _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object, (IMessageQueueFactory)null!));
+                null!));
     }
 
     // ================================================================
@@ -407,35 +532,20 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     [Fact]
     public async Task ReleaseRoutingWithTheSameConnectionIdItRegistered()
     {
-        Guid registered = Guid.Empty, subscribed = Guid.Empty;
-        _routingMock
-            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Guid, string, CancellationToken>((_, id, _, _) => registered = id)
-            .Returns(Task.CompletedTask);
-        _subscriptionMock
-            .Setup(s => s.Subscribe(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()))
-            .Callback<string, Guid, Func<QueuedMessageResponse, CancellationToken, Task>>((_, id, _) => subscribed = id);
-
         var service = CreateService();
         await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
         await service.DisposeAsync();
 
-        Assert.NotEqual(Guid.Empty, registered);
-        Assert.Equal(registered, subscribed);
-        _routingMock.Verify(r => r.UnregisterAsync(TEST_CLIENT_ID, registered, It.IsAny<CancellationToken>()), Times.Once);
-        _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID, registered), Times.AtLeastOnce);
+        Assert.NotEqual(Guid.Empty, _connectionId);
+        Assert.Equal(_connectionId, _subscriberConnectionId);
+        _routingMock.Verify(r => r.UnregisterAsync(TEST_CLIENT_ID, _connectionId, It.IsAny<CancellationToken>()), Times.Once);
+        _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID, _connectionId), Times.AtLeastOnce);
     }
 
     // Two sockets for the same charger must never share an id.
     [Fact]
     public async Task UseADistinctConnectionIdPerSocket()
     {
-        var ids = new List<Guid>();
-        _routingMock
-            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Guid, string, CancellationToken>((_, id, _, _) => ids.Add(id))
-            .Returns(Task.CompletedTask);
-
         foreach (var _ in Enumerable.Range(0, 2))
         {
             var service = CreateService();
@@ -443,7 +553,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
             await service.DisposeAsync();
         }
 
-        Assert.Equal(2, ids.Distinct().Count());
+        Assert.Equal(2, _registeredIds.Distinct().Count());
     }
 
     // A charger that never connected must not touch the routing table.
@@ -456,6 +566,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         _routingMock.Verify(
             r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         _subscriptionMock.Verify(s => s.Unsubscribe(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
+        Assert.False(HasPublished(CommsMessageType.ClientDisconnect));
     }
 
     // A failing routing unregister must not prevent the socket from closing down.
@@ -504,388 +615,230 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         await using var service = CreateService();
         await service.Consume(wsMock.Object, TEST_CLIENT_ID);
 
-        _senderMock.Verify(q => q.SendAsync(
-            It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.False(HasPublished(CommsMessageType.OcppFrame));
     }
 
     // ================================================================
-    // Message validation
+    // Connection events
     // ================================================================
 
+    // Core learns the charger exists only after its route is in place.
     [Fact]
-    public async Task DropMessageWithUnparseableId()
+    public async Task PublishClientConnectAfterRegister()
     {
-        var invalidMessage = Encoding.UTF8.GetBytes("not-a-valid-ocpp-message");
+        var service = CreateService();
+        await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
 
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    invalidMessage.CopyTo(buffer.Array!, buffer.Offset);
-                    return Task.FromResult(
-                        new WebSocketReceiveResult(invalidMessage.Length, WebSocketMessageType.Text, true));
-                }
-                return Task.FromResult(
-                    new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                        WebSocketCloseStatus.NormalClosure, "done"));
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 2 ? WebSocketCloseStatus.NormalClosure : null);
-        wsMock.Setup(ws => ws.CloseAsync(
-                It.IsAny<WebSocketCloseStatus>(),
-                It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
-
-        _senderMock.Verify(q => q.SendAsync(
-            It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        var register = IndexOfEvent("register:");
+        var connect = IndexOfEvent("send:ClientConnect");
+        Assert.True(register >= 0, "route was never registered");
+        Assert.True(connect >= 0, "ClientConnect was never published");
+        Assert.True(register < connect, "ClientConnect was published before the route was registered");
     }
 
-    // ================================================================
-    // Envelope shape
-    // ================================================================
-
-    // Everything published to the CSMS must be a QueuedMessageRequest carrying this
-    // instance's response queue — that's how the CSMS knows where to reply.
     [Fact]
-    public async Task WrapOutboundMessagesInQueuedRequestEnvelope()
+    public async Task ClientConnectCarriesConnectionId()
     {
-        var chargerRequest = CreateOcppCall("req-1", "BootNotification");
-        var requestBytes = Encoding.UTF8.GetBytes(chargerRequest);
+        var service = CreateService();
+        await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
 
-        var published = new List<byte[]>();
-        _senderMock
-            .Setup(q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-            .Callback<string, byte[], CancellationToken>((_, payload, _) => published.Add(payload))
-            .Returns(Task.CompletedTask);
+        var connect = FindPublished(CommsMessageType.ClientConnect);
+        Assert.NotNull(connect);
+        Assert.Equal(TEST_CLIENT_ID, connect!.ClientIdentifier);
+        Assert.Equal(TEST_RESPONSE_QUEUE, connect.ResponseQueue);
+        Assert.Equal(TEST_CLIENT_ID, connect.Payload.ClientIdentifier);
+        Assert.Equal(_connectionId.ToString(), connect.Payload.ConnectionIdentifier);
+        Assert.Empty(connect.Payload.Payload);
+    }
 
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns((ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    requestBytes.CopyTo(buffer.Array!, buffer.Offset);
-                    return Task.FromResult(
-                        new WebSocketReceiveResult(requestBytes.Length, WebSocketMessageType.Text, true));
-                }
-                return Task.FromResult(
-                    new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                        WebSocketCloseStatus.NormalClosure, "done"));
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 2 ? WebSocketCloseStatus.NormalClosure : null);
-        WireWebSocketSendCapture(wsMock);
+    // Core must see the route gone before it decides whether to un-boot the charger.
+    [Fact]
+    public async Task PublishClientDisconnectAfterUnregister()
+    {
+        var service = CreateService();
+        await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
+        await service.DisposeAsync();
 
-        await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
+        var unregister = IndexOfEvent("unregister");
+        var disconnect = IndexOfEvent("send:ClientDisconnect");
+        Assert.True(unregister >= 0, "route was never unregistered");
+        Assert.True(disconnect >= 0, "ClientDisconnect was never published");
+        Assert.True(unregister < disconnect, "ClientDisconnect was published before the route was unregistered");
+    }
 
-        var envelope = QueuedMessageRequest.Parser.ParseFrom(Assert.Single(published));
+    [Fact]
+    public async Task ClientDisconnectCarriesConnectionId()
+    {
+        var service = CreateService();
+        await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
+        await service.DisposeAsync();
 
-        Assert.Equal(TEST_CLIENT_ID, envelope.ClientIdentifier);
-        Assert.Equal(TEST_RESPONSE_QUEUE, envelope.ResponseQueue);
-        Assert.Equal(CommsMessageType.OcppRequest, envelope.Payload.MessageType);
-        Assert.Equal(chargerRequest, envelope.Payload.Payload.ToStringUtf8());
+        var disconnect = FindPublished(CommsMessageType.ClientDisconnect);
+        Assert.NotNull(disconnect);
+        Assert.Equal(TEST_CLIENT_ID, disconnect!.ClientIdentifier);
+        Assert.Equal(TEST_RESPONSE_QUEUE, disconnect.ResponseQueue);
+        Assert.Equal(_connectionId.ToString(), disconnect.Payload.ConnectionIdentifier);
+        Assert.Empty(disconnect.Payload.Payload);
     }
 
     // ================================================================
-    // OCPP synchronization protocol
+    // Ingress
     // ================================================================
 
-    // Scenario: Charger sends a Call, CSMS responds with CallResult.
-    // The response must be correlated by message ID and forwarded back to the charger.
+    // WebApi is a bridge: every complete message goes to Core unchanged, wrapped
+    // as one OcppFrame tagged with this socket's connection id.
     [Fact]
-    public async Task ForwardCsmsResponseToChargerAfterRequest()
+    public async Task PublishOcppFrameForIncomingMessage()
     {
-        var chargerRequest = CreateOcppCall("req-1", "BootNotification");
-        var csmsResponse = CreateOcppCallResult("req-1");
-        var requestBytes = Encoding.UTF8.GetBytes(chargerRequest);
-
-        // When the charger request is forwarded to Redis, inject the CSMS response.
-        _senderMock
-            .Setup(q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-            .Returns<string, byte[], CancellationToken>((_, _, _) =>
-            {
-                PushInbound(BuildCsmsResponse(TEST_CLIENT_ID, csmsResponse));
-                return Task.CompletedTask;
-            });
-
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(async (ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    requestBytes.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(requestBytes.Length, WebSocketMessageType.Text, true);
-                }
-                // Wait long enough for the subscription pump to deliver the CSMS response.
-                await Task.Delay(100, ct);
-                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                    WebSocketCloseStatus.NormalClosure, "done");
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 2 ? WebSocketCloseStatus.NormalClosure : null);
-
-        var sentToWs = WireWebSocketSendCapture(wsMock);
-
         await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
+        var (ws, consume, _) = await StartConsumeAsync(service);
 
-        _senderMock.Verify(
-            q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Single(sentToWs);
-        Assert.Equal(csmsResponse, Encoding.UTF8.GetString(sentToWs[0]));
+        var raw = Encoding.UTF8.GetBytes(CreateOcppCall("req-1", "BootNotification"));
+        ws.Push(raw);
+
+        await WaitUntilAsync(() => HasPublished(CommsMessageType.OcppFrame), "frame published");
+
+        var frame = FindPublished(CommsMessageType.OcppFrame)!;
+        Assert.Equal(TEST_CLIENT_ID, frame.ClientIdentifier);
+        Assert.Equal(TEST_RESPONSE_QUEUE, frame.ResponseQueue);
+        Assert.Equal(TEST_CLIENT_ID, frame.Payload.ClientIdentifier);
+        Assert.Equal(_connectionId.ToString(), frame.Payload.ConnectionIdentifier);
+        Assert.Equal(raw, frame.Payload.Payload.ToByteArray());
+
+        ws.PushClose();
+        await consume;
     }
 
-    // Scenario: CSMS initiates a Call to the charger, charger responds with CallResult.
-    // The charger's response must be correlated and forwarded back to Redis.
+    // WebApi never parses OCPP, so garbage is forwarded untouched rather than dropped.
     [Fact]
-    public async Task ForwardChargerResponseAfterCsmsInitiatedRequest()
+    public async Task ForwardUnparseableMessageAsOcppFrame()
     {
-        var csmsRequest = CreateOcppCall("out-1", "Reset");
-        var chargerResponse = CreateOcppCallResult("out-1");
-        var responseBytes = Encoding.UTF8.GetBytes(chargerResponse);
-
-        // Pre-queue the CSMS request so the pump delivers it as soon as we subscribe.
-        PushInbound(BuildCsmsRequest(TEST_CLIENT_ID, csmsRequest));
-
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(async (ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    // Give the pump time to deliver csmsRequest and set _processingOutboundId.
-                    await Task.Delay(60, ct);
-                    responseBytes.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(
-                        responseBytes.Length, WebSocketMessageType.Text, true);
-                }
-                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                    WebSocketCloseStatus.NormalClosure, "done");
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 2 ? WebSocketCloseStatus.NormalClosure : null);
-
-        var sentToWs = WireWebSocketSendCapture(wsMock);
-
         await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
+        var (ws, consume, _) = await StartConsumeAsync(service);
 
-        Assert.Single(sentToWs);
-        Assert.Equal(csmsRequest, Encoding.UTF8.GetString(sentToWs[0]));
-        _senderMock.Verify(
-            q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+        var raw = Encoding.UTF8.GetBytes("not-a-valid-ocpp-message");
+        ws.Push(raw);
+
+        await WaitUntilAsync(() => HasPublished(CommsMessageType.OcppFrame), "frame published");
+
+        var frame = FindPublished(CommsMessageType.OcppFrame)!;
+        Assert.Equal(raw, frame.Payload.Payload.ToByteArray());
+
+        ws.PushClose();
+        await consume;
     }
 
-    // Scenario: Charger sends two Calls before receiving a response to the first.
-    // Second request must be queued. Once CSMS responds to the first, the second is drained.
     [Fact]
-    public async Task QueueSecondChargerRequestUntilFirstIsAnswered()
+    public async Task PublishEachCompleteMessage()
     {
-        var req1 = CreateOcppCall("req-1", "BootNotification");
-        var req2 = CreateOcppCall("req-2", "Heartbeat");
-        var csmsResponse1 = CreateOcppCallResult("req-1");
-        var bytes1 = Encoding.UTF8.GetBytes(req1);
-        var bytes2 = Encoding.UTF8.GetBytes(req2);
-
-        var rabbitSendCount = 0;
-        _senderMock
-            .Setup(q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-            .Callback<string, byte[], CancellationToken>((_, _, _) => rabbitSendCount++)
-            .Returns(Task.CompletedTask);
-
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(async (ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    bytes1.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(bytes1.Length, WebSocketMessageType.Text, true);
-                }
-                if (callCount == 2)
-                {
-                    bytes2.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(bytes2.Length, WebSocketMessageType.Text, true);
-                }
-                // Inject CSMS response to req-1, then wait for DrainInbound to fire before closing.
-                PushInbound(BuildCsmsResponse(TEST_CLIENT_ID, csmsResponse1));
-                await Task.Delay(150, ct);
-                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                    WebSocketCloseStatus.NormalClosure, "done");
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 3 ? WebSocketCloseStatus.NormalClosure : null);
-
-        var sentToWs = WireWebSocketSendCapture(wsMock);
-
         await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
+        var (ws, consume, _) = await StartConsumeAsync(service);
 
-        // req-1 forwarded immediately, req-2 drained after CSMS responds = 2 sends.
-        Assert.Equal(2, rabbitSendCount);
-        // CSMS response to req-1 forwarded back to charger.
-        Assert.Single(sentToWs);
-        Assert.Equal(csmsResponse1, Encoding.UTF8.GetString(sentToWs[0]));
+        var first = Encoding.UTF8.GetBytes(CreateOcppCall("req-1", "BootNotification"));
+        var second = Encoding.UTF8.GetBytes(CreateOcppCallResult("out-1"));
+        ws.Push(first);
+        ws.Push(second);
+
+        await WaitUntilAsync(() =>
+        {
+            lock (_gate)
+            {
+                return _published.Count(p => p.Payload.MessageType == CommsMessageType.OcppFrame) == 2;
+            }
+        }, "both frames published");
+
+        var frames = new List<QueuedMessageRequest>();
+        lock (_gate)
+        {
+            frames.AddRange(_published.Where(p => p.Payload.MessageType == CommsMessageType.OcppFrame));
+        }
+
+        Assert.Equal(first, frames[0].Payload.Payload.ToByteArray());
+        Assert.Equal(second, frames[1].Payload.Payload.ToByteArray());
+
+        ws.PushClose();
+        await consume;
     }
 
-    // Scenario: CSMS sends two Calls before the charger responds to the first.
-    // Second request must be queued in the outbound queue. Once the charger responds
-    // to the first, the second is drained and sent to the charger.
+    // A single OCPP message may arrive split across several websocket frames.
     [Fact]
-    public async Task QueueSecondCsmsRequestUntilChargerRespondsToFirst()
+    public async Task AssembleFragmentsIntoOneFrame()
     {
-        var csmsReq1 = CreateOcppCall("out-1", "Reset");
-        var csmsReq2 = CreateOcppCall("out-2", "GetVariables");
-        var chargerResponse = CreateOcppCallResult("out-1");
-        var responseBytes = Encoding.UTF8.GetBytes(chargerResponse);
-
-        // Pre-queue both CSMS requests. The pump delivers them in order.
-        PushInbound(BuildCsmsRequest(TEST_CLIENT_ID, csmsReq1));
-        PushInbound(BuildCsmsRequest(TEST_CLIENT_ID, csmsReq2));
-
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(async (ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    // Wait for the pump to deliver both CSMS requests.
-                    await Task.Delay(100, ct);
-                    responseBytes.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(
-                        responseBytes.Length, WebSocketMessageType.Text, true);
-                }
-                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                    WebSocketCloseStatus.NormalClosure, "done");
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 2 ? WebSocketCloseStatus.NormalClosure : null);
-
-        var sentToWs = WireWebSocketSendCapture(wsMock);
-
         await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
+        var (ws, consume, _) = await StartConsumeAsync(service);
 
-        // Both CSMS requests reached charger: out-1 directly, out-2 after drain.
-        Assert.Equal(2, sentToWs.Count);
-        Assert.Equal(csmsReq1, Encoding.UTF8.GetString(sentToWs[0]));
-        Assert.Equal(csmsReq2, Encoding.UTF8.GetString(sentToWs[1]));
+        var raw = Encoding.UTF8.GetBytes(CreateOcppCall("req-1", "BootNotification"));
+        ws.PushFragments(raw[..10], raw[10..25], raw[25..]);
 
-        _senderMock.Verify(
-            q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+        await WaitUntilAsync(() => HasPublished(CommsMessageType.OcppFrame), "fragment published");
+
+        var frame = FindPublished(CommsMessageType.OcppFrame)!;
+        Assert.Equal(raw, frame.Payload.Payload.ToByteArray());
+
+        ws.PushClose();
+        await consume;
     }
 
-    // Scenario: Full duplex — charger and CSMS each have an in-flight request simultaneously.
-    //
-    // Timeline:
-    //   1. Charger sends  [2,"req-1","BootNotification",{}]  → _processingInboundId = "req-1"
-    //   2. CSMS   sends  [2,"out-1","Reset",{}]              → _processingOutboundId = "out-1"
-    //   3. Charger responds [3,"out-1",{}]                    → clears outbound slot
-    //   4. CSMS   responds [3,"req-1",{}]                     → clears inbound slot
+    // ================================================================
+    // Delivery
+    // ================================================================
+
+    // A delivery addressed to this socket is written to it as the raw payload.
     [Fact]
-    public async Task HandleBidirectionalMessagesWithIndependentSlots()
+    public async Task WriteDeliveryToSocketWhenConnectionMatches()
     {
-        var chargerReq = CreateOcppCall("req-1", "BootNotification");
-        var csmsReq = CreateOcppCall("out-1", "Reset");
-        var chargerResp = CreateOcppCallResult("out-1");
-        var csmsResp = CreateOcppCallResult("req-1");
-
-        var reqBytes = Encoding.UTF8.GetBytes(chargerReq);
-        var respBytes = Encoding.UTF8.GetBytes(chargerResp);
-
-        var rabbitSendCount = 0;
-        _senderMock
-            .Setup(q => q.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-            .Returns<string, byte[], CancellationToken>((_, _, _) =>
-            {
-                rabbitSendCount++;
-                if (rabbitSendCount == 1)
-                    PushInbound(BuildCsmsRequest(TEST_CLIENT_ID, csmsReq));
-                else if (rabbitSendCount == 2)
-                    PushInbound(BuildCsmsResponse(TEST_CLIENT_ID, csmsResp));
-                return Task.CompletedTask;
-            });
-
-        var callCount = 0;
-        var wsMock = new Mock<WebSocket>();
-        wsMock.Setup(ws => ws.State).Returns(WebSocketState.Open);
-        wsMock.Setup(ws => ws.ReceiveAsync(
-                It.IsAny<ArraySegment<byte>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(async (ArraySegment<byte> buffer, CancellationToken ct) =>
-            {
-                callCount++;
-                if (callCount == 1)
-                {
-                    // Step 1: charger sends its request.
-                    reqBytes.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(reqBytes.Length, WebSocketMessageType.Text, true);
-                }
-                if (callCount == 2)
-                {
-                    // Wait for the pump to deliver csmsReq and set _processingOutboundId.
-                    await Task.Delay(60, ct);
-                    // Step 3: charger responds to CSMS request.
-                    respBytes.CopyTo(buffer.Array!, buffer.Offset);
-                    return new WebSocketReceiveResult(respBytes.Length, WebSocketMessageType.Text, true);
-                }
-                // Wait for the pump to deliver csmsResp to charger.
-                await Task.Delay(60, ct);
-                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true,
-                    WebSocketCloseStatus.NormalClosure, "done");
-            });
-        wsMock.Setup(ws => ws.CloseStatus)
-            .Returns(() => callCount >= 3 ? WebSocketCloseStatus.NormalClosure : null);
-
-        var sentToWs = WireWebSocketSendCapture(wsMock);
-
         await using var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
+        var (ws, consume, sent) = await StartConsumeAsync(service);
 
-        // Two messages sent to charger: CSMS request (out-1), then CSMS response (req-1).
-        Assert.Equal(2, sentToWs.Count);
-        Assert.Equal(csmsReq, Encoding.UTF8.GetString(sentToWs[0]));
-        Assert.Equal(csmsResp, Encoding.UTF8.GetString(sentToWs[1]));
+        var ocpp = CreateOcppCallResult("req-1");
+        PushInbound(BuildDelivery(TEST_CLIENT_ID, _connectionId.ToString(), ocpp));
 
-        // Two messages sent to core: charger request (req-1), then charger response (out-1).
-        Assert.Equal(2, rabbitSendCount);
+        await WaitUntilAsync(() => sent.Count == 1, "delivery written");
+
+        Assert.Equal(ocpp, Encoding.UTF8.GetString(Assert.Single(sent)));
+
+        ws.PushClose();
+        await consume;
+    }
+
+    // Deliveries for another connection of the same charger must never reach this
+    // socket, or a reconnected charger would talk over its successor.
+    [Fact]
+    public async Task DropDeliveryWhenConnectionDoesNotMatch()
+    {
+        await using var service = CreateService();
+        var (ws, consume, sent) = await StartConsumeAsync(service);
+
+        PushInbound(BuildDelivery(TEST_CLIENT_ID, Guid.NewGuid().ToString(), CreateOcppCallResult("stale")));
+        PushInbound(BuildDelivery(TEST_CLIENT_ID, _connectionId.ToString(), CreateOcppCallResult("live")));
+
+        await WaitUntilAsync(() => sent.Count >= 1, "live delivery written");
+        await Task.Delay(50);
+
+        Assert.Single(sent);
+        Assert.Equal(CreateOcppCallResult("live"), Encoding.UTF8.GetString(sent.Single()));
+
+        ws.PushClose();
+        await consume;
+    }
+
+    [Fact]
+    public async Task WriteEveryMatchingDelivery()
+    {
+        await using var service = CreateService();
+        var (ws, consume, sent) = await StartConsumeAsync(service);
+
+        var first = CreateOcppCallResult("out-1");
+        var second = CreateOcppCallResult("out-2");
+        PushInbound(BuildDelivery(TEST_CLIENT_ID, _connectionId.ToString(), first));
+        PushInbound(BuildDelivery(TEST_CLIENT_ID, _connectionId.ToString(), second));
+
+        await WaitUntilAsync(() => sent.Count == 2, "both deliveries written");
+
+        Assert.Equal(first, Encoding.UTF8.GetString(sent.ElementAt(0)));
+        Assert.Equal(second, Encoding.UTF8.GetString(sent.ElementAt(1)));
+
+        ws.PushClose();
+        await consume;
     }
 }

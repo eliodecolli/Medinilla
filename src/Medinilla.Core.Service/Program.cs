@@ -1,9 +1,11 @@
 ﻿using Medinilla.Core;
 using Medinilla.Core.Interfaces;
+using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service;
 using Medinilla.Core.Service.Communication;
 using Medinilla.Core.Service.Events;
 using Medinilla.Core.Service.Interfaces;
+using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.Service.Types;
 using Medinilla.Core.v1;
 using Medinilla.DataAccess;
@@ -36,7 +38,8 @@ builder.Services.AddRealTimeServices();
 builder.Services.AddWebSocketRoutingTable();
 
 builder.Services.AddSingleton(CommunicationSettings.FromSettingsFile("settings.json"));
-builder.Services.AddScoped<IOcppRequestDispatcher, OcppRequestDispatcher>();
+builder.Services.AddOcppRedisSequencing();
+builder.Services.AddScoped<IChargerTransport, ChargerTransport>();
 builder.Services.AddSingleton<MedinillaGrpc>();
 builder.Services.AddSingleton<MedinillaQueryGrpc>();
 builder.Services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();
@@ -44,6 +47,7 @@ builder.Services.AddScoped<IChargerEventPublisher, RedisChargerEventPublisher>()
 builder.Services.AddSingleton<IInterfaceCommunication, CoreInterfaceCommunication>();
 
 builder.Services.AddHostedService<InboundWorker>();
+builder.Services.AddHostedService<OcppCallTimeoutSweeperWorker>();
 
 builder.Services.AddGrpc();
 

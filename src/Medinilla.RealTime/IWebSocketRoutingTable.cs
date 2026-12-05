@@ -20,10 +20,6 @@ public interface IWebSocketRoutingTable
     /// </summary>
     Task UnregisterAsync(string clientId, Guid connectionId, CancellationToken ct = default);
 
-    /// <summary>Returns null when no instance currently hosts the charger.</summary>
-    [Obsolete("Use GetRouteAsync.")]
-    Task<string?> GetResponseQueueAsync(string clientId, CancellationToken ct = default);
-
     // Null when no instance hosts the charger. Stored value is "queue|connectionId".
     Task<ChargerRoute?> GetRouteAsync(string clientId, CancellationToken ct = default);
 

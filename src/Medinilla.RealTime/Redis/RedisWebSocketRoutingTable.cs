@@ -26,7 +26,7 @@ internal sealed class RedisWebSocketRoutingTable(
 
     public async Task RegisterAsync(string clientId, Guid connectionId, string queue, CancellationToken hostCt = default)
     {
-        await db.StringSetAsync(Key(clientId), queue, Ttl);
+        await db.StringSetAsync(Key(clientId), Value(queue, connectionId), Ttl);
 
         // A re-register for the same charger supersedes the previous refresh loop.
         var cts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
@@ -69,25 +69,50 @@ internal sealed class RedisWebSocketRoutingTable(
         // The loop owns disposal, so cancelling here cannot race it.
         await entry.Cts.CancelAsync();
 
-        // Another instance may already host a newer connection for this charger. Its
-        // refresh loop re-upserts the key within one refresh interval.
-        await db.KeyDeleteAsync(Key(clientId));
+        // Delete only our own value. Another instance may already host a newer
+        // connection for this charger.
+        var transaction = db.CreateTransaction();
+        transaction.AddCondition(Condition.StringEqual(Key(clientId), Value(entry.Queue, connectionId)));
+        _ = transaction.KeyDeleteAsync(Key(clientId));
+        await transaction.ExecuteAsync();
     }
 
-    public async Task<string?> GetResponseQueueAsync(string clientId, CancellationToken ct = default)
-        => await db.StringGetAsync(Key(clientId));
+    public async Task<ChargerRoute?> GetRouteAsync(string clientId, CancellationToken ct = default)
+    {
+        var value = await db.StringGetAsync(Key(clientId));
+        if (value.IsNull)
+        {
+            return null;
+        }
 
-    public Task<ChargerRoute?> GetRouteAsync(string clientId, CancellationToken ct = default)
-        => throw new NotImplementedException();
+        var route = Parse(value.ToString());
+        return route.ConnectionId is null ? null : new ChargerRoute(route.Queue, route.ConnectionId.Value);
+    }
 
     public Task RefreshEntryAsync(string clientId, CancellationToken ct = default)
     {
         if (_entries.TryGetValue(clientId, out var entry))
         {
-            return db.StringSetAsync(Key(clientId), entry.Queue, Ttl);
+            return db.StringSetAsync(Key(clientId), Value(entry.Queue, entry.ConnectionId), Ttl);
         }
 
         return Task.CompletedTask;
+    }
+
+    private static string Value(string queue, Guid connectionId) => $"{queue}|{connectionId}";
+
+    private static (string Queue, Guid? ConnectionId) Parse(string value)
+    {
+        var separator = value.IndexOf('|');
+        if (separator < 0)
+        {
+            // Legacy entries stored only the queue.
+            return (value, null);
+        }
+
+        var queue = value[..separator];
+        var connection = Guid.TryParse(value[(separator + 1)..], out var parsed) ? parsed : (Guid?)null;
+        return (queue, connection);
     }
 
     private async Task RefreshLoop(string clientId, Entry entry)

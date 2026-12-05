@@ -5,15 +5,6 @@ namespace Medinilla.Core.Interfaces;
 
 public interface IOcppCallRouter
 {
-    [Obsolete("Use HandleFrameAsync.")]
-    Task<RpcResult?> RouteOcppCall(byte[] buffer, string? clientIdentifier);
-
-    [Obsolete("Use SubmitCallAsync.")]
-    Task SubmitAsync(string clientIdentifier, OcppCallRequest request);
-
-    [Obsolete("Use HandleDisconnectAsync.")]
-    Task DisconnectClient(string clientIdentifier);
-
     Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default);
 
     Task HandleConnectAsync(string chargerId, string connectionId, CancellationToken ct = default);

@@ -178,7 +178,7 @@ Redis keys. Use the `OcppSequencing.ReadyQueue`, `OutboundQueue(c)` and
 | Key | Meaning |
 |---|---|
 | `medinilla.ocpp.out.{c}` | The charger's queued outbound CALLs |
-| `medinilla.ocpp.out.ready` | Charger IDs that may have work |
+| `medinilla.ocpp.ready` | Charger IDs that may have work |
 | `medinilla.ocpp.active.in.{c}` | The charger's outstanding inbound CALL |
 | `medinilla.ocpp.active.out.{c}` | Our outstanding CALL to the charger |
 
@@ -315,7 +315,7 @@ and `ICommandExecutionService`.
 ### Stream D: Core.Service host and wiring
 
 - `CoreInterfaceCommunication`: one loop calls
-  `ReceiveAnyAsync([RequestQueue, "medinilla.ocpp.out.ready"])`, swapping the
+  `ReceiveAnyAsync([RequestQueue, "medinilla.ocpp.ready"])`, swapping the
   key order on every call. Dispatch each item with `Task.Run` in a new scope:
   - Ingress `OcppFrame` → `HandleFrameAsync`
   - `ClientConnect` → `HandleConnectAsync`
