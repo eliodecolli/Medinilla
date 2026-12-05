@@ -3,14 +3,22 @@ syntax = "proto3";
 package medinilla.core.SharedContracts.comms;
 
 enum CommsMessageType {
-	OcppRequest = 0;
-	OcppResponse = 1;
+    // Legacy OCPP frame types. Kept unchanged on the wire until old hosts are
+    // drained; new code uses OcppFrame.
+    OcppRequest      = 0;
+    OcppResponse     = 1;
+    ClientDisconnect = 2;
 
-  ClientDisconnect = 2;
+    // One envelope for every OCPP-J frame: CALL, CALLRESULT or CALLERROR.
+    OcppFrame        = 3;
 }
 
 message Comms {
-	CommsMessageType MessageType = 1;
-	string ClientIdentifier = 2;
-	bytes Payload = 3;
+    CommsMessageType MessageType          = 1;
+    string           ClientIdentifier     = 2;
+    bytes            Payload              = 3;
+
+    // Opaque per-socket identity set by WebApi. Empty only for traffic that
+    // predates this field.
+    string           ConnectionIdentifier = 4;
 }

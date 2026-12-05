@@ -15,36 +15,62 @@ internal sealed class RedisWebSocketRoutingTable(
 
     private const string KeyPrefix = "medinilla.ws.routing";
 
-    private sealed record Entry(string Queue, CancellationTokenSource Cts);
+    private sealed class Entry(Guid connectionId, string queue, CancellationTokenSource cts)
+    {
+        public Guid ConnectionId { get; } = connectionId;
+        public string Queue { get; } = queue;
+        public CancellationTokenSource Cts { get; } = cts;
+    }
 
     private static string Key(string clientId) => $"{KeyPrefix}.{clientId}";
 
-    public async Task RegisterAsync(string clientId, string queue, CancellationToken hostCt = default)
+    public async Task RegisterAsync(string clientId, Guid connectionId, string queue, CancellationToken hostCt = default)
     {
         await db.StringSetAsync(Key(clientId), queue, Ttl);
 
         // A re-register for the same charger supersedes the previous refresh loop.
         var cts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
-        var entry = new Entry(queue, cts);
+        var entry = new Entry(connectionId, queue, cts);
 
-        if (_entries.TryRemove(clientId, out var previous))
+        Entry? previous = null;
+        _entries.AddOrUpdate(
+            clientId,
+            entry,
+            (_, existing) =>
+            {
+                previous = existing;
+                return entry;
+            });
+
+        if (previous is not null && !ReferenceEquals(previous, entry))
         {
             await previous.Cts.CancelAsync();
         }
 
-        _entries[clientId] = entry;
-
         _ = Task.Run(() => RefreshLoop(clientId, entry), CancellationToken.None);
     }
 
-    public async Task UnregisterAsync(string clientId, CancellationToken ct = default)
+    public async Task UnregisterAsync(string clientId, Guid connectionId, CancellationToken ct = default)
     {
-        if (_entries.TryRemove(clientId, out var entry))
+        // Only the owning connection may tear the entry down. A stale socket whose
+        // teardown runs after its successor registered must leave both the entry and
+        // the key alone, or the live charger becomes unroutable.
+        if (!_entries.TryGetValue(clientId, out var entry) || entry.ConnectionId != connectionId)
         {
-            // The loop owns disposal, so cancelling here cannot race it.
-           await entry.Cts.CancelAsync();
+            return;
         }
 
+        if (!_entries.TryRemove(KeyValuePair.Create(clientId, entry)))
+        {
+            // Superseded between the read and the remove.
+            return;
+        }
+
+        // The loop owns disposal, so cancelling here cannot race it.
+        await entry.Cts.CancelAsync();
+
+        // Another instance may already host a newer connection for this charger. Its
+        // refresh loop re-upserts the key within one refresh interval.
         await db.KeyDeleteAsync(Key(clientId));
     }
 

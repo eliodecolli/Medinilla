@@ -10,7 +10,9 @@ public interface ISubscriptionReceiver : IAsyncDisposable
 {
     void Start(string queueName);
 
-    void Subscribe(string routingKey, Func<QueuedMessageResponse, CancellationToken, Task> onMessage);
+    /// <summary>Last subscriber wins: a reconnecting charger replaces its stale callback.</summary>
+    void Subscribe(string routingKey, Guid connectionId, Func<QueuedMessageResponse, CancellationToken, Task> onMessage);
 
-    void Unsubscribe(string routingKey);
+    /// <summary>No-op unless <paramref name="connectionId"/> still owns the subscription.</summary>
+    void Unsubscribe(string routingKey, Guid connectionId);
 }

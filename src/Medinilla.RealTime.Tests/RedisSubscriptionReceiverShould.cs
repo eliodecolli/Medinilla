@@ -13,6 +13,8 @@ public class RedisSubscriptionReceiverShould
     private const string CLIENT_A = "CHARGER-A";
     private const string CLIENT_B = "CHARGER-B";
 
+    private static readonly Guid Conn = Guid.NewGuid();
+
     private readonly Mock<IReceiver> _receiverMock = new();
     private readonly Mock<ILogger<RedisSubscriptionReceiver>> _loggerMock = new();
 
@@ -62,7 +64,7 @@ public class RedisSubscriptionReceiverShould
         var received = new TaskCompletionSource<QueuedMessageResponse>();
 
         await using var receiver = CreateReceiver();
-        receiver.Subscribe(CLIENT_A, (response, _) =>
+        receiver.Subscribe(CLIENT_A, Conn, (response, _) =>
         {
             received.TrySetResult(response);
             return Task.CompletedTask;
@@ -86,7 +88,7 @@ public class RedisSubscriptionReceiverShould
         receiver.Start("some-other-queue");
 
         var received = new TaskCompletionSource();
-        receiver.Subscribe(CLIENT_A, (_, _) =>
+        receiver.Subscribe(CLIENT_A, Conn, (_, _) =>
         {
             received.TrySetResult();
             return Task.CompletedTask;
@@ -105,7 +107,7 @@ public class RedisSubscriptionReceiverShould
         var first = new TaskCompletionSource();
 
         await using var receiver = CreateReceiver();
-        receiver.Subscribe(CLIENT_A, (_, _) =>
+        receiver.Subscribe(CLIENT_A, Conn, (_, _) =>
         {
             Interlocked.Increment(ref deliveries);
             first.TrySetResult();
@@ -116,12 +118,34 @@ public class RedisSubscriptionReceiverShould
         Push(CLIENT_A);
         Assert.True(await Settles(first.Task));
 
-        receiver.Unsubscribe(CLIENT_A);
+        receiver.Unsubscribe(CLIENT_A, Conn);
         Push(CLIENT_A);
 
         // Give the loop room to dispatch the second message if it wrongly still can.
         await Task.Delay(200);
         Assert.Equal(1, Volatile.Read(ref deliveries));
+    }
+
+    // Reconnect race: the old socket's teardown runs after the new socket subscribed.
+    // The successor's callback must survive.
+    [Fact]
+    public async Task IgnoreUnsubscribeFromASupersededConnection()
+    {
+        var received = new TaskCompletionSource();
+
+        await using var receiver = CreateReceiver();
+        receiver.Subscribe(CLIENT_A, Conn, (_, _) => Task.CompletedTask);
+        receiver.Subscribe(CLIENT_A, Guid.NewGuid(), (_, _) =>
+        {
+            received.TrySetResult();
+            return Task.CompletedTask;
+        });
+        receiver.Start(QUEUE);
+
+        receiver.Unsubscribe(CLIENT_A, Conn);
+        Push(CLIENT_A);
+
+        Assert.True(await Settles(received.Task), "successor's callback was removed by a stale unsubscribe");
     }
 
     [Fact]
@@ -131,7 +155,7 @@ public class RedisSubscriptionReceiverShould
         var forB = new TaskCompletionSource();
 
         await using var receiver = CreateReceiver();
-        receiver.Subscribe(CLIENT_B, (_, _) =>
+        receiver.Subscribe(CLIENT_B, Conn, (_, _) =>
         {
             Interlocked.Increment(ref deliveries);
             forB.TrySetResult();
@@ -153,7 +177,7 @@ public class RedisSubscriptionReceiverShould
         var delivered = new TaskCompletionSource();
 
         await using var receiver = CreateReceiver();
-        receiver.Subscribe(CLIENT_A, (_, _) =>
+        receiver.Subscribe(CLIENT_A, Conn, (_, _) =>
         {
             delivered.TrySetResult();
             return Task.CompletedTask;
@@ -173,7 +197,7 @@ public class RedisSubscriptionReceiverShould
         var calls = 0;
 
         await using var receiver = CreateReceiver();
-        receiver.Subscribe(CLIENT_A, (_, _) =>
+        receiver.Subscribe(CLIENT_A, Conn, (_, _) =>
         {
             if (Interlocked.Increment(ref calls) == 1)
             {
@@ -198,7 +222,7 @@ public class RedisSubscriptionReceiverShould
         var calls = 0;
 
         await using var receiver = CreateReceiver();
-        receiver.Subscribe(CLIENT_A, (_, _) =>
+        receiver.Subscribe(CLIENT_A, Conn, (_, _) =>
         {
             if (Interlocked.Increment(ref calls) == 1)
             {

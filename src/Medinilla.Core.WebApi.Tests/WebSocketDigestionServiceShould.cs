@@ -70,10 +70,10 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
             .Returns(Task.CompletedTask);
 
         _routingMock
-            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _routingMock
-            .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _routingMock
             .Setup(r => r.RefreshEntryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -82,16 +82,17 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         _subscriptionMock
             .Setup(s => s.Subscribe(
                 It.IsAny<string>(),
+                It.IsAny<Guid>(),
                 It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()))
-            .Callback<string, Func<QueuedMessageResponse, CancellationToken, Task>>((_, callback) =>
+            .Callback<string, Guid, Func<QueuedMessageResponse, CancellationToken, Task>>((_, _, callback) =>
             {
                 _subscriberCallback = callback;
                 _pump ??= Task.Run(PumpInbound);
             });
 
         _subscriptionMock
-            .Setup(s => s.Unsubscribe(It.IsAny<string>()))
-            .Callback<string>(_ => _subscriberCallback = null);
+            .Setup(s => s.Unsubscribe(It.IsAny<string>(), It.IsAny<Guid>()))
+            .Callback<string, Guid>((_, _) => _subscriberCallback = null);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -387,18 +388,62 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         await service.Consume(wsMock.Object, TEST_CLIENT_ID);
 
         _routingMock.Verify(
-            r => r.RegisterAsync(TEST_CLIENT_ID, TEST_RESPONSE_QUEUE, It.IsAny<CancellationToken>()),
+            r => r.RegisterAsync(TEST_CLIENT_ID, It.IsAny<Guid>(), TEST_RESPONSE_QUEUE, It.IsAny<CancellationToken>()),
             Times.Once);
         _subscriptionMock.Verify(
-            s => s.Subscribe(TEST_CLIENT_ID, It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()),
+            s => s.Subscribe(TEST_CLIENT_ID, It.IsAny<Guid>(), It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()),
             Times.Once);
 
         await service.DisposeAsync();
 
-        _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID), Times.AtLeastOnce);
+        _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID, It.IsAny<Guid>()), Times.AtLeastOnce);
         _routingMock.Verify(
-            r => r.UnregisterAsync(TEST_CLIENT_ID, It.IsAny<CancellationToken>()),
+            r => r.UnregisterAsync(TEST_CLIENT_ID, It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // Teardown must release exactly what this socket registered, so a successor's
+    // routing entry and subscription for the same charger are left alone.
+    [Fact]
+    public async Task ReleaseRoutingWithTheSameConnectionIdItRegistered()
+    {
+        Guid registered = Guid.Empty, subscribed = Guid.Empty;
+        _routingMock
+            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string, CancellationToken>((_, id, _, _) => registered = id)
+            .Returns(Task.CompletedTask);
+        _subscriptionMock
+            .Setup(s => s.Subscribe(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()))
+            .Callback<string, Guid, Func<QueuedMessageResponse, CancellationToken, Task>>((_, id, _) => subscribed = id);
+
+        var service = CreateService();
+        await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
+        await service.DisposeAsync();
+
+        Assert.NotEqual(Guid.Empty, registered);
+        Assert.Equal(registered, subscribed);
+        _routingMock.Verify(r => r.UnregisterAsync(TEST_CLIENT_ID, registered, It.IsAny<CancellationToken>()), Times.Once);
+        _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID, registered), Times.AtLeastOnce);
+    }
+
+    // Two sockets for the same charger must never share an id.
+    [Fact]
+    public async Task UseADistinctConnectionIdPerSocket()
+    {
+        var ids = new List<Guid>();
+        _routingMock
+            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string, CancellationToken>((_, id, _, _) => ids.Add(id))
+            .Returns(Task.CompletedTask);
+
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var service = CreateService();
+            await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
+            await service.DisposeAsync();
+        }
+
+        Assert.Equal(2, ids.Distinct().Count());
     }
 
     // A charger that never connected must not touch the routing table.
@@ -409,8 +454,8 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         await service.DisposeAsync();
 
         _routingMock.Verify(
-            r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _subscriptionMock.Verify(s => s.Unsubscribe(It.IsAny<string>()), Times.Never);
+            r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _subscriptionMock.Verify(s => s.Unsubscribe(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
     }
 
     // A failing routing unregister must not prevent the socket from closing down.
@@ -418,7 +463,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     public async Task SurviveRoutingUnregisterFailureOnDispose()
     {
         _routingMock
-            .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("redis is down"));
 
         var wsMock = CreateClosingWebSocketMock();

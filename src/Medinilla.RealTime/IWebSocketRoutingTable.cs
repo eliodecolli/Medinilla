@@ -6,9 +6,17 @@ namespace Medinilla.RealTime;
 /// </summary>
 public interface IWebSocketRoutingTable
 {
-    Task RegisterAsync(string clientId, string queue, CancellationToken hostCt = default);
+    /// <summary>
+    /// Points <paramref name="clientId"/> at <paramref name="queue"/> on behalf of one
+    /// connection. A later registration for the same charger supersedes this one.
+    /// </summary>
+    Task RegisterAsync(string clientId, Guid connectionId, string queue, CancellationToken hostCt = default);
 
-    Task UnregisterAsync(string clientId, CancellationToken ct = default);
+    /// <summary>
+    /// Drops the entry only while <paramref name="connectionId"/> still owns it, so a
+    /// stale connection's teardown cannot remove its successor's entry.
+    /// </summary>
+    Task UnregisterAsync(string clientId, Guid connectionId, CancellationToken ct = default);
 
     /// <summary>Returns null when no instance currently hosts the charger.</summary>
     Task<string?> GetResponseQueueAsync(string clientId, CancellationToken ct = default);
