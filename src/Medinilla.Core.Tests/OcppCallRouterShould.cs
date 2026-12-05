@@ -730,6 +730,71 @@ public class OcppCallRouterShould
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task DispatchReadyAsync_WhenRoutingAddFails_SettlesExecutionAndReleasesClaim()
+    {
+        var payload = Encoding.UTF8.GetBytes("[2,\"Reset-1\",\"Reset\",{}]");
+        var call = new OutboundCall("Reset-1", "Reset", payload);
+        _sequencerMock
+            .Setup(s => s.TryClaimNextOutboundAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(call);
+
+        var (sut, table) = CreateSut();
+        table.ThrowOnAdd = new InvalidOperationException("table down");
+
+        await sut.DispatchReadyAsync(CLIENT_ID);
+
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "Reset-1" &&
+                r.ActionName == "Reset" &&
+                r.Error &&
+                r.ErrorMessage == "Error contacting charging station")), Times.Once);
+
+        _transportMock.Verify(t => t.SendAsync(
+            It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        Assert.False(await table.Contains("Reset-1"));
+
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            CallDirection.Outbound,
+            CLIENT_ID,
+            new ActiveCall("Reset-1", CONNECTION_ID),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DispatchReadyAsync_WhenCleanupFails_StillReleasesClaim()
+    {
+        var payload = Encoding.UTF8.GetBytes("[2,\"Reset-1\",\"Reset\",{}]");
+        var call = new OutboundCall("Reset-1", "Reset", payload);
+        _sequencerMock
+            .Setup(s => s.TryClaimNextOutboundAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(call);
+        _transportMock
+            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("wire down"));
+
+        var (sut, table) = CreateSut();
+        table.ThrowOnRemove = new InvalidOperationException("remove failed");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sut.DispatchReadyAsync(CLIENT_ID));
+
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "Reset-1" &&
+                r.Error &&
+                r.ErrorMessage == "Error contacting charging station")), Times.Once);
+
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            CallDirection.Outbound,
+            CLIENT_ID,
+            new ActiveCall("Reset-1", CONNECTION_ID),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ----------------------------------------------------------------
     // HandleConnectAsync / HandleDisconnectAsync
     // ----------------------------------------------------------------
@@ -920,14 +985,19 @@ public class OcppCallRouterShould
     {
         private readonly Dictionary<string, string> _entries = new();
 
+        public Exception? ThrowOnAdd { get; set; }
+        public Exception? ThrowOnRemove { get; set; }
+
         public override Task Add(string messageId, string value)
         {
+            if (ThrowOnAdd is not null) throw ThrowOnAdd;
             _entries[messageId] = value;
             return Task.CompletedTask;
         }
 
         public override Task Remove(string messageId)
         {
+            if (ThrowOnRemove is not null) throw ThrowOnRemove;
             _entries.Remove(messageId);
             return Task.CompletedTask;
         }

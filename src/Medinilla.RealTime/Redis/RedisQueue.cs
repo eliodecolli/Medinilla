@@ -30,6 +30,9 @@ public sealed class RedisReceiver : IReceiver
     private const string BLPOP = "BLPOP";
     private const int BlpopTimeoutSeconds = 3;
 
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(5);
+
     public RedisReceiver(ConnectionMultiplexer consumerMux, ILogger<IReceiver> log)
         : this(consumerMux.GetDatabase(), log)
     {
@@ -41,54 +44,72 @@ public sealed class RedisReceiver : IReceiver
         _log = log;
     }
 
-    public async Task<byte[]?> ReceiveAsync(string queue, CancellationToken ct = default)
+    public Task<byte[]?> ReceiveAsync(string queue, CancellationToken ct = default) =>
+        ReceiveWithRetryAsync(async () =>
+        {
+            var result = await _db.ExecuteAsync(BLPOP, queue, BlpopTimeoutSeconds.ToString())
+                .WaitAsync(ct);
+
+            return result is not null && !result.IsNull ? (byte[])result[1]! : null;
+        }, queue, ct);
+
+    public Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default) =>
+        ReceiveWithRetryAsync(async () =>
+        {
+            var args = queues
+                .Cast<object>()
+                .Append(BlpopTimeoutSeconds.ToString())
+                .ToArray();
+
+            var result = await _db.ExecuteAsync(BLPOP, args).WaitAsync(ct);
+
+            return result is not null && !result.IsNull
+                ? new ReceivedMessage((string)result[0]!, (byte[])result[1]!)
+                : null;
+        }, string.Join(",", queues), ct);
+
+    private async Task<T?> ReceiveWithRetryAsync<T>(
+        Func<Task<T?>> receive,
+        string queues,
+        CancellationToken ct) where T : class
     {
+        var retryDelay = InitialRetryDelay;
+
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var result = await _db.ExecuteAsync(BLPOP, queue, BlpopTimeoutSeconds.ToString())
-                    .WaitAsync(ct);
-                if (result is not null && !result.IsNull)
+                var result = await receive();
+                retryDelay = InitialRetryDelay;
+
+                if (result is not null)
                 {
-                    return (byte[])result[1]!;
+                    return result;
                 }
             }
             catch (RedisTimeoutException)
             {
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return null;
+            }
             catch (Exception ex)
             {
-                _log.LogError("RedisReceiver: {queue}: {error}", queue, ex.Message);
-            }
-        }
+                _log.LogError("RedisReceiver: {queues}: {error}", queues, ex.Message);
 
-        return null;
-    }
-
-    public async Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default)
-    {
-        while (!ct.IsCancellationRequested)
-        {
-            try
-            {
-                var args = queues
-                    .Cast<object>()
-                    .Append(BlpopTimeoutSeconds.ToString())
-                    .ToArray();
-
-                var result = await _db.ExecuteAsync(BLPOP, args).WaitAsync(ct);
-                if (result is not null && !result.IsNull)
+                try
                 {
-                    return new ReceivedMessage((string)result[0]!, (byte[])result[1]!);
+                    await Task.Delay(retryDelay, ct);
                 }
-            }
-            catch (RedisTimeoutException)
-            {
-            }
-            catch (Exception ex)
-            {
-                _log.LogError("RedisReceiver: {queues}: {error}", string.Join(",", queues), ex.Message);
+                catch (OperationCanceledException)
+                {
+                    return null;
+                }
+
+                retryDelay = TimeSpan.FromMilliseconds(Math.Min(
+                    retryDelay.TotalMilliseconds * 2,
+                    MaxRetryDelay.TotalMilliseconds));
             }
         }
 

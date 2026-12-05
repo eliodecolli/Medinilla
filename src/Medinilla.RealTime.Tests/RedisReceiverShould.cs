@@ -2,6 +2,7 @@ using Medinilla.RealTime.Redis;
 using Microsoft.Extensions.Logging;
 using Moq;
 using StackExchange.Redis;
+using System.Diagnostics;
 
 namespace Medinilla.RealTime.Tests;
 
@@ -41,5 +42,54 @@ public class RedisReceiverShould
         cts.Cancel();
 
         Assert.Null(await CreateReceiver().ReceiveAnyAsync([QUEUE_A], cts.Token));
+    }
+
+    [Fact]
+    public async Task RetryAfterAnErrorAndReturnTheMessage()
+    {
+        var payload = new byte[] { 1, 2, 3 };
+
+        _dbMock
+            .SetupSequence(db => db.ExecuteAsync("BLPOP", It.IsAny<object[]>()))
+            .ThrowsAsync(new InvalidOperationException("redis down"))
+            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE_B, payload }));
+
+        var message = await CreateReceiver().ReceiveAnyAsync([QUEUE_A, QUEUE_B]);
+
+        Assert.NotNull(message);
+        Assert.Equal(QUEUE_B, message!.Queue);
+        Assert.Equal(payload, message.Payload);
+    }
+
+    [Fact]
+    public async Task RetryAfterAnErrorAndReturnThePayloadOnASingleQueue()
+    {
+        var payload = new byte[] { 4, 5, 6 };
+
+        _dbMock
+            .SetupSequence(db => db.ExecuteAsync("BLPOP", It.IsAny<object[]>()))
+            .ThrowsAsync(new InvalidOperationException("redis down"))
+            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE_A, payload }));
+
+        var received = await CreateReceiver().ReceiveAsync(QUEUE_A);
+
+        Assert.Equal(payload, received);
+    }
+
+    [Fact]
+    public async Task ReturnNullPromptlyWhenCancelledDuringBackoff()
+    {
+        _dbMock
+            .Setup(db => db.ExecuteAsync("BLPOP", It.IsAny<object[]>()))
+            .ThrowsAsync(new InvalidOperationException("redis down"));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+        var stopwatch = Stopwatch.StartNew();
+
+        var message = await CreateReceiver().ReceiveAnyAsync([QUEUE_A], cts.Token);
+
+        stopwatch.Stop();
+        Assert.Null(message);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), $"Took {stopwatch.Elapsed}.");
     }
 }

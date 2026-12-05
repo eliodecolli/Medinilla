@@ -1,6 +1,7 @@
 using Google.Protobuf;
 using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.SharedContracts.Comms;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 using System.Runtime.CompilerServices;
 
@@ -10,16 +11,18 @@ internal sealed class RedisOcppCallSequencer : IOcppCallSequencer
 {
     private readonly IDatabase _db;
     private readonly IServer _server;
+    private readonly ILogger<RedisOcppCallSequencer> _logger;
 
-    public RedisOcppCallSequencer(ConnectionMultiplexer producerMux)
-        : this(producerMux.GetDatabase(), producerMux.GetServer(producerMux.GetEndPoints()[0]))
+    public RedisOcppCallSequencer(ConnectionMultiplexer producerMux, ILogger<RedisOcppCallSequencer> logger)
+        : this(producerMux.GetDatabase(), producerMux.GetServer(producerMux.GetEndPoints()[0]), logger)
     {
     }
 
-    internal RedisOcppCallSequencer(IDatabase db, IServer server)
+    internal RedisOcppCallSequencer(IDatabase db, IServer server, ILogger<RedisOcppCallSequencer> logger)
     {
         _db = db;
         _server = server;
+        _logger = logger;
     }
 
     public Task<bool> TryActivateInboundAsync(string chargerId, ActiveCall call, CancellationToken ct = default)
@@ -62,7 +65,18 @@ internal sealed class RedisOcppCallSequencer : IOcppCallSequencer
             return null;
         }
 
-        var call = Deserialize((byte[])raw!);
+        OutboundCall call;
+        try
+        {
+            call = Deserialize((byte[])raw!);
+        }
+        catch (InvalidProtocolBufferException ex)
+        {
+            _logger.LogError(ex, "Dropping corrupt outbound CALL for charger {ChargerId}.", chargerId);
+            await ReleaseAsync(CallDirection.Outbound, chargerId, placeholder, ct);
+            return null;
+        }
+
         var final = new ActiveCall(call.MessageId, connectionId);
 
         var transaction = _db.CreateTransaction();

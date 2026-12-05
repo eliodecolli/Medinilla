@@ -2,6 +2,7 @@ using Google.Protobuf;
 using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.SharedContracts.Comms;
+using Microsoft.Extensions.Logging.Abstractions;
 using StackExchange.Redis;
 
 namespace Medinilla.Core.Service.Tests.Sequencing;
@@ -15,6 +16,9 @@ public class SequencingRedisIntegrationShould
         => string.IsNullOrWhiteSpace(RedisUri) ? null : ConnectionMultiplexer.Connect(RedisUri!);
 
     private static string NewChargerId() => $"it-{Guid.NewGuid():N}";
+
+    private static RedisOcppCallSequencer CreateSequencer(ConnectionMultiplexer mux)
+        => new(mux, NullLogger<RedisOcppCallSequencer>.Instance);
 
     private static OutboundCall Call(string messageId, byte value)
         => new(messageId, "Reset", [value]);
@@ -49,8 +53,8 @@ public class SequencingRedisIntegrationShould
 
         try
         {
-            var first = new RedisOcppCallSequencer(mux);
-            var second = new RedisOcppCallSequencer(mux);
+            var first = CreateSequencer(mux);
+            var second = CreateSequencer(mux);
 
             await first.EnqueueOutboundAsync(charger, Call("m-1", 1));
             await second.EnqueueOutboundAsync(charger, Call("m-2", 2));
@@ -88,7 +92,7 @@ public class SequencingRedisIntegrationShould
 
         try
         {
-            var sequencer = new RedisOcppCallSequencer(mux);
+            var sequencer = CreateSequencer(mux);
 
             await sequencer.EnqueueOutboundAsync(blockedCharger, Call("a-1", 1));
             await sequencer.EnqueueOutboundAsync(blockedCharger, Call("a-2", 2));
@@ -120,7 +124,7 @@ public class SequencingRedisIntegrationShould
 
         try
         {
-            var sequencer = new RedisOcppCallSequencer(mux);
+            var sequencer = CreateSequencer(mux);
 
             // A stale ready ID with nothing queued: the claim must clear itself.
             await sequencer.SignalReadyAsync(charger);
@@ -151,7 +155,7 @@ public class SequencingRedisIntegrationShould
 
         try
         {
-            var sequencer = new RedisOcppCallSequencer(mux);
+            var sequencer = CreateSequencer(mux);
 
             await sequencer.EnqueueOutboundAsync(charger, Call("m-1", 1));
             var claimed = await sequencer.TryClaimNextOutboundAsync(charger, "conn-a");
@@ -188,7 +192,7 @@ public class SequencingRedisIntegrationShould
 
         try
         {
-            var sequencer = new RedisOcppCallSequencer(mux);
+            var sequencer = CreateSequencer(mux);
 
             await sequencer.EnqueueOutboundAsync(activeCharger, Call("m-1", 1));
             Assert.NotNull(await sequencer.TryClaimNextOutboundAsync(activeCharger, "conn-a"));
@@ -237,7 +241,7 @@ public class SequencingRedisIntegrationShould
 
         try
         {
-            var sequencer = new RedisOcppCallSequencer(mux);
+            var sequencer = CreateSequencer(mux);
 
             await sequencer.EnqueueOutboundAsync(charger, Call("m-1", 1));
             var claimed = await sequencer.TryClaimNextOutboundAsync(charger, "conn-a");

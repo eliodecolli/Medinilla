@@ -2,6 +2,7 @@ using Google.Protobuf;
 using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.SharedContracts.Comms;
+using Microsoft.Extensions.Logging;
 using Moq;
 using StackExchange.Redis;
 
@@ -21,6 +22,7 @@ public class RedisOcppCallSequencerShould
     private readonly Mock<IDatabase> _dbMock = new();
     private readonly Mock<IServer> _serverMock = new();
     private readonly Mock<ITransaction> _transactionMock = new();
+    private readonly Mock<ILogger<RedisOcppCallSequencer>> _loggerMock = new();
 
     public RedisOcppCallSequencerShould()
     {
@@ -33,7 +35,7 @@ public class RedisOcppCallSequencerShould
             .ReturnsAsync(true);
     }
 
-    private RedisOcppCallSequencer CreateSequencer() => new(_dbMock.Object, _serverMock.Object);
+    private RedisOcppCallSequencer CreateSequencer() => new(_dbMock.Object, _serverMock.Object, _loggerMock.Object);
 
     private static byte[] Serialize(string messageId, string action, byte[] payload)
         => new QueuedOutboundCall
@@ -137,6 +139,30 @@ public class RedisOcppCallSequencerShould
         _transactionMock.Verify(t => t.AddCondition(It.IsAny<Condition>()), Times.Once);
         _transactionMock.Verify(t => t.KeyDeleteAsync(ActiveOut, It.IsAny<CommandFlags>()), Times.Once);
         _dbMock.Verify(db => db.ListRightPushAsync(OcppSequencing.ReadyQueue, CHARGER, It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DropACorruptItemReleaseThePlaceholderAndReSignalReady()
+    {
+        _dbMock
+            .Setup(db => db.StringSetAsync(ActiveOut, It.IsAny<RedisValue>(), Ttl, When.NotExists))
+            .ReturnsAsync(true);
+        _dbMock
+            .Setup(db => db.ListLeftPopAsync(OutQueue, It.IsAny<CommandFlags>()))
+            .ReturnsAsync(new byte[] { 0xFF, 0xFF, 0xFF });
+        _dbMock
+            .Setup(db => db.ListLengthAsync(OutQueue, It.IsAny<CommandFlags>()))
+            .ReturnsAsync(1);
+
+        Assert.Null(await CreateSequencer().TryClaimNextOutboundAsync(CHARGER, CONN));
+
+        _transactionMock.Verify(t => t.AddCondition(It.IsAny<Condition>()), Times.Once);
+        _transactionMock.Verify(t => t.KeyDeleteAsync(ActiveOut, It.IsAny<CommandFlags>()), Times.Once);
+        _dbMock.Verify(db => db.ListRightPushAsync(
+            OcppSequencing.ReadyQueue,
+            CHARGER,
+            It.IsAny<When>(),
+            It.IsAny<CommandFlags>()), Times.Once);
     }
 
     [Fact]

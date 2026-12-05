@@ -306,26 +306,31 @@ public class OcppCallRouter(
             return;
         }
 
-        await outboundTable.Add(call.MessageId, call.Action).ConfigureAwait(false);
-
         try
         {
+            await outboundTable.Add(call.MessageId, call.Action).ConfigureAwait(false);
             await transport.SendAsync(chargerId, connection, call.Payload, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Could not dispatch CALL {MessageId} to {Charger}.", call.MessageId, chargerId);
 
-            await executionService.SetExecutionResult(
-                chargerId,
-                new ExecutionResult(call.MessageId, call.Action, true, "Error contacting charging station")).ConfigureAwait(false);
+            try
+            {
+                await executionService.SetExecutionResult(
+                    chargerId,
+                    new ExecutionResult(call.MessageId, call.Action, true, "Error contacting charging station")).ConfigureAwait(false);
 
-            await outboundTable.Remove(call.MessageId).ConfigureAwait(false);
-            await sequencer.ReleaseAsync(
-                CallDirection.Outbound,
-                chargerId,
-                new ActiveCall(call.MessageId, connection.ConnectionId),
-                ct).ConfigureAwait(false);
+                await outboundTable.Remove(call.MessageId).ConfigureAwait(false);
+            }
+            finally
+            {
+                await sequencer.ReleaseAsync(
+                    CallDirection.Outbound,
+                    chargerId,
+                    new ActiveCall(call.MessageId, connection.ConnectionId),
+                    ct).ConfigureAwait(false);
+            }
         }
     }
 
