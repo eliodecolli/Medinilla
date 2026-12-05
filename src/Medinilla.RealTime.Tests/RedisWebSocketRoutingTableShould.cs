@@ -11,6 +11,8 @@ public class RedisWebSocketRoutingTableShould
     private const string QUEUE = "medinilla.ws.deadbeef.response";
     private const string KEY = "medinilla.ws.routing.CHARGER-A";
 
+    private static readonly Guid Conn = Guid.NewGuid();
+
     private static readonly TimeSpan ExpectedTtl = TimeSpan.FromSeconds(60);
 
     private readonly Mock<IDatabase> _dbMock = new();
@@ -41,20 +43,20 @@ public class RedisWebSocketRoutingTableShould
     {
         var table = CreateTable();
 
-        await table.RegisterAsync(CLIENT_ID, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
 
         _dbMock.Verify(db => db.StringSetAsync(
             KEY, QUEUE, ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Once);
 
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.UnregisterAsync(CLIENT_ID, Conn);
     }
 
     [Fact]
     public async Task ExtendTtlOnRefresh()
     {
         var table = CreateTable();
-        await table.RegisterAsync(CLIENT_ID, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
 
         await table.RefreshEntryAsync(CLIENT_ID);
 
@@ -63,7 +65,7 @@ public class RedisWebSocketRoutingTableShould
             KEY, QUEUE, ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(2));
 
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.UnregisterAsync(CLIENT_ID, Conn);
     }
 
     [Fact]
@@ -82,9 +84,9 @@ public class RedisWebSocketRoutingTableShould
     public async Task DeleteTheKeyOnUnregister()
     {
         var table = CreateTable();
-        await table.RegisterAsync(CLIENT_ID, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
 
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.UnregisterAsync(CLIENT_ID, Conn);
 
         _dbMock.Verify(db => db.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
     }
@@ -93,8 +95,8 @@ public class RedisWebSocketRoutingTableShould
     public async Task StopRefreshingAfterUnregister()
     {
         var table = CreateTable();
-        await table.RegisterAsync(CLIENT_ID, QUEUE);
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
+        await table.UnregisterAsync(CLIENT_ID, Conn);
 
         await table.RefreshEntryAsync(CLIENT_ID);
 
@@ -104,14 +106,15 @@ public class RedisWebSocketRoutingTableShould
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Once);
     }
 
+    // This instance never owned the entry, so the key may belong to another instance.
     [Fact]
-    public async Task DeleteTheKeyEvenWhenClientWasNeverRegistered()
+    public async Task LeaveTheKeyAloneWhenClientWasNeverRegistered()
     {
         var table = CreateTable();
 
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.UnregisterAsync(CLIENT_ID, Conn);
 
-        _dbMock.Verify(db => db.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
+        _dbMock.Verify(db => db.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
     }
 
     [Fact]
@@ -145,14 +148,14 @@ public class RedisWebSocketRoutingTableShould
             .ReturnsAsync(() => expired ? RedisValue.Null : QUEUE);
 
         var table = CreateTable();
-        await table.RegisterAsync(CLIENT_ID, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
 
         Assert.Equal(QUEUE, await table.GetResponseQueueAsync(CLIENT_ID));
 
         expired = true;
         Assert.Null(await table.GetResponseQueueAsync(CLIENT_ID));
 
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.UnregisterAsync(CLIENT_ID, Conn);
     }
 
     // Re-registering the same charger (reconnect) must not leave two refresh loops behind.
@@ -161,9 +164,11 @@ public class RedisWebSocketRoutingTableShould
     {
         const string newQueue = "medinilla.ws.cafebabe.response";
 
+        var newConn = Guid.NewGuid();
+
         var table = CreateTable();
-        await table.RegisterAsync(CLIENT_ID, QUEUE);
-        await table.RegisterAsync(CLIENT_ID, newQueue);
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, newConn, newQueue);
 
         await table.RefreshEntryAsync(CLIENT_ID);
 
@@ -171,6 +176,30 @@ public class RedisWebSocketRoutingTableShould
             KEY, newQueue, ExpectedTtl,
             It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(2));
 
-        await table.UnregisterAsync(CLIENT_ID);
+        await table.UnregisterAsync(CLIENT_ID, newConn);
+    }
+
+    // Reconnect race: the old socket's teardown runs after the new socket registered.
+    // It must leave the new entry, its refresh, and the key untouched.
+    [Fact]
+    public async Task IgnoreUnregisterFromASupersededConnection()
+    {
+        var newConn = Guid.NewGuid();
+
+        var table = CreateTable();
+        await table.RegisterAsync(CLIENT_ID, Conn, QUEUE);
+        await table.RegisterAsync(CLIENT_ID, newConn, QUEUE);
+
+        await table.UnregisterAsync(CLIENT_ID, Conn);
+        await table.RefreshEntryAsync(CLIENT_ID);
+
+        _dbMock.Verify(db => db.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        // Two registers plus the refresh: the live entry is still being kept alive.
+        _dbMock.Verify(db => db.StringSetAsync(
+            KEY, QUEUE, ExpectedTtl,
+            It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()), Times.Exactly(3));
+
+        await table.UnregisterAsync(CLIENT_ID, newConn);
+        _dbMock.Verify(db => db.KeyDeleteAsync(KEY, It.IsAny<CommandFlags>()), Times.Once);
     }
 }

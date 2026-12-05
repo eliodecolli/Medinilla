@@ -19,6 +19,10 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
     private WebSocket? _webSocket;
     private string? _clientIdentifier;
 
+    // Identifies this socket among successive connections of the same charger, so
+    // teardown only removes routing state this socket still owns.
+    private readonly Guid _connectionId = Guid.NewGuid();
+
     private readonly ISender _sender;
     private readonly ISubscriptionReceiver _subscription;
     private readonly IWebSocketRoutingTable _routing;
@@ -276,7 +280,7 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         if (!IsConnectionOpen())
         {
             // stop taking new work but finish processing this message
-            if (_clientIdentifier is not null) _subscription.Unsubscribe(_clientIdentifier);
+            if (_clientIdentifier is not null) _subscription.Unsubscribe(_clientIdentifier, _connectionId);
         }
 
         var message = comms.Payload.ToByteArray();
@@ -390,11 +394,11 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
 
             if (_clientIdentifier is not null)
             {
-                _subscription.Unsubscribe(_clientIdentifier);
+                _subscription.Unsubscribe(_clientIdentifier, _connectionId);
 
                 try
                 {
-                    await _routing.UnregisterAsync(_clientIdentifier);
+                    await _routing.UnregisterAsync(_clientIdentifier, _connectionId);
                 }
                 catch (Exception ex)
                 {
@@ -464,8 +468,8 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         _outboundQueueName = _config.GetSection("Comms")["RequestQueue"]
             ?? throw new InvalidOperationException("'RequestQueue' configuration is not set.");
 
-        await _routing.RegisterAsync(_clientIdentifier, _instance.ResponseQueue, _hostLifetime.ApplicationStopping);
-        _subscription.Subscribe(_clientIdentifier, (response, _) => OnComms(response.Payload));
+        await _routing.RegisterAsync(_clientIdentifier, _connectionId, _instance.ResponseQueue, _hostLifetime.ApplicationStopping);
+        _subscription.Subscribe(_clientIdentifier, _connectionId, (response, _) => OnComms(response.Payload));
 
         _heartbeatCts = new CancellationTokenSource();
         _ = Task.Run(() => HeartbeatLoop(_heartbeatCts.Token), CancellationToken.None);
@@ -514,6 +518,6 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         }
 
         _heartbeatCts?.Cancel();
-        _subscription.Unsubscribe(_clientIdentifier);
+        _subscription.Unsubscribe(_clientIdentifier, _connectionId);
     }
 }

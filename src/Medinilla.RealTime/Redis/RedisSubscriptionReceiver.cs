@@ -9,7 +9,13 @@ internal sealed class RedisSubscriptionReceiver(
     IReceiver receiver,
     ILogger<RedisSubscriptionReceiver> logger) : ISubscriptionReceiver
 {
-    private readonly ConcurrentDictionary<string, Func<QueuedMessageResponse, CancellationToken, Task>> _subscribers = new();
+    private sealed class Subscriber(Guid connectionId, Func<QueuedMessageResponse, CancellationToken, Task> onMessage)
+    {
+        public Guid ConnectionId { get; } = connectionId;
+        public Func<QueuedMessageResponse, CancellationToken, Task> OnMessage { get; } = onMessage;
+    }
+
+    private readonly ConcurrentDictionary<string, Subscriber> _subscribers = new();
 
     private string? _queueName;
     private CancellationTokenSource? _cts;
@@ -27,11 +33,20 @@ internal sealed class RedisSubscriptionReceiver(
     }
 
     // Last subscriber wins: a reconnecting charger replaces its own stale callback.
-    public void Subscribe(string routingKey, Func<QueuedMessageResponse, CancellationToken, Task> onMessage)
-        => _subscribers.AddOrUpdate(routingKey, onMessage, (_, _) => onMessage);
+    public void Subscribe(string routingKey, Guid connectionId, Func<QueuedMessageResponse, CancellationToken, Task> onMessage)
+    {
+        var subscriber = new Subscriber(connectionId, onMessage);
+        _subscribers.AddOrUpdate(routingKey, subscriber, (_, _) => subscriber);
+    }
 
-    public void Unsubscribe(string routingKey)
-        => _subscribers.TryRemove(routingKey, out _);
+    // A stale connection's teardown must not remove its successor's callback.
+    public void Unsubscribe(string routingKey, Guid connectionId)
+    {
+        if (_subscribers.TryGetValue(routingKey, out var subscriber) && subscriber.ConnectionId == connectionId)
+        {
+            _subscribers.TryRemove(KeyValuePair.Create(routingKey, subscriber));
+        }
+    }
 
     // One BLPOP at a time. Subscribers are invoked without awaiting — ordering per
     // routing key is the WebSocketDigestionService's job, not this loop's.
@@ -62,7 +77,7 @@ internal sealed class RedisSubscriptionReceiver(
                 continue;
             }
 
-            if (!_subscribers.TryGetValue(response.ClientIdentifier, out var callback))
+            if (!_subscribers.TryGetValue(response.ClientIdentifier, out var subscriber))
             {
                 logger.LogWarning("No subscriber for {ClientId} — dropping", response.ClientIdentifier);
                 continue;
@@ -73,7 +88,7 @@ internal sealed class RedisSubscriptionReceiver(
             // any task to attach a continuation to.
             try
             {
-                _ = callback(response, ct).ContinueWith(
+                _ = subscriber.OnMessage(response, ct).ContinueWith(
                     t => logger.LogError(t.Exception!, "Subscriber for {ClientId} threw", response.ClientIdentifier),
                     TaskContinuationOptions.OnlyOnFaulted);
             }
