@@ -16,12 +16,10 @@ namespace Medinilla.Core.Service.Tests;
 
 public class ServiceRegistrationShould
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     [Fact]
     public async Task ResolveEveryCoreRedisBackedService()
     {
-        if (string.IsNullOrWhiteSpace(RedisUri)) return;
+        if (string.IsNullOrWhiteSpace(RedisTestEnvironment.RedisUri)) return;
 
         var settingsFile = Path.Combine(Path.GetTempPath(), $"medinilla-di-{Guid.NewGuid():N}.json");
         File.WriteAllText(settingsFile, """

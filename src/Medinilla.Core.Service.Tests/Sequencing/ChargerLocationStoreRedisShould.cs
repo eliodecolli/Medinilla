@@ -7,10 +7,11 @@ namespace Medinilla.Core.Service.Tests.Sequencing;
 // Real Redis only. Every test returns early when MEDINILLA_REDIS_TEST_URI is unset.
 public class ChargerLocationStoreRedisShould
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     private static ConnectionMultiplexer? Connect()
-        => string.IsNullOrWhiteSpace(RedisUri) ? null : ConnectionMultiplexer.Connect(RedisUri!);
+    {
+        var redisUri = RedisTestEnvironment.RedisUri;
+        return string.IsNullOrWhiteSpace(redisUri) ? null : ConnectionMultiplexer.Connect(redisUri);
+    }
 
     private static string NewChargerId() => $"loc-{Guid.NewGuid():N}";
 

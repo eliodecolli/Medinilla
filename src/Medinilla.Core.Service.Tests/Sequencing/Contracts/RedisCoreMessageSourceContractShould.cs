@@ -14,8 +14,6 @@ namespace Medinilla.Core.Service.Tests.Sequencing.Contracts;
 [Collection("RedisReadyList")]
 public class RedisCoreMessageSourceContractShould : CoreMessageSourceContract
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     private readonly ConnectionMultiplexer? _commandMux;
     private readonly ConnectionMultiplexer? _receiveMux;
     private readonly IDatabase? _db;
@@ -23,13 +21,14 @@ public class RedisCoreMessageSourceContractShould : CoreMessageSourceContract
 
     public RedisCoreMessageSourceContractShould()
     {
-        if (string.IsNullOrWhiteSpace(RedisUri))
+        var redisUri = RedisTestEnvironment.RedisUri;
+        if (string.IsNullOrWhiteSpace(redisUri))
         {
             return;
         }
 
-        _commandMux = ConnectionMultiplexer.Connect(RedisUri!);
-        _receiveMux = ConnectionMultiplexer.Connect(RedisUri!);
+        _commandMux = ConnectionMultiplexer.Connect(redisUri);
+        _receiveMux = ConnectionMultiplexer.Connect(redisUri);
         _db = _commandMux.GetDatabase();
         _server = _commandMux.GetServer(_commandMux.GetEndPoints()[0]);
     }

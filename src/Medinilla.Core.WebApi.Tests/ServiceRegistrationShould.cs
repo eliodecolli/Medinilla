@@ -8,12 +8,10 @@ namespace Medinilla.Core.WebApi.Tests;
 
 public class ServiceRegistrationShould
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     [Fact]
     public async Task ResolveEveryWebApiRedisBackedService()
     {
-        if (string.IsNullOrWhiteSpace(RedisUri)) return;
+        if (string.IsNullOrWhiteSpace(RedisTestEnvironment.RedisUri)) return;
 
         var services = new ServiceCollection();
         services.AddLogging();
