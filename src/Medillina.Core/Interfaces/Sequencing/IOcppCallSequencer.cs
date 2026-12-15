@@ -1,6 +1,6 @@
 namespace Medinilla.Core.Interfaces.Sequencing;
 
-// Redis behaviour for each member is fixed in docs/ocpp-redis-queue-parallel-plan.md (M0).
+// Core-facing API, built by OcppCallSequencer from the two primitives.
 public interface IOcppCallSequencer
 {
     Task<bool> TryActivateInboundAsync(string chargerId, ActiveCall call, CancellationToken ct = default);

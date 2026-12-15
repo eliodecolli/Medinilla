@@ -2,9 +2,8 @@ using Google.Protobuf;
 using Medinilla.Core.Interfaces;
 using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service.Communication;
-using Medinilla.Core.Service.Types;
+using Medinilla.Core.Service.Interfaces;
 using Medinilla.Core.SharedContracts.Comms;
-using Medinilla.RealTime;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -17,43 +16,28 @@ public class CoreInterfaceCommunicationShould : IDisposable
 {
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11";
-    private const string REQUEST_QUEUE = "medinilla.core.request";
     private const string RESPONSE_QUEUE = "medinilla.ws.deadbeef.response";
 
-    private readonly Mock<IReceiver> _receiverMock = new();
+    private readonly Mock<ICoreMessageSource> _messageSourceMock = new();
     private readonly Mock<ILogger<CoreInterfaceCommunication>> _loggerMock = new();
     private readonly Mock<IOcppCallRouter> _routerMock = new();
 
     private readonly ServiceProvider _serviceProvider;
-    private readonly CommunicationSettings _settings;
-    private readonly string _settingsFile;
 
-    // Feeds ReceiveAnyAsync one item at a time, blocking in between like BLPOP.
-    private readonly ConcurrentQueue<ReceivedMessage> _messages = new();
-    private readonly ConcurrentQueue<IReadOnlyList<string>> _receivedOrders = new();
+    // Feeds ReceiveAsync one item at a time, blocking in between like BLPOP.
+    private readonly ConcurrentQueue<CoreMessage?> _messages = new();
     private readonly SemaphoreSlim _available = new(0);
-    private readonly SemaphoreSlim _callSeen = new(0);
 
     public CoreInterfaceCommunicationShould()
     {
-        _settingsFile = Path.Combine(Path.GetTempPath(), $"medinilla-settings-{Guid.NewGuid():N}.json");
-        File.WriteAllText(_settingsFile, $$"""
-        {
-          "RequestQueue": "{{REQUEST_QUEUE}}"
-        }
-        """);
-        _settings = CommunicationSettings.FromSettingsFile(_settingsFile);
-
         var services = new ServiceCollection();
         services.AddScoped(_ => _routerMock.Object);
         _serviceProvider = services.BuildServiceProvider();
 
-        _receiverMock
-            .Setup(r => r.ReceiveAnyAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .Returns<IReadOnlyList<string>, CancellationToken>(async (queues, ct) =>
+        _messageSourceMock
+            .Setup(s => s.ReceiveAsync(It.IsAny<CancellationToken>()))
+            .Returns<CancellationToken>(async ct =>
             {
-                _receivedOrders.Enqueue(queues.ToArray());
-                _callSeen.Release();
                 await _available.WaitAsync(ct);
                 _messages.TryDequeue(out var message);
                 return message;
@@ -64,15 +48,13 @@ public class CoreInterfaceCommunicationShould : IDisposable
     {
         _serviceProvider.Dispose();
         _available.Dispose();
-        _callSeen.Dispose();
-        if (File.Exists(_settingsFile)) File.Delete(_settingsFile);
         GC.SuppressFinalize(this);
     }
 
     private CoreInterfaceCommunication CreateService()
-        => new(_serviceProvider, _receiverMock.Object, _loggerMock.Object, _settings);
+        => new(_serviceProvider, _messageSourceMock.Object, _loggerMock.Object);
 
-    private void Push(ReceivedMessage message)
+    private void Push(CoreMessage? message)
     {
         _messages.Enqueue(message);
         _available.Release();
@@ -83,7 +65,7 @@ public class CoreInterfaceCommunicationShould : IDisposable
         byte[] payload,
         string connectionId = CONNECTION_ID,
         string responseQueue = RESPONSE_QUEUE)
-        => Push(new ReceivedMessage(REQUEST_QUEUE, new QueuedMessageRequest
+        => Push(new IngressMessage(new QueuedMessageRequest
         {
             ClientIdentifier = CLIENT_ID,
             ResponseQueue = responseQueue,
@@ -97,7 +79,9 @@ public class CoreInterfaceCommunicationShould : IDisposable
         }.ToByteArray()));
 
     private void PushReady(string chargerId)
-        => Push(new ReceivedMessage(OcppSequencing.ReadyQueue, Encoding.UTF8.GetBytes(chargerId)));
+        => Push(new ChargerReadyMessage(chargerId));
+
+    private sealed record UnknownMessage : CoreMessage;
 
     private static async Task<bool> Settles(Task task, int timeoutMs = 2000)
         => await Task.WhenAny(task, Task.Delay(timeoutMs)) == task;
@@ -226,7 +210,7 @@ public class CoreInterfaceCommunicationShould : IDisposable
 
         var settled = await RunUntil(handled.Task, () =>
         {
-            Push(new ReceivedMessage(REQUEST_QUEUE, [0xFF, 0xFF, 0xFF, 0xFF]));
+            Push(new IngressMessage([0xFF, 0xFF, 0xFF, 0xFF]));
             PushRequest(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"));
         });
 
@@ -234,32 +218,22 @@ public class CoreInterfaceCommunicationShould : IDisposable
     }
 
     [Fact]
-    public async Task AlternateTheQueueOrderOnEachCall()
+    public async Task DropUnknownCoreMessagesAndKeepRunning()
     {
+        var handled = new TaskCompletionSource();
         _routerMock
-            .Setup(r => r.HandleConnectAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _routerMock
-            .Setup(r => r.DispatchReadyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
+            .Callback(() => handled.TrySetResult())
             .Returns(Task.CompletedTask);
 
-        using var cts = new CancellationTokenSource();
-        var service = CreateService();
-        var loop = service.Run(cts.Token);
+        var settled = await RunUntil(handled.Task, () =>
+        {
+            Push(new UnknownMessage());
+            PushRequest(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"));
+        });
 
-        PushRequest(CommsMessageType.ClientConnect, []);
-        PushReady("charger-1");
-
-        Assert.True(await _callSeen.WaitAsync(2000));
-        Assert.True(await _callSeen.WaitAsync(2000));
-
-        await cts.CancelAsync();
-        _available.Release();
-        await Settles(loop);
-
-        var orders = _receivedOrders.ToArray();
-        Assert.True(orders.Length >= 2);
-        Assert.Equal([REQUEST_QUEUE, OcppSequencing.ReadyQueue], orders[0]);
-        Assert.Equal([OcppSequencing.ReadyQueue, REQUEST_QUEUE], orders[1]);
+        Assert.True(settled, "loop stopped after an unknown core message");
+        _routerMock.Verify(
+            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

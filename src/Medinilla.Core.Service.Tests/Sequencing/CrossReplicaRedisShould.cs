@@ -61,7 +61,7 @@ public class CrossReplicaRedisShould
 
         for (var attempt = 0; attempt < 16; attempt++)
         {
-            var value = await db.ListLeftPopAsync(OcppSequencing.ReadyQueue).WaitAsync(ct);
+            var value = await db.ListLeftPopAsync(RedisOcppKeys.ReadyQueue).WaitAsync(ct);
             if (value.IsNull)
             {
                 return null;
@@ -74,7 +74,7 @@ public class CrossReplicaRedisShould
             }
 
             // Another test may be using the same ready list. Put its entry back.
-            await db.ListRightPushAsync(OcppSequencing.ReadyQueue, value).WaitAsync(ct);
+            await db.ListRightPushAsync(RedisOcppKeys.ReadyQueue, value).WaitAsync(ct);
             await Task.Delay(1, ct);
         }
 
@@ -143,7 +143,7 @@ public class CrossReplicaRedisShould
         await harness.Replicas[1].Router.HandleFrameAsync(Frame(charger, connection, CallResult(third)));
 
         Assert.Null(await harness.Replicas[0].Sequencer.GetActiveAsync(CallDirection.Outbound, charger));
-        Assert.Equal(0, await harness.Database.ListLengthAsync(OcppSequencing.OutboundQueue(charger)));
+        Assert.Equal(0, await harness.Database.ListLengthAsync(RedisOcppKeys.OutboundQueue(charger)));
     }
 
     [Fact]
@@ -482,9 +482,9 @@ public class CrossReplicaRedisShould
         foreach (var entry in plan)
         {
             Assert.Equal(entry.Messages, harness.Transport.CallMessageIds(entry.Charger));
-            Assert.Equal(0, await harness.Database.ListLengthAsync(OcppSequencing.OutboundQueue(entry.Charger)));
+            Assert.Equal(0, await harness.Database.ListLengthAsync(RedisOcppKeys.OutboundQueue(entry.Charger)));
             Assert.False(await harness.Database.KeyExistsAsync(
-                OcppSequencing.ActiveKey(CallDirection.Outbound, entry.Charger)));
+                RedisOcppKeys.ActiveKey(CallDirection.Outbound, entry.Charger)));
         }
     }
 
@@ -505,9 +505,9 @@ public class CrossReplicaRedisShould
         await harness.Replicas[1].Router.SubmitCallAsync(charger, new OcppCallRequest(queued, "Reset", "{}"));
         Assert.True(await DispatchUntilSentAsync(harness, 1));
 
-        var activeKey = OcppSequencing.ActiveKey(CallDirection.Outbound, charger);
+        var activeKey = RedisOcppKeys.ActiveKey(CallDirection.Outbound, charger);
         await harness.Database.KeyExpireAsync(activeKey, TimeSpan.FromSeconds(5));
-        await harness.Database.ListRemoveAsync(OcppSequencing.ReadyQueue, charger, 0);
+        await harness.Database.ListRemoveAsync(RedisOcppKeys.ReadyQueue, charger, 0);
 
         await Task.WhenAll(harness.Replicas.Select(replica => replica.Sweeper.SweepAsync()));
 
@@ -515,7 +515,7 @@ public class CrossReplicaRedisShould
         Assert.Single(harness.Execution.ResultsFor(charger),
             r => r.MessageId == timedOut && r.ErrorMessage == "Timed out");
 
-        var ready = await harness.Database.ListRangeAsync(OcppSequencing.ReadyQueue);
+        var ready = await harness.Database.ListRangeAsync(RedisOcppKeys.ReadyQueue);
         Assert.Contains(charger, ready.Select(value => value.ToString()));
 
         Assert.True(await DispatchUntilSentAsync(harness, 2));
@@ -573,8 +573,11 @@ public class CrossReplicaRedisShould
                 .BuildServiceProvider();
 
             var table = new RedisRoutingTable(provider);
-            var sequencer = new RedisOcppCallSequencer(
-                mux, NullLogger<RedisOcppCallSequencer>.Instance);
+            var db = mux.GetDatabase();
+            var server = mux.GetServer(mux.GetEndPoints()[0]);
+            var sequencer = new OcppCallSequencer(
+                new RedisCallStateStore(db, server),
+                new RedisOutboundCallQueue(db, server, NullLogger<RedisOutboundCallQueue>.Instance));
 
             var router = new OcppCallRouter(
                 NullLogger<OcppCallRouter>.Instance,
@@ -600,10 +603,10 @@ public class CrossReplicaRedisShould
         {
             foreach (var charger in _chargers)
             {
-                await Database.KeyDeleteAsync(OcppSequencing.OutboundQueue(charger));
-                await Database.KeyDeleteAsync(OcppSequencing.ActiveKey(CallDirection.Inbound, charger));
-                await Database.KeyDeleteAsync(OcppSequencing.ActiveKey(CallDirection.Outbound, charger));
-                await Database.ListRemoveAsync(OcppSequencing.ReadyQueue, charger, 0);
+                await Database.KeyDeleteAsync(RedisOcppKeys.OutboundQueue(charger));
+                await Database.KeyDeleteAsync(RedisOcppKeys.ActiveKey(CallDirection.Inbound, charger));
+                await Database.KeyDeleteAsync(RedisOcppKeys.ActiveKey(CallDirection.Outbound, charger));
+                await Database.ListRemoveAsync(RedisOcppKeys.ReadyQueue, charger, 0);
             }
 
             foreach (var messageId in _messageIds.Distinct())
@@ -626,7 +629,7 @@ public class CrossReplicaRedisShould
     private sealed record Replica(
         ConnectionMultiplexer Mux,
         ServiceProvider Provider,
-        RedisOcppCallSequencer Sequencer,
+        OcppCallSequencer Sequencer,
         OcppCallRouter Router,
         OcppCallTimeoutSweeper Sweeper);
 

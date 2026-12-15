@@ -38,7 +38,7 @@ builder.Services.AddRealTimeServices();
 builder.Services.AddWebSocketRoutingTable();
 
 builder.Services.AddSingleton(CommunicationSettings.FromSettingsFile("settings.json"));
-builder.Services.AddOcppRedisSequencing();
+builder.Services.AddOcppRedisBackend();
 builder.Services.AddScoped<IChargerTransport, ChargerTransport>();
 builder.Services.AddSingleton<MedinillaGrpc>();
 builder.Services.AddSingleton<MedinillaQueryGrpc>();

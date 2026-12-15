@@ -2,6 +2,7 @@ using Google.Protobuf;
 using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.SharedContracts.Comms;
+using Medinilla.Core.v1;
 using Microsoft.Extensions.Logging.Abstractions;
 using StackExchange.Redis;
 
@@ -17,8 +18,15 @@ public class SequencingRedisIntegrationShould
 
     private static string NewChargerId() => $"it-{Guid.NewGuid():N}";
 
-    private static RedisOcppCallSequencer CreateSequencer(ConnectionMultiplexer mux)
-        => new(mux, NullLogger<RedisOcppCallSequencer>.Instance);
+    private static OcppCallSequencer CreateSequencer(ConnectionMultiplexer mux)
+    {
+        var db = mux.GetDatabase();
+        var server = mux.GetServer(mux.GetEndPoints()[0]);
+
+        return new OcppCallSequencer(
+            new RedisCallStateStore(db, server),
+            new RedisOutboundCallQueue(db, server, NullLogger<RedisOutboundCallQueue>.Instance));
+    }
 
     private static OutboundCall Call(string messageId, byte value)
         => new(messageId, "Reset", [value]);
@@ -35,10 +43,10 @@ public class SequencingRedisIntegrationShould
     {
         foreach (var charger in chargers)
         {
-            await db.KeyDeleteAsync(OcppSequencing.OutboundQueue(charger));
-            await db.KeyDeleteAsync(OcppSequencing.ActiveKey(CallDirection.Inbound, charger));
-            await db.KeyDeleteAsync(OcppSequencing.ActiveKey(CallDirection.Outbound, charger));
-            await db.ListRemoveAsync(OcppSequencing.ReadyQueue, charger, 0);
+            await db.KeyDeleteAsync(RedisOcppKeys.OutboundQueue(charger));
+            await db.KeyDeleteAsync(RedisOcppKeys.ActiveKey(CallDirection.Inbound, charger));
+            await db.KeyDeleteAsync(RedisOcppKeys.ActiveKey(CallDirection.Outbound, charger));
+            await db.ListRemoveAsync(RedisOcppKeys.ReadyQueue, charger, 0);
         }
     }
 
@@ -162,12 +170,12 @@ public class SequencingRedisIntegrationShould
             Assert.NotNull(claimed);
 
             // A call enqueued without a surviving ready signal, as after a crash.
-            await db.ListRightPushAsync(OcppSequencing.OutboundQueue(charger), Serialize(Call("m-2", 2)));
-            await db.ListRemoveAsync(OcppSequencing.ReadyQueue, charger, 0);
+            await db.ListRightPushAsync(RedisOcppKeys.OutboundQueue(charger), Serialize(Call("m-2", 2)));
+            await db.ListRemoveAsync(RedisOcppKeys.ReadyQueue, charger, 0);
 
             Assert.True(await sequencer.ReleaseAsync(CallDirection.Outbound, charger, new ActiveCall("m-1", "conn-a")));
 
-            var ready = await db.ListRangeAsync(OcppSequencing.ReadyQueue);
+            var ready = await db.ListRangeAsync(RedisOcppKeys.ReadyQueue);
             Assert.Contains(charger, ready.Select(entry => entry.ToString()));
 
             var next = await sequencer.TryClaimNextOutboundAsync(charger, "conn-b");
@@ -211,7 +219,7 @@ public class SequencingRedisIntegrationShould
             Assert.True(scannedActive.Age >= TimeSpan.Zero);
 
             // A queued call with no active key, as left after a crash.
-            await db.ListRightPushAsync(OcppSequencing.OutboundQueue(strandedCharger), Serialize(Call("s-1", 9)));
+            await db.ListRightPushAsync(RedisOcppKeys.OutboundQueue(strandedCharger), Serialize(Call("s-1", 9)));
 
             var stranded = new List<string>();
             await foreach (var charger in sequencer.ScanStrandedOutboundAsync())

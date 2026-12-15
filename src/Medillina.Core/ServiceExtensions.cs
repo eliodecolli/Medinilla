@@ -79,6 +79,7 @@ public static class ServiceExtensions
         serviceCollection.AddScoped<StatusNotificationEventMapper>();
         serviceCollection.AddScoped<TransactionLifecycleEventMapper>();
         serviceCollection.AddScoped<ChargerRegistrationCompletedEventMapper>();
+        serviceCollection.AddSingleton<IOcppCallSequencer, OcppCallSequencer>();
         serviceCollection.AddScoped<IOcppCallRouter, OcppCallRouter>();
         serviceCollection.AddScoped<IOcppCallTimeoutSweeper, OcppCallTimeoutSweeper>();
         serviceCollection.AddScoped<AuthorizationAlgorithmFactory>();

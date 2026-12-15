@@ -24,7 +24,7 @@ flowchart LR
     WA -->|register / refresh| ROUTE
 
     subgraph Core["Core.Service process"]
-        LOOP["Consumer loop<br/>BLPOP ingress + out.ready<br/>alternating order"]
+        LOOP["Consumer loop<br/>BLPOP ingress + ready<br/>alternating order"]
         ROUTER["OcppCallRouter"]
         SWEEP["Timeout sweeper<br/>every 10s"]
         GRPC["MedinillaGrpc"]
@@ -164,6 +164,30 @@ flowchart TD
         S1 --> S5["SCAN out.{c} with items and no active.out"]
         S5 --> S6["RPUSH out.ready c"]
     end
+```
+
+## Backend layers
+
+```mermaid
+flowchart TD
+    LOOP["CoreInterfaceCommunication<br/>single loop"] --> SRC["ICoreMessageSource"]
+    LOOP --> ROUTER["OcppCallRouter"]
+    SWEEP["OcppCallTimeoutSweeper"] --> SEQ
+    ROUTER --> SEQ["IOcppCallSequencer<br/>OcppCallSequencer: claim and release"]
+    SEQ --> STATE["ICallStateStore"]
+    SEQ --> QUEUE["IOutboundCallQueue"]
+
+    subgraph Redis["AddOcppRedisBackend()"]
+        RSRC["RedisCoreMessageSource"]
+        RSTATE["RedisCallStateStore"]
+        RQUEUE["RedisOutboundCallQueue"]
+        KEYS["RedisOcppKeys"]
+    end
+
+    SRC -.-> RSRC
+    STATE -.-> RSTATE
+    QUEUE -.-> RQUEUE
+    RSRC & RSTATE & RQUEUE --> KEYS
 ```
 
 ## Parallel work plan
