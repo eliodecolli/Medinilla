@@ -14,25 +14,18 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
 
     private WebSocket? _webSocket;
     private string? _clientIdentifier;
-    private string? _ingressQueueName;
+    private string? _ingressChannelName;
 
-    // Identifies this socket among successive connections of the same charger, so
-    // teardown only removes routing state this socket still owns.
+    // Identifies this socket among successive connections of the same charger.
     private readonly Guid _connectionId = Guid.NewGuid();
 
-    private readonly ISender _sender;
+    private readonly IMessagePublisher _publisher;
     private readonly ISubscriptionReceiver _subscription;
-    private readonly IWebSocketRoutingTable _routing;
     private readonly IInstanceIdentifier _instance;
-    private readonly IHostApplicationLifetime _hostLifetime;
 
     private bool _disposed;
-    private bool _registered;
-
-    // keeps this charger's routing entry alive for as long as the WS is connected
-    private CancellationTokenSource? _heartbeatCts;
-
-    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
+    private bool _subscribed;
+    private long _connectedAtUnixMs;
 
     // serialises socket writes; deliveries arrive from the subscription loop
     private readonly SemaphoreSlim _sendLock;
@@ -40,19 +33,15 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
     public WebSocketDigestionService(
         IConfiguration config,
         ILogger<WebSocketDigestionService> logger,
-        ISender sender,
+        IMessagePublisher publisher,
         ISubscriptionReceiver subscription,
-        IWebSocketRoutingTable routing,
-        IInstanceIdentifier instance,
-        IHostApplicationLifetime hostLifetime)
+        IInstanceIdentifier instance)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _sender = sender ?? throw new ArgumentNullException(nameof(sender));
+        _publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
         _subscription = subscription ?? throw new ArgumentNullException(nameof(subscription));
-        _routing = routing ?? throw new ArgumentNullException(nameof(routing));
         _instance = instance ?? throw new ArgumentNullException(nameof(instance));
-        _hostLifetime = hostLifetime ?? throw new ArgumentNullException(nameof(hostLifetime));
 
         _cts = new CancellationTokenSource();
         _sendLock = new SemaphoreSlim(1, 1);
@@ -133,23 +122,24 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         var envelope = new QueuedMessageRequest
         {
             ClientIdentifier = _clientIdentifier!,
-            ResponseQueue = _instance.ResponseQueue,
+            RoutingKey = _instance.RoutingKey,
             Payload = new Comms
             {
                 MessageType = type,
                 ClientIdentifier = _clientIdentifier!,
                 Payload = payload is null ? ByteString.Empty : ByteString.CopyFrom(payload),
                 ConnectionIdentifier = _connectionId.ToString(),
+                ConnectedAtUnixMs = _connectedAtUnixMs,
             },
         };
 
-        await _sender.SendAsync(_ingressQueueName!, envelope.ToByteArray());
+        await _publisher.PublishAsync(_ingressChannelName!, envelope.ToByteArray());
 
         _logger.LogInformation(
-            "[{ClientId}] Comms: Sent {Type} to {Queue}",
+            "[{ClientId}] Comms: Sent {Type} to {Channel}",
             _clientIdentifier,
             Enum.GetName(type),
-            _ingressQueueName);
+            _ingressChannelName);
     }
 
     // Only this socket's deliveries may reach it. Anything addressed to a newer
@@ -191,21 +181,9 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
                 _cts.Cancel();
             }
 
-            _heartbeatCts?.Cancel();
-
-            if (_clientIdentifier is not null && _registered)
+            if (_clientIdentifier is not null && _subscribed)
             {
                 _subscription.Unsubscribe(_clientIdentifier, _connectionId);
-
-                try
-                {
-                    await _routing.UnregisterAsync(_clientIdentifier, _connectionId);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "[{ClientId}] Routing unregister failed", _clientIdentifier);
-                }
-
                 await PublishClientDisconnect();
             }
 
@@ -229,14 +207,12 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         {
             _sendLock.Dispose();
             _cts.Dispose();
-            _heartbeatCts?.Dispose();
         }
     }
 
-    // Published after the route is gone so Core sees the charger as disconnected.
     private async Task PublishClientDisconnect()
     {
-        if (_ingressQueueName is null)
+        if (_ingressChannelName is null)
         {
             return;
         }
@@ -252,28 +228,6 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
     }
     #endregion
 
-    // Routing entries only exist while a WS is connected, so the heartbeat is owned
-    // here rather than at instance level.
-    private async Task HeartbeatLoop(CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested)
-        {
-            try
-            {
-                await Task.Delay(HeartbeatInterval, ct);
-                await _routing.RefreshEntryAsync(_clientIdentifier!, ct);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "[{ClientId}] Routing heartbeat failed", _clientIdentifier);
-            }
-        }
-    }
-
     public async Task Consume(WebSocket webSocket, string clientIdentifier)
     {
         if (_disposed)
@@ -283,20 +237,18 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
 
         _webSocket = webSocket ?? throw new ArgumentNullException(nameof(webSocket));
         _clientIdentifier = clientIdentifier ?? throw new ArgumentNullException(nameof(clientIdentifier));
+        _connectedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        _ingressQueueName = _config.GetSection("Comms")["RequestQueue"]
+        // Keep reading the legacy Comms:RequestQueue key so deployed config keeps working.
+        _ingressChannelName = _config.GetSection("Comms")["RequestQueue"]
             ?? throw new InvalidOperationException("'RequestQueue' configuration is not set.");
 
-        await _routing.RegisterAsync(_clientIdentifier, _connectionId, _instance.ResponseQueue, _hostLifetime.ApplicationStopping);
-        _registered = true;
         _subscription.Subscribe(_clientIdentifier, _connectionId, (response, _) => OnComms(response.Payload));
+        _subscribed = true;
 
-        // Tell Core only after the route and subscription exist, so a queued
+        // Tell Core only after the subscription exists, so a queued
         // outbound CALL dispatched on connect can be delivered to this socket.
         await PublishComms(CommsMessageType.ClientConnect, null);
-
-        _heartbeatCts = new CancellationTokenSource();
-        _ = Task.Run(() => HeartbeatLoop(_heartbeatCts.Token), CancellationToken.None);
 
         while (!_cts.Token.IsCancellationRequested && IsConnectionOpen())
         {
@@ -328,7 +280,6 @@ public class WebSocketDigestionService : IBasicWebSocketDigestionService
         }
 
         await _cts.CancelAsync();
-        _heartbeatCts?.Cancel();
         _subscription.Unsubscribe(_clientIdentifier, _connectionId);
     }
 }

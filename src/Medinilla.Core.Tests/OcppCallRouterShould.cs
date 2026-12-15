@@ -26,10 +26,12 @@ public class OcppCallRouterShould
     private readonly Mock<ICommandExecutionService> _executionServiceMock = new();
     private readonly Mock<IOcppCallSequencer> _sequencerMock = new();
     private readonly Mock<IChargerTransport> _transportMock = new();
+    private readonly Mock<IChargerLocationStore> _locationStoreMock = new();
 
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "connection-1";
-    private const string RESPONSE_QUEUE = "reply-queue";
+    private const string ROUTING_KEY = "reply-queue";
+    private const long CONNECTED_AT = 1730000000123L;
     private const string KNOWN_ACTION = "Heartbeat";
     private const string UNKNOWN_ACTION = "MysteryAction";
 
@@ -57,9 +59,17 @@ public class OcppCallRouterShould
             .Setup(s => s.GetActiveAsync(It.IsAny<CallDirection>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ActiveCall?)null);
 
-        _transportMock
-            .Setup(t => t.LocateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID));
+        _locationStoreMock
+            .Setup(l => l.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT));
+
+        _locationStoreMock
+            .Setup(l => l.ObserveAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(LocationUpdate.Refreshed);
+
+        _locationStoreMock
+            .Setup(l => l.TryRemoveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         _transportMock
             .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
@@ -78,7 +88,8 @@ public class OcppCallRouterShould
             table,
             _executionServiceMock.Object,
             _sequencerMock.Object,
-            _transportMock.Object);
+            _transportMock.Object,
+            _locationStoreMock.Object);
         return (router, table);
     }
 
@@ -109,7 +120,7 @@ public class OcppCallRouterShould
         _routerServicesMock.Verify(s => s.ValidateChargingStationAvailability(It.IsAny<string>()), Times.Never);
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "[3,\"msg-1\",{}]"),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -126,7 +137,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).Contains("msg-1") &&
                 Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.NotImplemented)),
@@ -148,7 +159,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.SecurityError)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -166,7 +177,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.InternalError)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -297,7 +308,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "[3,\"msg-1\",{\"ok\":true}]"),
             It.IsAny<CancellationToken>()), Times.Once);
 
@@ -324,7 +335,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).Contains("msg-dup") &&
                 Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.GenericError)),
@@ -388,7 +399,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).Contains("msg-1") &&
                 Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.MessageTypeNotSupported)),
@@ -527,8 +538,8 @@ public class OcppCallRouterShould
     [Fact]
     public async Task SubmitCallAsync_WhenNotConnected_ThrowsAndDoesNotEnqueue()
     {
-        _transportMock
-            .Setup(t => t.LocateAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
             .ReturnsAsync((ChargerConnection?)null);
 
         var (sut, _) = CreateSut();
@@ -644,8 +655,8 @@ public class OcppCallRouterShould
     [Fact]
     public async Task DispatchReadyAsync_WhenNotConnected_KeepsQueuedCall()
     {
-        _transportMock
-            .Setup(t => t.LocateAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
             .ReturnsAsync((ChargerConnection?)null);
 
         var (sut, _) = CreateSut();
@@ -690,7 +701,7 @@ public class OcppCallRouterShould
         Assert.Equal("Reset", await table.TryGetValue("Reset-1"));
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID),
+            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
             payload,
             It.IsAny<CancellationToken>()), Times.Once);
         _sequencerMock.Verify(s => s.ReleaseAsync(
@@ -800,13 +811,178 @@ public class OcppCallRouterShould
     // ----------------------------------------------------------------
 
     [Fact]
-    public async Task HandleConnectAsync_SignalsReady()
+    public async Task HandleConnectAsync_WhenRefreshed_OnlySignalsReady()
     {
+        var connection = new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT);
+        _locationStoreMock
+            .Setup(l => l.ObserveAsync(CLIENT_ID, connection, It.IsAny<CancellationToken>(), true))
+            .ReturnsAsync(LocationUpdate.Refreshed);
+
         var (sut, _) = CreateSut();
 
-        await sut.HandleConnectAsync(CLIENT_ID, CONNECTION_ID);
+        await sut.HandleConnectAsync(CLIENT_ID, connection);
 
+        _locationStoreMock.Verify(
+            l => l.ObserveAsync(CLIENT_ID, connection, It.IsAny<CancellationToken>(), true), Times.Once);
         _sequencerMock.Verify(s => s.SignalReadyAsync(CLIENT_ID, It.IsAny<CancellationToken>()), Times.Once);
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            It.IsAny<CallDirection>(),
+            It.IsAny<string>(),
+            It.IsAny<ActiveCall>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            It.IsAny<string>(), It.IsAny<ExecutionResult>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task HandleConnectAsync_WhenStale_DoesNothing()
+    {
+        var connection = new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT);
+        _locationStoreMock
+            .Setup(l => l.ObserveAsync(CLIENT_ID, connection, It.IsAny<CancellationToken>(), true))
+            .ReturnsAsync(LocationUpdate.Stale);
+
+        var (sut, _) = CreateSut();
+
+        await sut.HandleConnectAsync(CLIENT_ID, connection);
+
+        _sequencerMock.Verify(s => s.SignalReadyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            It.IsAny<CallDirection>(),
+            It.IsAny<string>(),
+            It.IsAny<ActiveCall>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            It.IsAny<string>(), It.IsAny<ExecutionResult>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(LocationUpdate.Created)]
+    [InlineData(LocationUpdate.Replaced)]
+    public async Task HandleConnectAsync_WhenCreatedOrReplaced_ClearsAndSettlesOtherConnectionCallsThenSignals(
+        LocationUpdate update)
+    {
+        var connection = new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT);
+        _locationStoreMock
+            .Setup(l => l.ObserveAsync(CLIENT_ID, connection, It.IsAny<CancellationToken>(), true))
+            .ReturnsAsync(update);
+        _sequencerMock
+            .Setup(s => s.GetActiveAsync(CallDirection.Inbound, CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActiveCall("in-1", "old-connection"));
+        _sequencerMock
+            .Setup(s => s.GetActiveAsync(CallDirection.Outbound, CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActiveCall("out-1", "old-connection"));
+
+        var (sut, table) = CreateSut();
+        await table.Add("out-1", "Reset");
+
+        await sut.HandleConnectAsync(CLIENT_ID, connection);
+
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            CallDirection.Inbound,
+            CLIENT_ID,
+            new ActiveCall("in-1", "old-connection"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            CallDirection.Outbound,
+            CLIENT_ID,
+            new ActiveCall("out-1", "old-connection"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "out-1" &&
+                r.ActionName == "Reset" &&
+                r.Error &&
+                r.ErrorMessage == "Connection replaced")), Times.Once);
+        Assert.False(await table.Contains("out-1"));
+        _sequencerMock.Verify(s => s.SignalReadyAsync(CLIENT_ID, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(LocationUpdate.Created)]
+    [InlineData(LocationUpdate.Replaced)]
+    public async Task HandleFrameAsync_WhenObserveCreatesOrReplaces_RunsConnectHandlingThenProcessesFrame(
+        LocationUpdate update)
+    {
+        var frameConnection = new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT);
+        _locationStoreMock
+            .Setup(l => l.ObserveAsync(CLIENT_ID, frameConnection, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(update);
+        _sequencerMock
+            .Setup(s => s.GetActiveAsync(CallDirection.Outbound, CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActiveCall("out-1", "old-connection"));
+        var fakeAction = new FakeAction
+        {
+            ActionName = KNOWN_ACTION,
+            ResultToReturn = new RpcResult
+            {
+                Result = new OcppCallResult("msg-1", "{}"),
+                ReturnToCS = true,
+            },
+        };
+        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(fakeAction);
+
+        var (sut, table) = CreateSut();
+        await table.Add("out-1", "Reset");
+        var frame = CreateFrame(BuildCall("msg-1", KNOWN_ACTION, "{}"));
+
+        await sut.HandleFrameAsync(frame);
+
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            CallDirection.Outbound,
+            CLIENT_ID,
+            new ActiveCall("out-1", "old-connection"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "out-1" &&
+                r.ErrorMessage == "Connection replaced")), Times.Once);
+        _sequencerMock.Verify(s => s.SignalReadyAsync(CLIENT_ID, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(1, fakeAction.ExecuteCallCount);
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            frameConnection,
+            It.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "[3,\"msg-1\",{}]"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleFrameAsync_WhenObserveIsStale_StillProcessesFrameToItsOwnConnection()
+    {
+        var frameConnection = new ChargerConnection("frame-routing", "frame-connection", 111);
+        _locationStoreMock
+            .Setup(l => l.ObserveAsync(CLIENT_ID, frameConnection, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(LocationUpdate.Stale);
+        var fakeAction = new FakeAction
+        {
+            ActionName = KNOWN_ACTION,
+            ResultToReturn = new RpcResult
+            {
+                Result = new OcppCallResult("msg-1", "{}"),
+                ReturnToCS = true,
+            },
+        };
+        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(fakeAction);
+
+        var (sut, _) = CreateSut();
+        var frame = new IngressFrame(
+            CLIENT_ID,
+            frameConnection.ConnectionId,
+            frameConnection.RoutingKey,
+            frameConnection.ConnectedAtUnixMs,
+            Encoding.UTF8.GetBytes(BuildCall("msg-1", KNOWN_ACTION, "{}")));
+
+        await sut.HandleFrameAsync(frame);
+
+        Assert.Equal(1, fakeAction.ExecuteCallCount);
+        _sequencerMock.Verify(s => s.SignalReadyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            frameConnection,
+            It.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "[3,\"msg-1\",{}]"),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -818,9 +994,6 @@ public class OcppCallRouterShould
         _sequencerMock
             .Setup(s => s.GetActiveAsync(CallDirection.Outbound, CLIENT_ID, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActiveCall("out-1", CONNECTION_ID));
-        _transportMock
-            .Setup(t => t.LocateAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ChargerConnection?)null);
 
         var (sut, table) = CreateSut();
         await table.Add("out-1", "Reset");
@@ -850,11 +1023,11 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleDisconnectAsync_WhenRouteStillPointsAtDisconnectingConnection_Unboots()
+    public async Task HandleDisconnectAsync_WhenRemoveSucceeds_Unboots()
     {
-        _transportMock
-            .Setup(t => t.LocateAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerConnection(RESPONSE_QUEUE, CONNECTION_ID));
+        _locationStoreMock
+            .Setup(l => l.TryRemoveAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         var (sut, _) = CreateSut();
 
@@ -864,14 +1037,51 @@ public class OcppCallRouterShould
     }
 
     [Fact]
+    public async Task HandleDisconnectAsync_WhenRemoveFailsButNoRecordExists_Unboots()
+    {
+        _locationStoreMock
+            .Setup(l => l.TryRemoveAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChargerConnection?)null);
+
+        var (sut, _) = CreateSut();
+
+        await sut.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
+
+        _bootingServiceMock.Verify(s => s.DisconnectClient(CLIENT_ID), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleDisconnectAsync_WhenRemoveFailsAndAnotherConnectionExists_DoesNotUnboot()
+    {
+        _locationStoreMock
+            .Setup(l => l.TryRemoveAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChargerConnection(ROUTING_KEY, "newer-connection", CONNECTED_AT));
+
+        var (sut, _) = CreateSut();
+
+        await sut.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
+
+        _bootingServiceMock.Verify(s => s.DisconnectClient(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
     public async Task HandleDisconnectAsync_ForStaleConnection_DoesNotReleaseOrUnboot()
     {
         _sequencerMock
             .Setup(s => s.GetActiveAsync(It.IsAny<CallDirection>(), CLIENT_ID, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActiveCall("newer", "newer-connection"));
-        _transportMock
-            .Setup(t => t.LocateAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerConnection(RESPONSE_QUEUE, "newer-connection"));
+        _locationStoreMock
+            .Setup(l => l.TryRemoveAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChargerConnection(ROUTING_KEY, "newer-connection", CONNECTED_AT));
 
         var (sut, _) = CreateSut();
 
@@ -911,12 +1121,53 @@ public class OcppCallRouterShould
         Assert.True(await table.Contains("out-1"));
     }
 
+    [Fact]
+    public async Task SubmitCallAsync_UsesTheLocationStore()
+    {
+        var connection = new ChargerConnection("submit-routing", "submit-connection", 123);
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(connection);
+
+        var (sut, _) = CreateSut();
+
+        await sut.SubmitCallAsync(CLIENT_ID, new OcppCallRequest("Reset-1", "Reset", "{}"));
+
+        _locationStoreMock.Verify(
+            l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()), Times.Once);
+        _sequencerMock.Verify(s => s.EnqueueOutboundAsync(
+            CLIENT_ID, It.IsAny<OutboundCall>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DispatchReadyAsync_UsesTheLocationStoreConnectionForClaimAndSend()
+    {
+        var connection = new ChargerConnection("dispatch-routing", "dispatch-connection", 456);
+        _locationStoreMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(connection);
+        var payload = Encoding.UTF8.GetBytes("[2,\"Reset-1\",\"Reset\",{}]");
+        var call = new OutboundCall("Reset-1", "Reset", payload);
+        _sequencerMock
+            .Setup(s => s.TryClaimNextOutboundAsync(CLIENT_ID, connection.ConnectionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(call);
+
+        var (sut, _) = CreateSut();
+
+        await sut.DispatchReadyAsync(CLIENT_ID);
+
+        _locationStoreMock.Verify(
+            l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()), Times.Once);
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID, connection, payload, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ----------------------------------------------------------------
     // Helpers — frame builders
     // ----------------------------------------------------------------
 
     private static IngressFrame CreateFrame(string payload) =>
-        new(CLIENT_ID, CONNECTION_ID, RESPONSE_QUEUE, Encoding.UTF8.GetBytes(payload));
+        new(CLIENT_ID, CONNECTION_ID, ROUTING_KEY, CONNECTED_AT, Encoding.UTF8.GetBytes(payload));
 
     private static string BuildCall(string messageId, string action, string payload) =>
         $"[2,\"{messageId}\",\"{action}\",{payload}]";

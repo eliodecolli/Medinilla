@@ -1,7 +1,7 @@
 using Medinilla.Core.Service.Interfaces;
 using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.Service.Types;
-using Medinilla.RealTime;
+using Medinilla.RealTime.Redis;
 using System.Text;
 
 namespace Medinilla.Core.Service.Communication;
@@ -15,8 +15,8 @@ internal sealed class RedisCoreMessageSource(
     public async Task<CoreMessage?> ReceiveAsync(CancellationToken ct)
     {
         var queues = _swap
-            ? new[] { RedisOcppKeys.ReadyQueue, settings.RequestQueue }
-            : new[] { settings.RequestQueue, RedisOcppKeys.ReadyQueue };
+            ? new[] { RedisOcppKeys.ReadyQueue, settings.IngressChannel }
+            : new[] { settings.IngressChannel, RedisOcppKeys.ReadyQueue };
         _swap = !_swap;
 
         var message = await receiver.ReceiveAnyAsync(queues, ct);

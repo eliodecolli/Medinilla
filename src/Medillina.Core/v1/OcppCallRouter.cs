@@ -22,7 +22,8 @@ public class OcppCallRouter(
     BaseOcppRoutingTable outboundTable,
     ICommandExecutionService executionService,
     IOcppCallSequencer sequencer,
-    IChargerTransport transport) : IOcppCallRouter
+    IChargerTransport transport,
+    IChargerLocationStore locationStore) : IOcppCallRouter
 {
     private async Task<RpcResult?> HandleCall(string clientIdentifier, OcppCallRequest ocppCall)
     {
@@ -100,6 +101,15 @@ public class OcppCallRouter(
     
     public async Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default)
     {
+        var connection = new ChargerConnection(frame.RoutingKey, frame.ConnectionId, frame.ConnectedAtUnixMs);
+        var update = await locationStore
+            .ObserveAsync(frame.ChargerId, connection, ct)
+            .ConfigureAwait(false);
+        if (update != LocationUpdate.Refreshed)
+        {
+            await HandleLocationUpdateAsync(frame.ChargerId, connection, update, ct).ConfigureAwait(false);
+        }
+
         var messageString = Encoding.UTF8.GetString(frame.Payload);
 
         var parser = new OcppMessageParser();
@@ -235,17 +245,79 @@ public class OcppCallRouter(
     }
 
     private Task SendFrameAsync(IngressFrame frame, byte[] payload, CancellationToken ct) =>
-        transport.SendAsync(frame.ChargerId, new ChargerConnection(frame.ResponseQueue, frame.ConnectionId), payload, ct);
+        transport.SendAsync(
+            frame.ChargerId,
+            new ChargerConnection(frame.RoutingKey, frame.ConnectionId, frame.ConnectedAtUnixMs),
+            payload,
+            ct);
 
-    public Task HandleConnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
-        => sequencer.SignalReadyAsync(chargerId, ct);
+    public async Task HandleConnectAsync(string chargerId, ChargerConnection connection, CancellationToken ct = default)
+    {
+        var update = await locationStore
+            .ObserveAsync(chargerId, connection, ct, bypassRefreshThrottle: true)
+            .ConfigureAwait(false);
+        await HandleLocationUpdateAsync(chargerId, connection, update, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleLocationUpdateAsync(
+        string chargerId,
+        ChargerConnection connection,
+        LocationUpdate update,
+        CancellationToken ct)
+    {
+        switch (update)
+        {
+            case LocationUpdate.Created:
+            case LocationUpdate.Replaced:
+                await ClearCallsAsync(
+                    chargerId,
+                    connection.ConnectionId,
+                    clearMatching: false,
+                    "Connection replaced",
+                    ct).ConfigureAwait(false);
+                await sequencer.SignalReadyAsync(chargerId, ct).ConfigureAwait(false);
+                break;
+
+            case LocationUpdate.Refreshed:
+                await sequencer.SignalReadyAsync(chargerId, ct).ConfigureAwait(false);
+                break;
+
+            case LocationUpdate.Stale:
+                _logger.LogDebug(
+                    "Ignoring stale connection {ConnectionId} for {Charger}.",
+                    connection.ConnectionId,
+                    chargerId);
+                break;
+        }
+    }
 
     public async Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
+    {
+        await ClearCallsAsync(
+            chargerId,
+            connectionId,
+            clearMatching: true,
+            "Error contacting charging station",
+            ct).ConfigureAwait(false);
+
+        var removed = await locationStore.TryRemoveAsync(chargerId, connectionId, ct).ConfigureAwait(false);
+        if (removed || await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false) is null)
+        {
+            await chargingStationBootingService.DisconnectClient(chargerId).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ClearCallsAsync(
+        string chargerId,
+        string connectionId,
+        bool clearMatching,
+        string failureMessage,
+        CancellationToken ct)
     {
         foreach (var direction in new[] { CallDirection.Inbound, CallDirection.Outbound })
         {
             var active = await sequencer.GetActiveAsync(direction, chargerId, ct).ConfigureAwait(false);
-            if (active is not { } call || call.ConnectionId != connectionId)
+            if (active is not { } call || (call.ConnectionId == connectionId) != clearMatching)
             {
                 continue;
             }
@@ -256,21 +328,15 @@ public class OcppCallRouter(
                 var action = await GetActionAsync(call.MessageId).ConfigureAwait(false);
                 await executionService.SetExecutionResult(
                     chargerId,
-                    new ExecutionResult(call.MessageId, action, true, "Error contacting charging station")).ConfigureAwait(false);
+                    new ExecutionResult(call.MessageId, action, true, failureMessage)).ConfigureAwait(false);
                 await outboundTable.Remove(call.MessageId).ConfigureAwait(false);
             }
-        }
-
-        var route = await transport.LocateAsync(chargerId, ct).ConfigureAwait(false);
-        if (route is null || route.ConnectionId == connectionId)
-        {
-            await chargingStationBootingService.DisconnectClient(chargerId).ConfigureAwait(false);
         }
     }
 
     public async Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
     {
-        var connection = await transport.LocateAsync(chargerId, ct).ConfigureAwait(false)
+        _ = await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false)
             ?? throw new ChargerNotConnectedException(chargerId);
 
         await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
@@ -294,7 +360,7 @@ public class OcppCallRouter(
 
     public async Task DispatchReadyAsync(string chargerId, CancellationToken ct = default)
     {
-        var connection = await transport.LocateAsync(chargerId, ct).ConfigureAwait(false);
+        var connection = await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false);
         if (connection is null)
         {
             return;

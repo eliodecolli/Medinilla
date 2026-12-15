@@ -3,7 +3,7 @@ using StackExchange.Redis;
 
 namespace Medinilla.RealTime.Redis;
 
-public sealed class RedisSender : ISender
+public sealed class RedisSender : IMessagePublisher
 {
     private readonly IDatabase _db;
 
@@ -14,9 +14,9 @@ public sealed class RedisSender : ISender
         _db = producerMux.GetDatabase();
     }
 
-    public async Task SendAsync(string queue, byte[] message, CancellationToken ct = default)
+    public async Task PublishAsync(string channel, byte[] payload, CancellationToken ct = default)
     {
-        await _db.ExecuteAsync(RPUSH, queue, message).WaitAsync(ct);
+        await _db.ExecuteAsync(RPUSH, channel, payload).WaitAsync(ct);
     }
 
     public void Dispose() { }
@@ -82,10 +82,7 @@ public sealed class RedisReceiver : IReceiver
                 var result = await receive();
                 retryDelay = InitialRetryDelay;
 
-                if (result is not null)
-                {
-                    return result;
-                }
+                return result;
             }
             catch (RedisTimeoutException)
             {

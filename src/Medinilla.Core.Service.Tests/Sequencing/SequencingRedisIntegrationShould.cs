@@ -9,6 +9,7 @@ using StackExchange.Redis;
 namespace Medinilla.Core.Service.Tests.Sequencing;
 
 // Real Redis only. Every test returns early when MEDINILLA_REDIS_TEST_URI is unset.
+[Collection("RedisReadyList")]
 public class SequencingRedisIntegrationShould
 {
     private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");

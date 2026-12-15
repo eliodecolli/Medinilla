@@ -3,15 +3,12 @@ using Medinilla.Core.Interfaces;
 using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service;
 using Medinilla.Core.Service.Communication;
-using Medinilla.Core.Service.Events;
 using Medinilla.Core.Service.Interfaces;
 using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.Service.Types;
 using Medinilla.Core.v1;
 using Medinilla.DataAccess;
 using Medinilla.Infrastructure;
-using Medinilla.Infrastructure.Events;
-using Medinilla.RealTime;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,16 +31,12 @@ builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration
 builder.Services.AddMedinillaInfrastructure();
 builder.Services.AddMedinillaDataAccess();
 builder.Services.AddMedinillaServices();
-builder.Services.AddRealTimeServices();
-builder.Services.AddWebSocketRoutingTable();
 
 builder.Services.AddSingleton(CommunicationSettings.FromSettingsFile("settings.json"));
-builder.Services.AddOcppRedisBackend();
+builder.Services.AddCoreRedisBackend();
 builder.Services.AddScoped<IChargerTransport, ChargerTransport>();
 builder.Services.AddSingleton<MedinillaGrpc>();
 builder.Services.AddSingleton<MedinillaQueryGrpc>();
-builder.Services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();
-builder.Services.AddScoped<IChargerEventPublisher, RedisChargerEventPublisher>();
 builder.Services.AddSingleton<IInterfaceCommunication, CoreInterfaceCommunication>();
 
 builder.Services.AddHostedService<InboundWorker>();

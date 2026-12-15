@@ -2,7 +2,7 @@ using Medinilla.Core.Service.Communication;
 using Medinilla.Core.Service.Interfaces;
 using Medinilla.Core.Service.Sequencing;
 using Medinilla.Core.Service.Types;
-using Medinilla.RealTime;
+using Medinilla.RealTime.Redis;
 using Moq;
 using System.Collections.Concurrent;
 using System.Text;
@@ -75,7 +75,7 @@ public class RedisCoreMessageSourceShould : IDisposable
     }
 
     [Fact]
-    public async Task MapTheIngressQueueToAnIngressMessage()
+    public async Task MapTheIngressChannelToAnIngressMessage()
     {
         byte[] envelope = [1, 2, 3];
         Push(new ReceivedMessage(REQUEST_QUEUE, envelope));

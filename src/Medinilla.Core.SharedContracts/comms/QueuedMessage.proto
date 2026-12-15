@@ -8,7 +8,7 @@ import "comms/CommunicationMessage.proto";
 // without inferring anything from the payload.
 message QueuedMessageRequest {
 	string ClientIdentifier = 1;
-	string ResponseQueue = 2;
+	string RoutingKey = 2;
 	Comms Payload = 3;
 }
 

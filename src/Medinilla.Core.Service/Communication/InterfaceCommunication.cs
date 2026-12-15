@@ -89,12 +89,18 @@ internal sealed class CoreInterfaceCommunication(
                 await router.HandleFrameAsync(new IngressFrame(
                     request.ClientIdentifier,
                     comms.ConnectionIdentifier,
-                    request.ResponseQueue,
+                    request.RoutingKey,
+                    comms.ConnectedAtUnixMs,
                     comms.Payload.ToByteArray()));
                 break;
 
             case CommsMessageType.ClientConnect:
-                await router.HandleConnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier);
+                await router.HandleConnectAsync(
+                    request.ClientIdentifier,
+                    new ChargerConnection(
+                        request.RoutingKey,
+                        comms.ConnectionIdentifier,
+                        comms.ConnectedAtUnixMs));
                 break;
 
             case CommsMessageType.ClientDisconnect:

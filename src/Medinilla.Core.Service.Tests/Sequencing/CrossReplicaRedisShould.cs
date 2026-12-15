@@ -21,6 +21,7 @@ using System.Threading.Channels;
 namespace Medinilla.Core.Service.Tests.Sequencing;
 
 // Real Redis only. Every test returns early when MEDINILLA_REDIS_TEST_URI is unset.
+[Collection("RedisReadyList")]
 public class CrossReplicaRedisShould
 {
     private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
@@ -47,8 +48,13 @@ public class CrossReplicaRedisShould
 
     private static string NewConnectionId() => Guid.NewGuid().ToString();
 
-    private static IngressFrame Frame(string chargerId, string connectionId, string payload) =>
-        new(chargerId, connectionId, "reply", Encoding.UTF8.GetBytes(payload));
+    private static IngressFrame Frame(
+        string chargerId,
+        string connectionId,
+        string payload,
+        long connectedAtUnixMs = 0,
+        string routingKey = "reply") =>
+        new(chargerId, connectionId, routingKey, connectedAtUnixMs, Encoding.UTF8.GetBytes(payload));
 
     private static string Call(string messageId, string action = "Reset") =>
         $"[2,\"{messageId}\",\"{action}\",{{}}]";
@@ -115,7 +121,7 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connection = NewConnectionId();
-        harness.Connect(charger, connection);
+        await harness.ConnectAsync(charger, connection);
 
         var first = harness.NewMessage("A1");
         var second = harness.NewMessage("A2");
@@ -154,7 +160,7 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connection = NewConnectionId();
-        harness.Connect(charger, connection);
+        await harness.ConnectAsync(charger, connection);
 
         var action = new TestAction("Heartbeat", (call, _) =>
             Task.FromResult(new RpcResult
@@ -188,8 +194,8 @@ public class CrossReplicaRedisShould
 
         var blockedCharger = harness.NewCharger();
         var otherCharger = harness.NewCharger();
-        harness.Connect(blockedCharger, NewConnectionId());
-        harness.Connect(otherCharger, NewConnectionId());
+        await harness.ConnectAsync(blockedCharger, NewConnectionId());
+        await harness.ConnectAsync(otherCharger, NewConnectionId());
 
         var blockedFirst = harness.NewMessage("A1");
         var blockedSecond = harness.NewMessage("A2");
@@ -220,7 +226,7 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connection = NewConnectionId();
-        harness.Connect(charger, connection);
+        await harness.ConnectAsync(charger, connection);
 
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -264,7 +270,7 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connection = NewConnectionId();
-        harness.Connect(charger, connection);
+        await harness.ConnectAsync(charger, connection);
 
         var messageId = harness.NewMessage("out-1");
         await harness.Replicas[0].Router.SubmitCallAsync(charger, new OcppCallRequest(messageId, "Reset", "{}"));
@@ -297,7 +303,7 @@ public class CrossReplicaRedisShould
         var charger = harness.NewCharger();
         var oldConnection = NewConnectionId();
         var newConnection = NewConnectionId();
-        harness.Connect(charger, oldConnection);
+        await harness.ConnectAsync(charger, oldConnection);
 
         var first = harness.NewMessage("R1");
         var second = harness.NewMessage("R2");
@@ -320,8 +326,7 @@ public class CrossReplicaRedisShould
         var unbootsAfterOldDisconnect = harness.Booting.DisconnectCount;
         Assert.Equal(1, unbootsAfterOldDisconnect);
 
-        harness.Connect(charger, newConnection);
-        await harness.Replicas[0].Router.HandleConnectAsync(charger, newConnection);
+        await harness.ConnectAsync(charger, newConnection);
 
         Assert.True(await DispatchUntilSentAsync(harness, 2));
         var secondSend = harness.Transport.CallFrames(charger).Single(s => s.MessageId == second);
@@ -357,7 +362,7 @@ public class CrossReplicaRedisShould
         for (var chargerIndex = 0; chargerIndex < chargerCount; chargerIndex++)
         {
             var charger = harness.NewCharger();
-            harness.Connect(charger, NewConnectionId());
+            await harness.ConnectAsync(charger, NewConnectionId());
 
             var messages = Enumerable.Range(0, callsPerCharger)
                 .Select(callIndex => harness.NewMessage($"S{chargerIndex}-C{callIndex}"))
@@ -496,7 +501,7 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connection = NewConnectionId();
-        harness.Connect(charger, connection);
+        await harness.ConnectAsync(charger, connection);
 
         var timedOut = harness.NewMessage("T1");
         var queued = harness.NewMessage("T2");
@@ -520,6 +525,108 @@ public class CrossReplicaRedisShould
 
         Assert.True(await DispatchUntilSentAsync(harness, 2));
         Assert.Equal([timedOut, queued], harness.Transport.CallMessageIds(charger));
+    }
+
+    [Fact]
+    public async Task FailoverToNewConnectionSettlesOldCallImmediatelyAndDispatchesNextToNewConnection()
+    {
+        await using var harness = CreateHarness();
+        if (harness is null) return;
+
+        var charger = harness.NewCharger();
+        var oldConnection = await harness.ConnectAsync(charger, NewConnectionId(), replica: 0);
+
+        var first = harness.NewMessage("F1");
+        var second = harness.NewMessage("F2");
+
+        await harness.Replicas[0].Router.SubmitCallAsync(charger, new OcppCallRequest(first, "Reset", "{}"));
+        Assert.Equal(charger, await PopOwnAsync(harness));
+        await harness.Replicas[0].Router.DispatchReadyAsync(charger);
+
+        Assert.Equal(new ActiveCall(first, oldConnection.ConnectionId),
+            await harness.Replicas[0].Sequencer.GetActiveAsync(CallDirection.Outbound, charger));
+        var firstSend = harness.Transport.CallFrames(charger).Single(s => s.MessageId == first);
+        Assert.Equal(oldConnection.ConnectionId, firstSend.To.ConnectionId);
+        Assert.Equal(oldConnection.RoutingKey, firstSend.To.RoutingKey);
+
+        await harness.Replicas[0].Router.SubmitCallAsync(charger, new OcppCallRequest(second, "Reset", "{}"));
+
+        var newConnection = await harness.ConnectAsync(charger, NewConnectionId(), replica: 1);
+
+        Assert.Single(harness.Execution.ResultsFor(charger),
+            r => r.MessageId == first && r.Error && r.ErrorMessage == "Connection replaced");
+        Assert.Null(await harness.Replicas[0].Sequencer.GetActiveAsync(CallDirection.Outbound, charger));
+
+        Assert.True(await DispatchUntilSentAsync(harness, 2));
+        var secondSend = harness.Transport.CallFrames(charger).Single(s => s.MessageId == second);
+        Assert.Equal(newConnection.ConnectionId, secondSend.To.ConnectionId);
+        Assert.Equal(newConnection.RoutingKey, secondSend.To.RoutingKey);
+        Assert.Equal(new ActiveCall(second, newConnection.ConnectionId),
+            await harness.Replicas[0].Sequencer.GetActiveAsync(CallDirection.Outbound, charger));
+    }
+
+    [Fact]
+    public async Task OutOfOrderConnectForOlderConnectionLeavesNewerLocation()
+    {
+        await using var harness = CreateHarness();
+        if (harness is null) return;
+
+        var charger = harness.NewCharger();
+        var newer = await harness.ConnectAsync(charger, NewConnectionId(), replica: 1, connectedAtUnixMs: 2_000_000);
+        await harness.ConnectAsync(charger, NewConnectionId(), replica: 0, connectedAtUnixMs: 1_000_000);
+
+        Assert.Equal(newer, await harness.Replicas[0].LocationStore.GetAsync(charger));
+
+        var queued = harness.NewMessage("OO");
+        await harness.Replicas[0].Router.SubmitCallAsync(charger, new OcppCallRequest(queued, "Reset", "{}"));
+        Assert.True(await DispatchUntilSentAsync(harness, 1));
+
+        var sent = harness.Transport.CallFrames(charger).Single(s => s.MessageId == queued);
+        Assert.Equal(newer.ConnectionId, sent.To.ConnectionId);
+        Assert.Equal(newer.RoutingKey, sent.To.RoutingKey);
+    }
+
+    [Fact]
+    public async Task FrameFromNewConnectionWithoutClientConnectMovesLocationAndDispatchesQueuedCalls()
+    {
+        await using var harness = CreateHarness();
+        if (harness is null) return;
+
+        var charger = harness.NewCharger();
+        var oldConnection = await harness.ConnectAsync(charger, NewConnectionId(), replica: 0);
+
+        var queued = harness.NewMessage("L1");
+        await harness.Replicas[0].Router.SubmitCallAsync(charger, new OcppCallRequest(queued, "Reset", "{}"));
+
+        var action = new TestAction("Heartbeat", (call, _) =>
+            Task.FromResult(new RpcResult
+            {
+                Result = new OcppCallResult(call.MessageId, "{}"),
+            }));
+        harness.Actions.Register(action);
+
+        var newConnectionId = NewConnectionId();
+        var newConnectedAt = oldConnection.ConnectedAtUnixMs + 1000;
+        var expectedLocation = new ChargerConnection(harness.RoutingKeyFor(1), newConnectionId, newConnectedAt);
+        var inbound = harness.NewMessage("in-1");
+
+        await harness.Replicas[1].Router.HandleFrameAsync(Frame(
+            charger,
+            newConnectionId,
+            Call(inbound, "Heartbeat"),
+            newConnectedAt,
+            expectedLocation.RoutingKey));
+
+        Assert.Equal(expectedLocation, await harness.Replicas[0].LocationStore.GetAsync(charger));
+        Assert.Equal(1, action.ExecuteCount);
+        Assert.Contains(harness.Transport.Sent,
+            s => s.Type == OcppJMessageType.CALL_RESULT && s.MessageId == inbound);
+
+        var sentAfterFrame = harness.Transport.SentCount;
+        Assert.True(await DispatchUntilSentAsync(harness, sentAfterFrame + 1));
+        var queuedSend = harness.Transport.CallFrames(charger).Single(s => s.MessageId == queued);
+        Assert.Equal(expectedLocation.ConnectionId, queuedSend.To.ConnectionId);
+        Assert.Equal(expectedLocation.RoutingKey, queuedSend.To.RoutingKey);
     }
 
     private sealed class Harness : IAsyncDisposable
@@ -563,8 +670,25 @@ public class CrossReplicaRedisShould
 
         public bool Owns(string chargerId) => _chargerSet.Contains(chargerId);
 
-        public void Connect(string chargerId, string connectionId) =>
-            Transport.SetRoute(chargerId, new ChargerConnection("reply", connectionId));
+        private long _nextTimestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        private long NextTimestamp() => Interlocked.Increment(ref _nextTimestamp);
+
+        public string RoutingKeyFor(int replica) => $"reply-w{replica}";
+
+        public async Task<ChargerConnection> ConnectAsync(
+            string chargerId,
+            string connectionId,
+            int replica = 0,
+            long? connectedAtUnixMs = null)
+        {
+            var connection = new ChargerConnection(
+                RoutingKeyFor(replica),
+                connectionId,
+                connectedAtUnixMs ?? NextTimestamp());
+            await Replicas[replica].Router.HandleConnectAsync(chargerId, connection);
+            return connection;
+        }
 
         private Replica CreateReplica(ConnectionMultiplexer mux)
         {
@@ -578,6 +702,7 @@ public class CrossReplicaRedisShould
             var sequencer = new OcppCallSequencer(
                 new RedisCallStateStore(db, server),
                 new RedisOutboundCallQueue(db, server, NullLogger<RedisOutboundCallQueue>.Instance));
+            var locationStore = new RedisChargerLocationStore(db);
 
             var router = new OcppCallRouter(
                 NullLogger<OcppCallRouter>.Instance,
@@ -588,7 +713,8 @@ public class CrossReplicaRedisShould
                 table,
                 Execution,
                 sequencer,
-                Transport);
+                Transport,
+                locationStore);
 
             var sweeper = new OcppCallTimeoutSweeper(
                 sequencer,
@@ -596,7 +722,7 @@ public class CrossReplicaRedisShould
                 table,
                 NullLogger<OcppCallTimeoutSweeper>.Instance);
 
-            return new Replica(mux, provider, sequencer, router, sweeper);
+            return new Replica(mux, provider, sequencer, router, sweeper, locationStore);
         }
 
         public async ValueTask DisposeAsync()
@@ -606,6 +732,7 @@ public class CrossReplicaRedisShould
                 await Database.KeyDeleteAsync(RedisOcppKeys.OutboundQueue(charger));
                 await Database.KeyDeleteAsync(RedisOcppKeys.ActiveKey(CallDirection.Inbound, charger));
                 await Database.KeyDeleteAsync(RedisOcppKeys.ActiveKey(CallDirection.Outbound, charger));
+                await Database.KeyDeleteAsync(RedisOcppKeys.Location(charger));
                 await Database.ListRemoveAsync(RedisOcppKeys.ReadyQueue, charger, 0);
             }
 
@@ -631,7 +758,8 @@ public class CrossReplicaRedisShould
         ServiceProvider Provider,
         OcppCallSequencer Sequencer,
         OcppCallRouter Router,
-        OcppCallTimeoutSweeper Sweeper);
+        OcppCallTimeoutSweeper Sweeper,
+        RedisChargerLocationStore LocationStore);
 
     private sealed record SentFrame(
         string ChargerId,
@@ -642,7 +770,6 @@ public class CrossReplicaRedisShould
 
     private sealed class TestTransport : IChargerTransport
     {
-        private readonly ConcurrentDictionary<string, ChargerConnection> _routes = new();
         private readonly ConcurrentQueue<SentFrame> _sent = new();
         private readonly Channel<SentFrame> _signals = Channel.CreateUnbounded<SentFrame>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
@@ -654,14 +781,6 @@ public class CrossReplicaRedisShould
         public IReadOnlyList<SentFrame> Sent => _sent.ToArray();
 
         public Action<SentFrame>? OnSent { get; set; }
-
-        public void SetRoute(string chargerId, ChargerConnection connection) =>
-            _routes[chargerId] = connection;
-
-        public Task<ChargerConnection?> LocateAsync(string chargerId, CancellationToken ct = default) =>
-            Task.FromResult(_routes.TryGetValue(chargerId, out var connection)
-                ? connection
-                : null);
 
         public Task SendAsync(
             string chargerId,

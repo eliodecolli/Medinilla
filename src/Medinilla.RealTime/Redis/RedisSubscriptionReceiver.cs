@@ -17,19 +17,19 @@ internal sealed class RedisSubscriptionReceiver(
 
     private readonly ConcurrentDictionary<string, Subscriber> _subscribers = new();
 
-    private string? _queueName;
+    private string? _channelName;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
-    public void Start(string queueName)
+    public void Start(string channel)
     {
         if (_cts is not null) return;
 
-        _queueName = queueName;
+        _channelName = channel;
         _cts = new CancellationTokenSource();
         _loop = Task.Run(() => DispatchLoop(_cts.Token), CancellationToken.None);
 
-        logger.LogInformation("Subscription receiver listening on {Queue}", queueName);
+        logger.LogInformation("Subscription receiver listening on {Channel}", channel);
     }
 
     // Last subscriber wins: a reconnecting charger replaces its own stale callback.
@@ -57,7 +57,7 @@ internal sealed class RedisSubscriptionReceiver(
             byte[]? raw;
             try
             {
-                raw = await receiver.ReceiveAsync(_queueName!, ct);
+                raw = await receiver.ReceiveAsync(_channelName!, ct);
             }
             catch (OperationCanceledException)
             {

@@ -1,4 +1,4 @@
-namespace Medinilla.RealTime;
+namespace Medinilla.RealTime.Redis;
 
 public sealed record ReceivedMessage(string Queue, byte[] Payload);
 

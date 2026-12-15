@@ -6,6 +6,7 @@ using StackExchange.Redis;
 namespace Medinilla.Core.Service.Tests.Sequencing.Contracts;
 
 // Real Redis only. Every inherited test returns early when MEDINILLA_REDIS_TEST_URI is unset.
+[Collection("RedisReadyList")]
 public class RedisOutboundCallQueueContractShould : OutboundCallQueueContract
 {
     private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");

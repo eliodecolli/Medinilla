@@ -24,4 +24,7 @@ message Comms {
     // The WebApi socket's Guid. Always set on ingress and delivery.
     // WebApi drops a delivery whose value is not its own socket's.
     string           ConnectionIdentifier = 4;
+
+    // Wall-clock time when the WebApi accepted the socket, fixed for its life.
+    int64            ConnectedAtUnixMs    = 5;
 }

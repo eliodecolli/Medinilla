@@ -12,16 +12,15 @@ flowchart LR
     subgraph Redis
         ING[["ingress LIST"]]
         DEL[["delivery LIST<br/>per WebApi instance"]]
-        ROUTE[("medinilla.ws.routing.{c}<br/>queue|connectionId")]
+        LOC[("medinilla.ocpp.location.{c}<br/>routingKey|connId|connectedAt")]
         OUTC[["medinilla.ocpp.out.{c}"]]
         READY[["medinilla.ocpp.ready"]]
         AIN[("medinilla.ocpp.active.in.{c}")]
         AOUT[("medinilla.ocpp.active.out.{c}")]
     end
 
-    WA -->|"OcppFrame / ClientConnect / ClientDisconnect"| ING
+    WA -->|"OcppFrame / ClientConnect / ClientDisconnect<br/>+ routingKey, connId, connectedAt"| ING
     DEL -->|"OcppFrame + ConnectionIdentifier"| WA
-    WA -->|register / refresh| ROUTE
 
     subgraph Core["Core.Service process"]
         LOOP["Consumer loop<br/>BLPOP ingress + ready<br/>alternating order"]
@@ -38,7 +37,7 @@ flowchart LR
     ROUTER --> READY
     ROUTER --> AIN
     ROUTER --> AOUT
-    ROUTER -->|GetRouteAsync| ROUTE
+    ROUTER -->|observe / get| LOC
     ROUTER -->|SendAsync| DEL
     SWEEP --> AIN
     SWEEP --> AOUT
@@ -85,7 +84,7 @@ sequenceDiagram
     participant CS as Charger
 
     G->>C: SubmitCallAsync
-    C->>R: GET route
+    C->>R: GET location
     alt not connected
         C-->>G: ChargerNotConnected error
     else connected
@@ -95,7 +94,7 @@ sequenceDiagram
     end
 
     R-->>C: BLPOP out.ready returns c
-    C->>R: GET route (none: stop, queue kept)
+    C->>R: GET location (none: stop, queue kept)
     C->>R: SET active.out.{c} claim|connId NX PX 100s
     alt claim failed
         Note over C: drop c, holder re-signals on release
@@ -124,7 +123,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Pop c from out.ready"] --> B{"Route exists?"}
+    A["Pop c from out.ready"] --> B{"Location exists?"}
     B -- no --> X["Stop. Queue kept until ClientConnect."]
     B -- yes --> C{"SET active.out NX<br/>claim|connId"}
     C -- fail --> Y["Drop c. Holder re-signals."]
@@ -146,13 +145,16 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph Connect
-        C1["ClientConnect c, connId"] --> C2["RPUSH out.ready c"]
+        C1["ClientConnect or frame<br/>c, routingKey, connId, connectedAt"] --> C1b{"Location<br/>new or newer?"}
+        C1b -- "older" --> C1x["Ignore"]
+        C1b -- "same connection" --> C2
+        C1b -- "new or newer" --> C1c["Save location<br/>fail CALLs held by other connections"] --> C2["RPUSH out.ready c"]
     end
 
     subgraph Disconnect
         D1["ClientDisconnect c, connId"] --> D2["Clear active.in and active.out<br/>only where stored connId matches"]
         D2 --> D3["Settle a cleared outbound CALL as failed"]
-        D3 --> D4{"Route missing or<br/>same connId?"}
+        D3 --> D4{"Removed own location<br/>or none exists?"}
         D4 -- yes --> D5["Un-boot charger"]
         D4 -- no --> D6["Keep boot state. Newer session is live."]
     end
@@ -170,24 +172,43 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    LOOP["CoreInterfaceCommunication<br/>single loop"] --> SRC["ICoreMessageSource"]
-    LOOP --> ROUTER["OcppCallRouter"]
-    SWEEP["OcppCallTimeoutSweeper"] --> SEQ
-    ROUTER --> SEQ["IOcppCallSequencer<br/>OcppCallSequencer: claim and release"]
-    SEQ --> STATE["ICallStateStore"]
-    SEQ --> QUEUE["IOutboundCallQueue"]
-
-    subgraph Redis["AddOcppRedisBackend()"]
-        RSRC["RedisCoreMessageSource"]
-        RSTATE["RedisCallStateStore"]
-        RQUEUE["RedisOutboundCallQueue"]
-        KEYS["RedisOcppKeys"]
+    subgraph WebApi
+        WS["WebSocketDigestionService"] --> PUBW["IMessagePublisher"]
+        WS --> SUB["ISubscriptionReceiver"]
     end
 
-    SRC -.-> RSRC
-    STATE -.-> RSTATE
-    QUEUE -.-> RQUEUE
-    RSRC & RSTATE & RQUEUE --> KEYS
+    subgraph Core
+        LOOP["CoreInterfaceCommunication<br/>single loop"] --> SRC["ICoreMessageSource"]
+        LOOP --> ROUTER["OcppCallRouter"]
+        SWEEP["OcppCallTimeoutSweeper"] --> SEQ
+        ROUTER --> SEQ["IOcppCallSequencer<br/>OcppCallSequencer: claim and release"]
+        ROUTER --> LOCS["IChargerLocationStore"]
+        ROUTER --> TRANS["ChargerTransport"] --> PUBC["IMessagePublisher"]
+        SEQ --> STATE["ICallStateStore"]
+        SEQ --> QUEUE["IOutboundCallQueue"]
+        EVT["IChargerEventPublisher"]
+    end
+
+    subgraph Swap["Queues: swappable, picked by one DI call per host"]
+        Q1["RedisSender"]
+        Q2["RedisSubscriptionReceiver"]
+        Q3["RedisCoreMessageSource"]
+        Q4["RedisOutboundCallQueue"]
+        Q5["RedisChargerEventPublisher"]
+    end
+
+    subgraph State["State: Redis"]
+        S1["RedisCallStateStore"]
+        S2["RedisChargerLocationStore"]
+    end
+
+    PUBW & PUBC -.-> Q1
+    SUB -.-> Q2
+    SRC -.-> Q3
+    QUEUE -.-> Q4
+    EVT -.-> Q5
+    STATE -.-> S1
+    LOCS -.-> S2
 ```
 
 ## Parallel work plan

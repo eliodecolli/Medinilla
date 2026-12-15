@@ -9,6 +9,8 @@ internal static class RedisOcppKeys
 
     public static string OutboundQueue(string chargerId) => $"medinilla.ocpp.out.{chargerId}";
 
+    public static string Location(string chargerId) => $"medinilla.ocpp.location.{chargerId}";
+
     public static string ActiveKey(CallDirection direction, string chargerId) => direction switch
     {
         CallDirection.Inbound => $"medinilla.ocpp.active.in.{chargerId}",

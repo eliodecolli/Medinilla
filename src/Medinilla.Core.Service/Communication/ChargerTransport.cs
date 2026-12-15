@@ -5,18 +5,8 @@ using Medinilla.RealTime;
 
 namespace Medinilla.Core.Service.Communication;
 
-internal sealed class ChargerTransport(
-    ISender sender,
-    IWebSocketRoutingTable routing) : IChargerTransport
+internal sealed class ChargerTransport(IMessagePublisher publisher) : IChargerTransport
 {
-    public async Task<ChargerConnection?> LocateAsync(string chargerId, CancellationToken ct = default)
-    {
-        var route = await routing.GetRouteAsync(chargerId, ct);
-        return route is null
-            ? null
-            : new ChargerConnection(route.Queue, route.ConnectionId.ToString());
-    }
-
     public async Task SendAsync(string chargerId, ChargerConnection to, byte[] ocppFrame, CancellationToken ct = default)
     {
         var comms = new Comms
@@ -33,6 +23,6 @@ internal sealed class ChargerTransport(
             Payload = comms,
         };
 
-        await sender.SendAsync(to.ResponseQueue, queued.ToByteArray(), ct);
+        await publisher.PublishAsync(to.RoutingKey, queued.ToByteArray(), ct);
     }
 }

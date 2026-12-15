@@ -4,7 +4,6 @@ using Medinilla.Core.WebApi.Services;
 using Medinilla.RealTime;
 using Medinilla.WebApi.Interfaces;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using System.Collections.Concurrent;
@@ -22,11 +21,9 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     private readonly Mock<IConfiguration> _configMock;
     private readonly Mock<IConfigurationSection> _commsSectionMock;
     private readonly Mock<ILogger<WebSocketDigestionService>> _loggerMock;
-    private readonly Mock<ISender> _senderMock;
+    private readonly Mock<IMessagePublisher> _publisherMock;
     private readonly Mock<ISubscriptionReceiver> _subscriptionMock;
-    private readonly Mock<IWebSocketRoutingTable> _routingMock;
     private readonly Mock<IInstanceIdentifier> _instanceMock;
-    private readonly Mock<IHostApplicationLifetime> _hostLifetimeMock;
 
     // Stands in for RedisSubscriptionReceiver's dispatch loop: PushInbound() queues a
     // message, the pump hands it to whatever callback the service subscribed with.
@@ -42,7 +39,7 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     private readonly object _gate = new();
     private readonly List<QueuedMessageRequest> _published = new();
     private readonly List<string> _events = new();
-    private readonly List<Guid> _registeredIds = new();
+    private readonly List<Guid> _subscribedIds = new();
 
     private Guid _connectionId;
     private Guid _subscriberConnectionId;
@@ -58,22 +55,18 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         _configMock = new Mock<IConfiguration>();
         _commsSectionMock = new Mock<IConfigurationSection>();
         _loggerMock = new Mock<ILogger<WebSocketDigestionService>>();
-        _senderMock = new Mock<ISender>();
+        _publisherMock = new Mock<IMessagePublisher>();
         _subscriptionMock = new Mock<ISubscriptionReceiver>();
-        _routingMock = new Mock<IWebSocketRoutingTable>();
         _instanceMock = new Mock<IInstanceIdentifier>();
-        _hostLifetimeMock = new Mock<IHostApplicationLifetime>();
 
         _commsSectionMock.Setup(s => s["RequestQueue"]).Returns(TEST_REQUEST_QUEUE);
         _configMock.Setup(c => c.GetSection("Comms")).Returns(_commsSectionMock.Object);
 
         _instanceMock.Setup(i => i.InstanceId).Returns("deadbeef");
-        _instanceMock.Setup(i => i.ResponseQueue).Returns(TEST_RESPONSE_QUEUE);
+        _instanceMock.Setup(i => i.RoutingKey).Returns(TEST_RESPONSE_QUEUE);
 
-        _hostLifetimeMock.Setup(h => h.ApplicationStopping).Returns(CancellationToken.None);
-
-        _senderMock
-            .Setup(s => s.SendAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+        _publisherMock
+            .Setup(s => s.PublishAsync(TEST_REQUEST_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .Callback<string, byte[], CancellationToken>((_, payload, _) =>
             {
                 var request = QueuedMessageRequest.Parser.ParseFrom(payload);
@@ -85,26 +78,6 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
             })
             .Returns(Task.CompletedTask);
 
-        _routingMock
-            .Setup(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Guid, string, CancellationToken>((clientId, id, queue, _) =>
-            {
-                _connectionId = id;
-                lock (_gate)
-                {
-                    _registeredIds.Add(id);
-                    _events.Add($"register:{clientId}:{queue}");
-                }
-            })
-            .Returns(Task.CompletedTask);
-        _routingMock
-            .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Guid, CancellationToken>((_, _, _) => Record("unregister"))
-            .Returns(Task.CompletedTask);
-        _routingMock
-            .Setup(r => r.RefreshEntryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
         _subscriptionMock
             .Setup(s => s.Subscribe(
                 It.IsAny<string>(),
@@ -112,8 +85,13 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
                 It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()))
             .Callback<string, Guid, Func<QueuedMessageResponse, CancellationToken, Task>>((_, id, callback) =>
             {
+                _connectionId = id;
                 _subscriberConnectionId = id;
                 _subscriberCallback = callback;
+                lock (_gate)
+                {
+                    _subscribedIds.Add(id);
+                }
                 Record("subscribe");
                 _pump ??= Task.Run(PumpInbound);
                 _subscribed.TrySetResult();
@@ -286,11 +264,9 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     private WebSocketDigestionService CreateService() =>
         new(_configMock.Object,
             _loggerMock.Object,
-            _senderMock.Object,
+            _publisherMock.Object,
             _subscriptionMock.Object,
-            _routingMock.Object,
-            _instanceMock.Object,
-            _hostLifetimeMock.Object);
+            _instanceMock.Object);
 
     private async Task<(OpenWebSocket Ws, Task Consume, ConcurrentQueue<byte[]> Sent)> StartConsumeAsync(
         WebSocketDigestionService service, string clientId = TEST_CLIENT_ID)
@@ -376,18 +352,16 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     public void ThrowOnNullConfiguration()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(null!, _loggerMock.Object, _senderMock.Object,
-                _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object));
+            new WebSocketDigestionService(null!, _loggerMock.Object, _publisherMock.Object,
+                _subscriptionMock.Object, _instanceMock.Object));
     }
 
     [Fact]
     public void ThrowOnNullLogger()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(_configMock.Object, null!, _senderMock.Object,
-                _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object));
+            new WebSocketDigestionService(_configMock.Object, null!, _publisherMock.Object,
+                _subscriptionMock.Object, _instanceMock.Object));
     }
 
     [Fact]
@@ -395,44 +369,23 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     {
         Assert.Throws<ArgumentNullException>(() =>
             new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, null!,
-                _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object));
+                _subscriptionMock.Object, _instanceMock.Object));
     }
 
     [Fact]
     public void ThrowOnNullSubscriptionReceiver()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
-                null!, _routingMock.Object, _instanceMock.Object,
-                _hostLifetimeMock.Object));
-    }
-
-    [Fact]
-    public void ThrowOnNullRoutingTable()
-    {
-        Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
-                _subscriptionMock.Object, null!, _instanceMock.Object,
-                _hostLifetimeMock.Object));
+            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _publisherMock.Object,
+                null!, _instanceMock.Object));
     }
 
     [Fact]
     public void ThrowOnNullInstanceIdentifier()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
-                _subscriptionMock.Object, _routingMock.Object, null!,
-                _hostLifetimeMock.Object));
-    }
-
-    [Fact]
-    public void ThrowOnNullHostLifetime()
-    {
-        Assert.Throws<ArgumentNullException>(() =>
-            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _senderMock.Object,
-                _subscriptionMock.Object, _routingMock.Object, _instanceMock.Object,
-                null!));
+            new WebSocketDigestionService(_configMock.Object, _loggerMock.Object, _publisherMock.Object,
+                _subscriptionMock.Object, null!));
     }
 
     // ================================================================
@@ -502,19 +455,15 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
             CancellationToken.None), Times.AtLeastOnce);
     }
 
-    // Consume must claim the charger on the routing table and subscribe to this
-    // instance's response queue; disposal must give both back.
+    // Consume must subscribe to this instance's routing key; disposal must give it back.
     [Fact]
-    public async Task RegisterAndSubscribeOnConsumeThenReleaseOnDispose()
+    public async Task SubscribeOnConsumeThenUnsubscribeOnDispose()
     {
         var wsMock = CreateClosingWebSocketMock();
         var service = CreateService();
 
         await service.Consume(wsMock.Object, TEST_CLIENT_ID);
 
-        _routingMock.Verify(
-            r => r.RegisterAsync(TEST_CLIENT_ID, It.IsAny<Guid>(), TEST_RESPONSE_QUEUE, It.IsAny<CancellationToken>()),
-            Times.Once);
         _subscriptionMock.Verify(
             s => s.Subscribe(TEST_CLIENT_ID, It.IsAny<Guid>(), It.IsAny<Func<QueuedMessageResponse, CancellationToken, Task>>()),
             Times.Once);
@@ -522,15 +471,12 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         await service.DisposeAsync();
 
         _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID, It.IsAny<Guid>()), Times.AtLeastOnce);
-        _routingMock.Verify(
-            r => r.UnregisterAsync(TEST_CLIENT_ID, It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
-            Times.Once);
     }
 
-    // Teardown must release exactly what this socket registered, so a successor's
-    // routing entry and subscription for the same charger are left alone.
+    // Teardown must release exactly what this socket subscribed, so a successor's
+    // subscription for the same charger is left alone.
     [Fact]
-    public async Task ReleaseRoutingWithTheSameConnectionIdItRegistered()
+    public async Task ReleaseSubscriptionWithTheSameConnectionIdItSubscribed()
     {
         var service = CreateService();
         await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
@@ -538,7 +484,6 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
 
         Assert.NotEqual(Guid.Empty, _connectionId);
         Assert.Equal(_connectionId, _subscriberConnectionId);
-        _routingMock.Verify(r => r.UnregisterAsync(TEST_CLIENT_ID, _connectionId, It.IsAny<CancellationToken>()), Times.Once);
         _subscriptionMock.Verify(s => s.Unsubscribe(TEST_CLIENT_ID, _connectionId), Times.AtLeastOnce);
     }
 
@@ -553,40 +498,18 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
             await service.DisposeAsync();
         }
 
-        Assert.Equal(2, _registeredIds.Distinct().Count());
+        Assert.Equal(2, _subscribedIds.Distinct().Count());
     }
 
-    // A charger that never connected must not touch the routing table.
+    // A charger that never connected must not touch the subscription or publish a disconnect.
     [Fact]
-    public async Task NotUnregisterWhenNeverConsumed()
+    public async Task NotUnsubscribeWhenNeverConsumed()
     {
         var service = CreateService();
         await service.DisposeAsync();
 
-        _routingMock.Verify(
-            r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         _subscriptionMock.Verify(s => s.Unsubscribe(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
         Assert.False(HasPublished(CommsMessageType.ClientDisconnect));
-    }
-
-    // A failing routing unregister must not prevent the socket from closing down.
-    [Fact]
-    public async Task SurviveRoutingUnregisterFailureOnDispose()
-    {
-        _routingMock
-            .Setup(r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("redis is down"));
-
-        var wsMock = CreateClosingWebSocketMock();
-        var service = CreateService();
-        await service.Consume(wsMock.Object, TEST_CLIENT_ID);
-
-        await service.DisposeAsync();
-
-        wsMock.Verify(ws => ws.CloseAsync(
-            WebSocketCloseStatus.NormalClosure,
-            "Service disposing",
-            CancellationToken.None), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -622,18 +545,18 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
     // Connection events
     // ================================================================
 
-    // Core learns the charger exists only after its route is in place.
+    // Core learns the charger exists only after the subscription is in place.
     [Fact]
-    public async Task PublishClientConnectAfterRegister()
+    public async Task PublishClientConnectAfterSubscribe()
     {
         var service = CreateService();
         await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
 
-        var register = IndexOfEvent("register:");
+        var subscribe = IndexOfEvent("subscribe");
         var connect = IndexOfEvent("send:ClientConnect");
-        Assert.True(register >= 0, "route was never registered");
+        Assert.True(subscribe >= 0, "subscription was never made");
         Assert.True(connect >= 0, "ClientConnect was never published");
-        Assert.True(register < connect, "ClientConnect was published before the route was registered");
+        Assert.True(subscribe < connect, "ClientConnect was published before the subscription existed");
     }
 
     [Fact]
@@ -645,25 +568,26 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         var connect = FindPublished(CommsMessageType.ClientConnect);
         Assert.NotNull(connect);
         Assert.Equal(TEST_CLIENT_ID, connect!.ClientIdentifier);
-        Assert.Equal(TEST_RESPONSE_QUEUE, connect.ResponseQueue);
+        Assert.Equal(TEST_RESPONSE_QUEUE, connect.RoutingKey);
         Assert.Equal(TEST_CLIENT_ID, connect.Payload.ClientIdentifier);
         Assert.Equal(_connectionId.ToString(), connect.Payload.ConnectionIdentifier);
+        Assert.True(connect.Payload.ConnectedAtUnixMs > 0);
         Assert.Empty(connect.Payload.Payload);
     }
 
-    // Core must see the route gone before it decides whether to un-boot the charger.
+    // Core must see the subscription gone before it decides whether to un-boot the charger.
     [Fact]
-    public async Task PublishClientDisconnectAfterUnregister()
+    public async Task PublishClientDisconnectAfterUnsubscribe()
     {
         var service = CreateService();
         await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
         await service.DisposeAsync();
 
-        var unregister = IndexOfEvent("unregister");
+        var unsubscribe = IndexOfEvent("unsubscribe");
         var disconnect = IndexOfEvent("send:ClientDisconnect");
-        Assert.True(unregister >= 0, "route was never unregistered");
+        Assert.True(unsubscribe >= 0, "subscription was never removed");
         Assert.True(disconnect >= 0, "ClientDisconnect was never published");
-        Assert.True(unregister < disconnect, "ClientDisconnect was published before the route was unregistered");
+        Assert.True(unsubscribe < disconnect, "ClientDisconnect was published before the subscription was removed");
     }
 
     [Fact]
@@ -673,12 +597,58 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
         await service.Consume(CreateClosingWebSocketMock().Object, TEST_CLIENT_ID);
         await service.DisposeAsync();
 
+        var connect = FindPublished(CommsMessageType.ClientConnect)!;
         var disconnect = FindPublished(CommsMessageType.ClientDisconnect);
         Assert.NotNull(disconnect);
         Assert.Equal(TEST_CLIENT_ID, disconnect!.ClientIdentifier);
-        Assert.Equal(TEST_RESPONSE_QUEUE, disconnect.ResponseQueue);
+        Assert.Equal(TEST_RESPONSE_QUEUE, disconnect.RoutingKey);
         Assert.Equal(_connectionId.ToString(), disconnect.Payload.ConnectionIdentifier);
+        Assert.Equal(connect.Payload.ConnectedAtUnixMs, disconnect.Payload.ConnectedAtUnixMs);
         Assert.Empty(disconnect.Payload.Payload);
+    }
+
+    [Fact]
+    public async Task ConnectedAtUnixMsStaysFixedForTheLifeOfTheSocket()
+    {
+        var service = CreateService();
+        var (ws, consume, _) = await StartConsumeAsync(service);
+
+        var connect = FindPublished(CommsMessageType.ClientConnect)!;
+        var connectedAt = connect.Payload.ConnectedAtUnixMs;
+
+        ws.Push(Encoding.UTF8.GetBytes(CreateOcppCall("req-1", "BootNotification")));
+        await WaitUntilAsync(() => HasPublished(CommsMessageType.OcppFrame), "first frame published");
+        await Task.Delay(20);
+        ws.Push(Encoding.UTF8.GetBytes(CreateOcppCall("req-2", "BootNotification")));
+        await WaitUntilAsync(() =>
+        {
+            lock (_gate)
+            {
+                return _published.Count(p => p.Payload.MessageType == CommsMessageType.OcppFrame) == 2;
+            }
+        }, "second frame published");
+
+        List<QueuedMessageRequest> frames;
+        lock (_gate)
+        {
+            frames = _published
+                .Where(p => p.Payload.MessageType == CommsMessageType.OcppFrame)
+                .ToList();
+        }
+
+        Assert.All(frames, frame =>
+        {
+            Assert.Equal(TEST_RESPONSE_QUEUE, frame.RoutingKey);
+            Assert.Equal(connectedAt, frame.Payload.ConnectedAtUnixMs);
+        });
+
+        ws.PushClose();
+        await consume;
+        await service.DisposeAsync();
+
+        var disconnect = FindPublished(CommsMessageType.ClientDisconnect)!;
+        Assert.Equal(TEST_RESPONSE_QUEUE, disconnect.RoutingKey);
+        Assert.Equal(connectedAt, disconnect.Payload.ConnectedAtUnixMs);
     }
 
     // ================================================================
@@ -700,9 +670,10 @@ public class WebSocketDigestionServiceShould : IAsyncLifetime
 
         var frame = FindPublished(CommsMessageType.OcppFrame)!;
         Assert.Equal(TEST_CLIENT_ID, frame.ClientIdentifier);
-        Assert.Equal(TEST_RESPONSE_QUEUE, frame.ResponseQueue);
+        Assert.Equal(TEST_RESPONSE_QUEUE, frame.RoutingKey);
         Assert.Equal(TEST_CLIENT_ID, frame.Payload.ClientIdentifier);
         Assert.Equal(_connectionId.ToString(), frame.Payload.ConnectionIdentifier);
+        Assert.True(frame.Payload.ConnectedAtUnixMs > 0);
         Assert.Equal(raw, frame.Payload.Payload.ToByteArray());
 
         ws.PushClose();

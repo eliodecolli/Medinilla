@@ -16,7 +16,8 @@ public class CoreInterfaceCommunicationShould : IDisposable
 {
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11";
-    private const string RESPONSE_QUEUE = "medinilla.ws.deadbeef.response";
+    private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
+    private const long CONNECTED_AT = 1730000000123L;
 
     private readonly Mock<ICoreMessageSource> _messageSourceMock = new();
     private readonly Mock<ILogger<CoreInterfaceCommunication>> _loggerMock = new();
@@ -64,16 +65,18 @@ public class CoreInterfaceCommunicationShould : IDisposable
         CommsMessageType type,
         byte[] payload,
         string connectionId = CONNECTION_ID,
-        string responseQueue = RESPONSE_QUEUE)
+        string routingKey = ROUTING_KEY,
+        long connectedAtUnixMs = CONNECTED_AT)
         => Push(new IngressMessage(new QueuedMessageRequest
         {
             ClientIdentifier = CLIENT_ID,
-            ResponseQueue = responseQueue,
+            RoutingKey = routingKey,
             Payload = new Comms
             {
                 MessageType = type,
                 ClientIdentifier = CLIENT_ID,
                 ConnectionIdentifier = connectionId,
+                ConnectedAtUnixMs = connectedAtUnixMs,
                 Payload = ByteString.CopyFrom(payload),
             },
         }.ToByteArray()));
@@ -107,7 +110,7 @@ public class CoreInterfaceCommunicationShould : IDisposable
     [Fact]
     public async Task DispatchOcppFramesToTheRouter()
     {
-        const string customQueue = "medinilla.ws.cafebabe.response";
+        const string customRoutingKey = "medinilla.ws.cafebabe.response";
         var ocpp = Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]");
 
         var handled = new TaskCompletionSource<IngressFrame>();
@@ -117,31 +120,32 @@ public class CoreInterfaceCommunicationShould : IDisposable
             .Returns(Task.CompletedTask);
 
         Assert.True(await RunUntil(handled.Task, () =>
-            PushRequest(CommsMessageType.OcppFrame, ocpp, CONNECTION_ID, customQueue)));
+            PushRequest(CommsMessageType.OcppFrame, ocpp, CONNECTION_ID, customRoutingKey)));
 
         var frame = await handled.Task;
         Assert.Equal(CLIENT_ID, frame.ChargerId);
         Assert.Equal(CONNECTION_ID, frame.ConnectionId);
-        Assert.Equal(customQueue, frame.ResponseQueue);
+        Assert.Equal(customRoutingKey, frame.RoutingKey);
+        Assert.Equal(CONNECTED_AT, frame.ConnectedAtUnixMs);
         Assert.Equal(ocpp, frame.Payload);
     }
 
     [Fact]
     public async Task DispatchClientConnectToTheRouter()
     {
-        var connected = new TaskCompletionSource<(string ChargerId, string ConnectionId)>();
+        var connected = new TaskCompletionSource<(string ChargerId, ChargerConnection Connection)>();
         _routerMock
-            .Setup(r => r.HandleConnectAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, string, CancellationToken>((charger, connection, _) =>
+            .Setup(r => r.HandleConnectAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<CancellationToken>()))
+            .Callback<string, ChargerConnection, CancellationToken>((charger, connection, _) =>
                 connected.TrySetResult((charger, connection)))
             .Returns(Task.CompletedTask);
 
         Assert.True(await RunUntil(connected.Task, () =>
             PushRequest(CommsMessageType.ClientConnect, [])));
 
-        var (chargerId, connectionId) = await connected.Task;
+        var (chargerId, connection) = await connected.Task;
         Assert.Equal(CLIENT_ID, chargerId);
-        Assert.Equal(CONNECTION_ID, connectionId);
+        Assert.Equal(new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT), connection);
     }
 
     [Fact]

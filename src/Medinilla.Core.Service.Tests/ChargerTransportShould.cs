@@ -10,51 +10,24 @@ namespace Medinilla.Core.Service.Tests;
 public class ChargerTransportShould
 {
     private const string CLIENT_ID = "TEST-CHARGER-001";
-    private const string RESPONSE_QUEUE = "medinilla.ws.deadbeef.response";
+    private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
+    private const long CONNECTED_AT = 1730000000123L;
     private static readonly Guid ConnectionId = Guid.Parse("b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11");
     private static readonly byte[] Payload = Encoding.UTF8.GetBytes("[2,\"out-1\",\"Reset\",{}]");
 
-    private readonly Mock<ISender> _senderMock = new();
-    private readonly Mock<IWebSocketRoutingTable> _routingMock = new();
+    private readonly Mock<IMessagePublisher> _publisherMock = new();
 
     private ChargerTransport CreateTransport()
-        => new(_senderMock.Object, _routingMock.Object);
-
-    private void GivenChargerIsHostedOn(ChargerRoute? route)
-        => _routingMock
-            .Setup(r => r.GetRouteAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(route);
+        => new(_publisherMock.Object);
 
     [Fact]
-    public async Task LocateTheChargerFromTheRoutingTable()
+    public async Task SendAnOcppFrameToTheTargetChannel()
     {
-        GivenChargerIsHostedOn(new ChargerRoute(RESPONSE_QUEUE, ConnectionId));
-
-        var connection = await CreateTransport().LocateAsync(CLIENT_ID);
-
-        Assert.NotNull(connection);
-        Assert.Equal(RESPONSE_QUEUE, connection.ResponseQueue);
-        Assert.Equal(ConnectionId.ToString(), connection.ConnectionId);
-    }
-
-    [Fact]
-    public async Task ReturnNullWhenNoInstanceHostsTheCharger()
-    {
-        GivenChargerIsHostedOn(null);
-
-        var connection = await CreateTransport().LocateAsync(CLIENT_ID);
-
-        Assert.Null(connection);
-    }
-
-    [Fact]
-    public async Task SendAnOcppFrameToTheTargetQueue()
-    {
-        var target = new ChargerConnection(RESPONSE_QUEUE, ConnectionId.ToString());
+        var target = new ChargerConnection(ROUTING_KEY, ConnectionId.ToString(), CONNECTED_AT);
 
         byte[]? sent = null;
-        _senderMock
-            .Setup(s => s.SendAsync(RESPONSE_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+        _publisherMock
+            .Setup(s => s.PublishAsync(ROUTING_KEY, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .Callback<string, byte[], CancellationToken>((_, bytes, _) => sent = bytes)
             .Returns(Task.CompletedTask);
 
@@ -71,16 +44,16 @@ public class ChargerTransportShould
     }
 
     [Fact]
-    public async Task SendToTheConnectionQueueNotTheCharger()
+    public async Task SendToTheConnectionRoutingKeyNotTheCharger()
     {
-        const string otherQueue = "medinilla.ws.other.response";
-        var target = new ChargerConnection(otherQueue, ConnectionId.ToString());
+        const string otherKey = "medinilla.ws.other.response";
+        var target = new ChargerConnection(otherKey, ConnectionId.ToString(), CONNECTED_AT);
 
         await CreateTransport().SendAsync(CLIENT_ID, target, Payload);
 
-        _senderMock.Verify(
-            s => s.SendAsync(otherQueue, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
-        _senderMock.Verify(
-            s => s.SendAsync(RESPONSE_QUEUE, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        _publisherMock.Verify(
+            s => s.PublishAsync(otherKey, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+        _publisherMock.Verify(
+            s => s.PublishAsync(ROUTING_KEY, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }
