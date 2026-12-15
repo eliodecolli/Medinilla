@@ -7,20 +7,19 @@ namespace Medinilla.RealTime.Tests.Contracts;
 // Real Redis only. Every inherited test returns early when MEDINILLA_REDIS_TEST_URI is unset.
 public class RedisDeliveryContractShould : DeliveryContract
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     private readonly ConnectionMultiplexer? _publishMux;
     private readonly ConnectionMultiplexer? _receiveMux;
 
     public RedisDeliveryContractShould()
     {
-        if (string.IsNullOrWhiteSpace(RedisUri))
+        var redisUri = RedisTestEnvironment.RedisUri;
+        if (string.IsNullOrWhiteSpace(redisUri))
         {
             return;
         }
 
-        _publishMux = ConnectionMultiplexer.Connect(RedisUri!);
-        _receiveMux = ConnectionMultiplexer.Connect(RedisUri!);
+        _publishMux = ConnectionMultiplexer.Connect(redisUri);
+        _receiveMux = ConnectionMultiplexer.Connect(redisUri);
     }
 
     protected override Task<IMessagePublisher?> CreatePublisherAsync()

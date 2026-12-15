@@ -12,10 +12,11 @@ namespace Medinilla.Core.Service.Tests.Sequencing;
 [Collection("RedisReadyList")]
 public class SequencingRedisIntegrationShould
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     private static ConnectionMultiplexer? Connect()
-        => string.IsNullOrWhiteSpace(RedisUri) ? null : ConnectionMultiplexer.Connect(RedisUri!);
+    {
+        var redisUri = RedisTestEnvironment.RedisUri;
+        return string.IsNullOrWhiteSpace(redisUri) ? null : ConnectionMultiplexer.Connect(redisUri);
+    }
 
     private static string NewChargerId() => $"it-{Guid.NewGuid():N}";
 

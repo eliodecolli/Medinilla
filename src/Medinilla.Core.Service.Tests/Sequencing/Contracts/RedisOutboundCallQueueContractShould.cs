@@ -9,20 +9,19 @@ namespace Medinilla.Core.Service.Tests.Sequencing.Contracts;
 [Collection("RedisReadyList")]
 public class RedisOutboundCallQueueContractShould : OutboundCallQueueContract
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     private readonly ConnectionMultiplexer? _mux;
     private readonly IDatabase? _db;
     private readonly IServer? _server;
 
     public RedisOutboundCallQueueContractShould()
     {
-        if (string.IsNullOrWhiteSpace(RedisUri))
+        var redisUri = RedisTestEnvironment.RedisUri;
+        if (string.IsNullOrWhiteSpace(redisUri))
         {
             return;
         }
 
-        _mux = ConnectionMultiplexer.Connect(RedisUri!);
+        _mux = ConnectionMultiplexer.Connect(redisUri);
         _db = _mux.GetDatabase();
         _server = _mux.GetServer(_mux.GetEndPoints()[0]);
     }

@@ -24,19 +24,18 @@ namespace Medinilla.Core.Service.Tests.Sequencing;
 [Collection("RedisReadyList")]
 public class CrossReplicaRedisShould
 {
-    private static readonly string? RedisUri = Environment.GetEnvironmentVariable("MEDINILLA_REDIS_TEST_URI");
-
     private static Harness? CreateHarness()
     {
-        if (string.IsNullOrWhiteSpace(RedisUri))
+        var redisUri = RedisTestEnvironment.RedisUri;
+        if (string.IsNullOrWhiteSpace(redisUri))
         {
             return null;
         }
 
-        var first = ConnectionMultiplexer.Connect(RedisUri!);
+        var first = ConnectionMultiplexer.Connect(redisUri);
         try
         {
-            var second = ConnectionMultiplexer.Connect(RedisUri!);
+            var second = ConnectionMultiplexer.Connect(redisUri);
             return new Harness(first, second);
         }
         catch
