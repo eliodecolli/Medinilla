@@ -1,7 +1,6 @@
 using Medinilla.Core.WebApi.Services;
 using Medinilla.DataAccess;
 using Medinilla.Infrastructure;
-using Medinilla.RealTime;
 using Medinilla.WebApi;
 using Medinilla.WebApi.Interfaces;
 
@@ -25,14 +24,11 @@ builder.Services.AddSwaggerGen();
 
 
 builder.Services.AddMedinillaInfrastructure();
-builder.Services.AddRealTimeServices();
 builder.Services.AddMedinillaDataAccess();
 
-builder.Services.AddWebSocketRoutingTable();
-builder.Services.AddSubscriptionReceiver();
+builder.Services.AddWebApiRedisBackend();
 
 builder.Services.AddSingleton<IInstanceIdentifier, InstanceIdentifier>();
-builder.Services.AddSingleton<IMessageQueueFactory, MessageQueueFactory>();
 builder.Services.AddHostedService<SubscriptionReceiverHostedService>();
 
 builder.Services.AddScoped<IWSDigestionServiceCollection, WSDigestionServiceCollection>();

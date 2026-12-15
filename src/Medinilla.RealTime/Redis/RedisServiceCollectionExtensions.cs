@@ -1,17 +1,17 @@
+using Medinilla.RealTime.Redis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
-namespace Medinilla.RealTime.Redis;
+namespace Medinilla.RealTime;
 
-internal static class ServiceCollectionExtensions
+public static class RedisServiceCollectionExtensions
 {
-    
-    internal static IServiceCollection AddMedinillaRedis(this IServiceCollection services)
+    public static IServiceCollection AddRedisMessaging(this IServiceCollection services)
     {
         var builder = new ConfigurationBuilder();
-        using var stream = typeof(ServiceCollectionExtensions).Assembly.GetManifestResourceStream("Medinilla.RealTime.appsettings.json");
+        using var stream = typeof(RedisServiceCollectionExtensions).Assembly.GetManifestResourceStream("Medinilla.RealTime.appsettings.json");
 
         builder.AddJsonStream(stream);
         var config = builder.Build();
@@ -39,7 +39,7 @@ internal static class ServiceCollectionExtensions
         services.AddKeyedSingleton(RedisUtils.SubscriptionConnectionMultiplexer,
             (_, _) => ConnectionMultiplexer.Connect(subscriptionOptions));
 
-        services.AddScoped<ISender>(sp => new RedisSender(
+        services.AddScoped<IMessagePublisher>(sp => new RedisSender(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.ProducerConnectionMultiplexer))
         );
 
@@ -51,21 +51,10 @@ internal static class ServiceCollectionExtensions
         return services;
     }
 
-    // The routing table and the subscription receiver are singletons, so they cannot
-    // take the scoped ISender/IReceiver — they build their own handles off the
-    // singleton multiplexers instead.
-    internal static IServiceCollection AddMedinillaRoutingTable(this IServiceCollection services)
-    {
-        services.AddSingleton<IWebSocketRoutingTable>(sp => new RedisWebSocketRoutingTable(
-            sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.ProducerConnectionMultiplexer).GetDatabase(),
-            sp.GetRequiredService<ILogger<RedisWebSocketRoutingTable>>()));
-
-        return services;
-    }
-
-    // Gets its own multiplexer: the dispatch loop sits in a blocking BLPOP permanently,
-    // which would stall every other command sharing that connection.
-    internal static IServiceCollection AddMedinillaSubscriptionReceiver(this IServiceCollection services)
+    // Requires AddRedisMessaging to have run first. Gets its own multiplexer:
+    // the dispatch loop sits in a blocking BLPOP permanently, which would stall
+    // every other command sharing that connection.
+    public static IServiceCollection AddRedisDeliverySubscription(this IServiceCollection services)
     {
         services.AddSingleton<ISubscriptionReceiver>(sp => new RedisSubscriptionReceiver(
             new RedisReceiver(

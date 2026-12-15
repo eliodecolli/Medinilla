@@ -2,7 +2,6 @@ using Medinilla.Core.gRPC.Service;
 using Medinilla.Core.Interfaces;
 using Medinilla.Core.Interfaces.Services;
 using Medinilla.Core.Service.Communication;
-using Medinilla.Core.Service.Exceptions;
 using Medinilla.Core.v1.Exceptions;
 using Medinilla.DataAccess.Exceptions;
 using Medinilla.Infrastructure.WAMP;
@@ -138,8 +137,8 @@ public class MedinillaGrpcShould : IDisposable
     {
         var token = GivenGeneratedToken();
         OcppCallRequest? submitted = null;
-        _router.Setup(r => r.SubmitAsync(ClientIdentifier, It.IsAny<OcppCallRequest>()))
-            .Callback<string, OcppCallRequest>((_, call) => submitted = call)
+        _router.Setup(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<string, OcppCallRequest, CancellationToken>((_, call, _) => submitted = call)
             .Returns(Task.CompletedTask);
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
@@ -152,7 +151,7 @@ public class MedinillaGrpcShould : IDisposable
         Assert.True(Guid.TryParse(response.CorrelationId, out _));
         _tokens.Verify(s => s.GenerateCentralToken(
             ClientIdentifier, AuthorizationUserId, 3600, response.CorrelationId), Times.Once);
-        _router.Verify(r => r.SubmitAsync(ClientIdentifier, It.IsAny<OcppCallRequest>()), Times.Once);
+        _router.Verify(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.NotNull(submitted);
         Assert.Equal(response.CorrelationId, submitted.MessageId);
         Assert.Equal(OcppActionNames.RequestStartTransaction, submitted.Action);
@@ -168,7 +167,7 @@ public class MedinillaGrpcShould : IDisposable
     public async Task PreserveTheNotConnectedErrorAndDisposeTheScope()
     {
         GivenGeneratedToken();
-        _router.Setup(r => r.SubmitAsync(ClientIdentifier, It.IsAny<OcppCallRequest>()))
+        _router.Setup(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new ChargerNotConnectedException(ClientIdentifier));
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
@@ -185,7 +184,7 @@ public class MedinillaGrpcShould : IDisposable
     {
         GivenGeneratedToken();
         var exception = new InvalidOperationException("Internal routing details");
-        _router.Setup(r => r.SubmitAsync(ClientIdentifier, It.IsAny<OcppCallRequest>()))
+        _router.Setup(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(exception);
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);

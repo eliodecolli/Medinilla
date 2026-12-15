@@ -118,6 +118,48 @@ public class ChargingStationBootingShould
         Assert.Empty(emitter.Events);
     }
 
+    [Fact]
+    public async Task DisconnectClientMarksChargingStationAsNotBooted()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var context = new TestDbContext(options);
+        context.Add(new DbChargingStation
+        {
+            Id = Guid.NewGuid(),
+            ClientIdentifier = "station-1",
+            Model = "Model",
+            Vendor = "Vendor",
+            LatestBootNotificationReason = "PowerUp",
+            Booted = true,
+        });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var service = CreateService(context, new FakeApplicationEventEmitter());
+
+        await service.DisconnectClient("station-1");
+
+        context.ChangeTracker.Clear();
+        var stored = context.Set<DbChargingStation>().Single();
+        Assert.False(stored.Booted);
+    }
+
+    [Fact]
+    public async Task DisconnectClientForUnknownChargingStationDoesNotThrow()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var context = new TestDbContext(options);
+        var service = CreateService(context, new FakeApplicationEventEmitter());
+
+        await service.DisconnectClient("missing-station");
+
+        Assert.Empty(context.Set<DbChargingStation>());
+    }
+
     private static ChargingStationBooting CreateService(
         MedinillaOcppDbContext context,
         FakeApplicationEventEmitter emitter) => new(

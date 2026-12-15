@@ -2,17 +2,15 @@ using Medinilla.Core.SharedContracts.Comms;
 
 namespace Medinilla.RealTime;
 
-/// <summary>
-/// Drains the single per-instance response queue and fans out to subscribers by
-/// routing key (the charger's client identifier).
-/// </summary>
+// Drains this WebApi instance's delivery channel and fans out to subscribers by routing key
+// (the charger's client identifier). One consumer per WebApi instance; delivery is at-most-once.
 public interface ISubscriptionReceiver : IAsyncDisposable
 {
-    void Start(string queueName);
+    void Start(string channel);
 
-    /// <summary>Last subscriber wins: a reconnecting charger replaces its stale callback.</summary>
+    // Last subscriber per charger wins: a reconnecting charger replaces its stale callback.
     void Subscribe(string routingKey, Guid connectionId, Func<QueuedMessageResponse, CancellationToken, Task> onMessage);
 
-    /// <summary>No-op unless <paramref name="connectionId"/> still owns the subscription.</summary>
+    // Unsubscribe only by the owning connection.
     void Unsubscribe(string routingKey, Guid connectionId);
 }

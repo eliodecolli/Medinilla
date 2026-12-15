@@ -1,7 +1,9 @@
 ﻿using Medinilla.Core.Actions;
 using Medinilla.Core.Commands;
 using Medinilla.Core.Interfaces;
+using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Interfaces.Services;
+using Medinilla.Core.v1.Exceptions;
 using Medinilla.DataTypes.Core;
 using Medinilla.Infrastructure;
 using Medinilla.Infrastructure.WAMP;
@@ -17,62 +19,12 @@ public class OcppCallRouter(
     IChargingStationBootingService chargingStationBootingService,
     IOcppActionsFactory actionsFactory,
     IOcppChargerCommandFactory commandFactory,
-    IOcppRequestDispatcher dispatcher,
     BaseOcppRoutingTable outboundTable,
-    ICommandExecutionService executionService) : IOcppCallRouter
+    ICommandExecutionService executionService,
+    IOcppCallSequencer sequencer,
+    IChargerTransport transport,
+    IChargerLocationStore locationStore) : IOcppCallRouter
 {
-    public async Task<RpcResult?> RouteOcppCall(byte[] buffer, string? clientIdentifier)
-    {
-        ArgumentNullException.ThrowIfNull(clientIdentifier, nameof(clientIdentifier));
-
-        var messageString = Encoding.UTF8.GetString(buffer);
-
-        var parser = new OcppMessageParser();
-        try
-        {
-            parser.LoadRaw(messageString);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error while parsing OCPP message. Payload: {Payload}", messageString);
-            return null;
-        }
-
-        switch (parser.GetMessageType())
-        {
-            case OcppJMessageType.CALL:
-                {
-                    var call = parser.ParseCall();
-                    return await HandleCall(clientIdentifier, call).ConfigureAwait(false);
-                }
-
-            case OcppJMessageType.CALL_RESULT:
-                {
-                    var result = parser.ParseResult();
-                    await DispatchCommandReplyAsync(clientIdentifier, result, cmd => cmd.HandleResponse(clientIdentifier, result, executionService))
-                        .ConfigureAwait(false);
-
-                    return null;
-                }
-
-            case OcppJMessageType.CALL_ERROR:
-            {
-                var error = parser.ParseError();
-                await DispatchCommandReplyAsync(clientIdentifier, error, cmd => cmd.HandleError(clientIdentifier, error, executionService))
-                        .ConfigureAwait(false);
-
-                return null;
-            }
-
-            default:
-                return new RpcResult
-                {
-                    Error = new OcppCallError(parser.TryExtractMessageId() ?? "Unknown", OcppCallError.ErrorCodes.MessageTypeNotSupported, ""),
-                    ReturnToCS = true,
-                };
-        }
-    }
-
     private async Task<RpcResult?> HandleCall(string clientIdentifier, OcppCallRequest ocppCall)
     {
         _logger.LogInformation("Received OCPP Call: {Action} - from {Client}", ocppCall.Action, clientIdentifier);
@@ -147,31 +99,309 @@ public class OcppCallRouter(
         }
     }
     
-    public async Task SubmitAsync(string clientIdentifier, OcppCallRequest request)
+    public async Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default)
     {
-        await outboundTable.Add(request.MessageId, request.Action).ConfigureAwait(false);
+        var connection = new ChargerConnection(frame.RoutingKey, frame.ConnectionId, frame.ConnectedAtUnixMs);
+        var update = await locationStore
+            .ObserveAsync(frame.ChargerId, connection, ct)
+            .ConfigureAwait(false);
+        if (update != LocationUpdate.Refreshed)
+        {
+            await HandleLocationUpdateAsync(frame.ChargerId, connection, update, ct).ConfigureAwait(false);
+        }
 
-        var payload = Encoding.UTF8.GetBytes(request.Serialize());
+        var messageString = Encoding.UTF8.GetString(frame.Payload);
+
+        var parser = new OcppMessageParser();
+        try
+        {
+            parser.LoadRaw(messageString);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error while parsing OCPP message. Payload: {Payload}", messageString);
+            return;
+        }
+
+        switch (parser.GetMessageType())
+        {
+            case OcppJMessageType.CALL:
+            {
+                var call = parser.ParseCall();
+                await HandleInboundCallAsync(frame, call, ct).ConfigureAwait(false);
+                return;
+            }
+
+            case OcppJMessageType.CALL_RESULT:
+            {
+                var result = parser.ParseResult();
+                await HandleOutboundReplyAsync(
+                    frame,
+                    result,
+                    cmd => cmd.HandleResponse(frame.ChargerId, result, executionService),
+                    ct).ConfigureAwait(false);
+                return;
+            }
+
+            case OcppJMessageType.CALL_ERROR:
+            {
+                var error = parser.ParseError();
+                await HandleOutboundReplyAsync(
+                    frame,
+                    error,
+                    cmd => cmd.HandleError(frame.ChargerId, error, executionService),
+                    ct).ConfigureAwait(false);
+                return;
+            }
+
+            default:
+            {
+                var error = new OcppCallError(
+                    parser.TryExtractMessageId() ?? "Unknown",
+                    OcppCallError.ErrorCodes.MessageTypeNotSupported,
+                    "Unsupported OCPP message type.",
+                    "{}");
+
+                await SendFrameAsync(frame, error.ToByteArray(), ct).ConfigureAwait(false);
+                return;
+            }
+        }
+    }
+
+    private async Task HandleInboundCallAsync(IngressFrame frame, OcppCallRequest call, CancellationToken ct)
+    {
+        var active = new ActiveCall(call.MessageId, frame.ConnectionId);
+
+        if (!await sequencer.TryActivateInboundAsync(frame.ChargerId, active, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning(
+                "Duplicate inbound CALL {MessageId} from {Charger} on connection {ConnectionId}.",
+                call.MessageId,
+                frame.ChargerId,
+                frame.ConnectionId);
+
+            var duplicate = new OcppCallError(
+                call.MessageId,
+                OcppCallError.ErrorCodes.GenericError,
+                "Duplicate inbound CALL.",
+                "{}");
+
+            await SendFrameAsync(frame, duplicate.ToByteArray(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await HandleCall(frame.ChargerId, call).ConfigureAwait(false);
+        var responseBytes = result?.Error?.ToByteArray() ?? result?.Result?.ToByteArray();
+
+        if (responseBytes is null)
+        {
+            await sequencer.ReleaseAsync(CallDirection.Inbound, frame.ChargerId, active, ct).ConfigureAwait(false);
+            return;
+        }
 
         try
         {
-            await executionService.RegisterExecution(clientIdentifier, request.MessageId, request.Action);
-            await dispatcher.SubmitRequest(clientIdentifier, payload).ConfigureAwait(false);
+            await SendFrameAsync(frame, responseBytes, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The reply was not handed off. Keep the key; its TTL releases it.
+            _logger.LogError(ex, "Could not send reply for {MessageId} to {Charger}.", call.MessageId, frame.ChargerId);
+            return;
+        }
+
+        await sequencer.ReleaseAsync(CallDirection.Inbound, frame.ChargerId, active, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleOutboundReplyAsync<TMessage>(
+        IngressFrame frame,
+        TMessage message,
+        Func<IOcppChargerCommand, Task> dispatch,
+        CancellationToken ct)
+        where TMessage : BaseOcppMessage
+    {
+        var active = await sequencer.GetActiveAsync(CallDirection.Outbound, frame.ChargerId, ct).ConfigureAwait(false);
+
+        if (active is not { } pending
+            || pending.MessageId != message.MessageId
+            || pending.ConnectionId != frame.ConnectionId)
+        {
+            _logger.LogWarning(
+                "Dropping reply {MessageId} from {Charger}: no matching active outbound CALL on connection {ConnectionId}.",
+                message.MessageId,
+                frame.ChargerId,
+                frame.ConnectionId);
+            return;
+        }
+
+        try
+        {
+            await DispatchCommandReplyAsync(frame.ChargerId, message, dispatch).ConfigureAwait(false);
+        }
+        finally
+        {
+            await sequencer.ReleaseAsync(CallDirection.Outbound, frame.ChargerId, pending, ct).ConfigureAwait(false);
+        }
+    }
+
+    private Task SendFrameAsync(IngressFrame frame, byte[] payload, CancellationToken ct) =>
+        transport.SendAsync(
+            frame.ChargerId,
+            new ChargerConnection(frame.RoutingKey, frame.ConnectionId, frame.ConnectedAtUnixMs),
+            payload,
+            ct);
+
+    public async Task HandleConnectAsync(string chargerId, ChargerConnection connection, CancellationToken ct = default)
+    {
+        var update = await locationStore
+            .ObserveAsync(chargerId, connection, ct, bypassRefreshThrottle: true)
+            .ConfigureAwait(false);
+        await HandleLocationUpdateAsync(chargerId, connection, update, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleLocationUpdateAsync(
+        string chargerId,
+        ChargerConnection connection,
+        LocationUpdate update,
+        CancellationToken ct)
+    {
+        switch (update)
+        {
+            case LocationUpdate.Created:
+            case LocationUpdate.Replaced:
+                await ClearCallsAsync(
+                    chargerId,
+                    connection.ConnectionId,
+                    clearMatching: false,
+                    "Connection replaced",
+                    ct).ConfigureAwait(false);
+                await sequencer.SignalReadyAsync(chargerId, ct).ConfigureAwait(false);
+                break;
+
+            case LocationUpdate.Refreshed:
+                await sequencer.SignalReadyAsync(chargerId, ct).ConfigureAwait(false);
+                break;
+
+            case LocationUpdate.Stale:
+                _logger.LogDebug(
+                    "Ignoring stale connection {ConnectionId} for {Charger}.",
+                    connection.ConnectionId,
+                    chargerId);
+                break;
+        }
+    }
+
+    public async Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
+    {
+        await ClearCallsAsync(
+            chargerId,
+            connectionId,
+            clearMatching: true,
+            "Error contacting charging station",
+            ct).ConfigureAwait(false);
+
+        var removed = await locationStore.TryRemoveAsync(chargerId, connectionId, ct).ConfigureAwait(false);
+        if (removed || await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false) is null)
+        {
+            await chargingStationBootingService.DisconnectClient(chargerId).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ClearCallsAsync(
+        string chargerId,
+        string connectionId,
+        bool clearMatching,
+        string failureMessage,
+        CancellationToken ct)
+    {
+        foreach (var direction in new[] { CallDirection.Inbound, CallDirection.Outbound })
+        {
+            var active = await sequencer.GetActiveAsync(direction, chargerId, ct).ConfigureAwait(false);
+            if (active is not { } call || (call.ConnectionId == connectionId) != clearMatching)
+            {
+                continue;
+            }
+
+            var released = await sequencer.ReleaseAsync(direction, chargerId, call, ct).ConfigureAwait(false);
+            if (released && direction == CallDirection.Outbound)
+            {
+                var action = await GetActionAsync(call.MessageId).ConfigureAwait(false);
+                await executionService.SetExecutionResult(
+                    chargerId,
+                    new ExecutionResult(call.MessageId, action, true, failureMessage)).ConfigureAwait(false);
+                await outboundTable.Remove(call.MessageId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
+    {
+        _ = await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false)
+            ?? throw new ChargerNotConnectedException(chargerId);
+
+        await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
+
+        var payload = Encoding.UTF8.GetBytes(request.Serialize());
+        try
+        {
+            await sequencer.EnqueueOutboundAsync(
+                chargerId,
+                new OutboundCall(request.MessageId, request.Action, payload),
+                ct).ConfigureAwait(false);
         }
         catch
         {
-            // Dispatch never happened, so nothing will ever reply — don't leave the
-            // message sitting in the in-flight table.
-            await outboundTable.Remove(request.MessageId).ConfigureAwait(false);
-            await executionService.SetExecutionResult(clientIdentifier, new ExecutionResult(request.MessageId, request.Action, true, "Error contacting charging station"));
+            await executionService.SetExecutionResult(
+                chargerId,
+                new ExecutionResult(request.MessageId, request.Action, true, "Error contacting charging station")).ConfigureAwait(false);
             throw;
         }
     }
 
-    public async Task DisconnectClient(string clientIdentifier)
+    public async Task DispatchReadyAsync(string chargerId, CancellationToken ct = default)
     {
-        await chargingStationBootingService.DisconnectClient(clientIdentifier);
+        var connection = await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false);
+        if (connection is null)
+        {
+            return;
+        }
+
+        var call = await sequencer.TryClaimNextOutboundAsync(chargerId, connection.ConnectionId, ct).ConfigureAwait(false);
+        if (call is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await outboundTable.Add(call.MessageId, call.Action).ConfigureAwait(false);
+            await transport.SendAsync(chargerId, connection, call.Payload, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not dispatch CALL {MessageId} to {Charger}.", call.MessageId, chargerId);
+
+            try
+            {
+                await executionService.SetExecutionResult(
+                    chargerId,
+                    new ExecutionResult(call.MessageId, call.Action, true, "Error contacting charging station")).ConfigureAwait(false);
+
+                await outboundTable.Remove(call.MessageId).ConfigureAwait(false);
+            }
+            finally
+            {
+                await sequencer.ReleaseAsync(
+                    CallDirection.Outbound,
+                    chargerId,
+                    new ActiveCall(call.MessageId, connection.ConnectionId),
+                    ct).ConfigureAwait(false);
+            }
+        }
     }
+
+    private async Task<string> GetActionAsync(string messageId) =>
+        await outboundTable.TryGetValue(messageId).ConfigureAwait(false) ?? string.Empty;
 
     private async Task<bool> ValidateRouting(string clientIdentifier, string actionName)
     {

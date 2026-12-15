@@ -3,17 +3,15 @@ using Medinilla.WebApi.Interfaces;
 
 namespace Medinilla.Core.WebApi.Services;
 
-/// <summary>
-/// Boots the per-instance response queue drain with the host. The queue name comes
-/// from <see cref="IInstanceIdentifier"/> since IHostedService.StartAsync is parameterless.
-/// </summary>
+// Boots the per-instance delivery channel drain with the host. The channel name comes
+// from IInstanceIdentifier since IHostedService.StartAsync is parameterless.
 internal sealed class SubscriptionReceiverHostedService(
     ISubscriptionReceiver receiver,
     IInstanceIdentifier instance) : IHostedService
 {
     public Task StartAsync(CancellationToken ct)
     {
-        receiver.Start(instance.ResponseQueue);
+        receiver.Start(instance.RoutingKey);
         return Task.CompletedTask;
     }
 

@@ -1,12 +1,18 @@
-﻿using Medinilla.Infrastructure.WAMP;
+using Medinilla.Core.Interfaces.Sequencing;
+using Medinilla.Infrastructure.WAMP;
 
 namespace Medinilla.Core.Interfaces;
 
 public interface IOcppCallRouter
 {
-    Task<RpcResult?> RouteOcppCall(byte[] buffer, string? clientIdentifier);
+    Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default);
 
-    Task SubmitAsync(string clientIdentifier, OcppCallRequest request);
+    Task HandleConnectAsync(string chargerId, ChargerConnection connection, CancellationToken ct = default);
 
-    Task DisconnectClient(string clientIdentifier);
+    Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default);
+
+    // Throws ChargerNotConnectedException when the charger has no location.
+    Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default);
+
+    Task DispatchReadyAsync(string chargerId, CancellationToken ct = default);
 }

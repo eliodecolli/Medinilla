@@ -4,11 +4,11 @@ namespace Medinilla.Core.Service.Types;
 
 public sealed class CommunicationSettings
 {
-    public string RequestQueue { get; private set; }
+    public string IngressChannel { get; private set; }
 
-    private CommunicationSettings(string requestQueue)
+    private CommunicationSettings(string ingressChannel)
     {
-        RequestQueue = requestQueue;
+        IngressChannel = ingressChannel;
     }
 
     public static CommunicationSettings FromSettingsFile(string settingsFile)
@@ -18,10 +18,10 @@ public sealed class CommunicationSettings
 
         var root = jsonDocument.RootElement;
 
-        // Extract required values from JSON
-        var requestQueue = root.GetProperty("RequestQueue").GetString()
+        // Keep reading the legacy RequestQueue key so existing settings files keep working.
+        var ingressChannel = root.GetProperty("RequestQueue").GetString()
             ?? throw new JsonException("RequestQueue is required in settings file");
 
-        return new CommunicationSettings(requestQueue);
+        return new CommunicationSettings(ingressChannel);
     }
 }

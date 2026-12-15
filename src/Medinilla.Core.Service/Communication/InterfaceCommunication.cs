@@ -1,9 +1,7 @@
-﻿using Google.Protobuf;
-using Medinilla.Core.Interfaces;
+﻿using Medinilla.Core.Interfaces;
+using Medinilla.Core.Interfaces.Sequencing;
 using Medinilla.Core.Service.Interfaces;
-using Medinilla.Core.Service.Types;
 using Medinilla.Core.SharedContracts.Comms;
-using Medinilla.RealTime;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -11,110 +9,110 @@ namespace Medinilla.Core.Service.Communication;
 
 internal sealed class CoreInterfaceCommunication(
     IServiceProvider serviceProvider,
-    IReceiver receiver,
-    ISender sender,
-    ILogger<CoreInterfaceCommunication> logger,
-    CommunicationSettings settings)
+    ICoreMessageSource messageSource,
+    ILogger<CoreInterfaceCommunication> logger)
     : IInterfaceCommunication
 {
-
     public async Task Run(CancellationToken ct)
     {
         logger.LogInformation("Started core service...");
-        await RunEvent(settings.RequestQueue, ct);
-    }
 
-    private async Task RunEvent(string requestChannel, CancellationToken ct)
-    {
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var result = await receiver.ReceiveAsync(requestChannel, ct);
-                if (result is null)
+                var message = await messageSource.ReceiveAsync(ct);
+                if (message is null)
                 {
                     continue;
                 }
 
-                logger.LogInformation("[{rc}]: {len} bytes", requestChannel, result.Length);
-
-                var request = QueuedMessageRequest.Parser.ParseFrom(result);
-                var comms = request.Payload;
-
-                switch (comms.MessageType)
-                {
-                    case CommsMessageType.OcppRequest:
-                    case CommsMessageType.OcppResponse:
-                    {
-                        var ocppBytes = comms.Payload.ToByteArray();
-                        _ = Task.Run(() => ProcessOcppAsync(
-                            request.ClientIdentifier, ocppBytes, request.ResponseQueue));
-                        break;
-                    }
-
-                    case CommsMessageType.ClientDisconnect:
-                    {
-                        _ = Task.Run(() => DisconnectAsync(request.ClientIdentifier));
-                        break;
-                    }
-                }
+                _ = Task.Run(() => DispatchAsync(message));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {
-                logger.LogError("InterfaceComms: [{rc}]: Error: {msg}", requestChannel, ex.Message);
+                logger.LogError(ex, "InterfaceComms: error receiving from core message source");
             }
         }
     }
 
-    private async Task ProcessOcppAsync(string clientIdentifier, byte[] payload, string responseQueue)
+    private async Task DispatchAsync(CoreMessage message)
     {
         try
         {
             using var scope = serviceProvider.CreateScope();
             var router = scope.ServiceProvider.GetRequiredService<IOcppCallRouter>();
 
-            var result = await router.RouteOcppCall(payload, clientIdentifier);
-
-            var responseBytes = result?.Error?.ToByteArray()
-                ?? result?.Result?.ToByteArray();
-
-            if (responseBytes is null)
+            switch (message)
             {
-                return;
+                case ChargerReadyMessage ready:
+                    logger.LogInformation("[ready]: charger {charger}", ready.ChargerId);
+                    await router.DispatchReadyAsync(ready.ChargerId);
+                    break;
+
+                case IngressMessage ingress:
+                    await DispatchIngressAsync(router, ingress.Envelope);
+                    break;
+
+                default:
+                    logger.LogWarning(
+                        "Dropping unsupported core message type {type}",
+                        message.GetType().Name);
+                    break;
             }
-
-            var responseComms = new Comms
-            {
-                MessageType = CommsMessageType.OcppResponse,
-                ClientIdentifier = clientIdentifier,
-                Payload = ByteString.CopyFrom(responseBytes),
-            };
-
-            var queued = new QueuedMessageResponse
-            {
-                ClientIdentifier = clientIdentifier,
-                Payload = responseComms,
-            };
-
-            await sender.SendAsync(responseQueue, queued.ToByteArray());
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "OCPP call failed for {Client}", clientIdentifier);
+            logger.LogError(ex, "InterfaceComms: error dispatching {messageType}", message.GetType().Name);
         }
     }
 
-    private async Task DisconnectAsync(string clientIdentifier)
+    private async Task DispatchIngressAsync(IOcppCallRouter router, byte[] envelope)
     {
-        try
+        logger.LogInformation("[ingress]: {len} bytes", envelope.Length);
+        var request = QueuedMessageRequest.Parser.ParseFrom(envelope);
+        var comms = request.Payload;
+
+        if (comms is null)
         {
-            using var scope = serviceProvider.CreateScope();
-            var router = scope.ServiceProvider.GetRequiredService<IOcppCallRouter>();
-            await router.DisconnectClient(clientIdentifier);
+            logger.LogError("Dropping envelope without payload from {client}", request.ClientIdentifier);
+            return;
         }
-        catch (Exception ex)
+
+        switch (comms.MessageType)
         {
-            logger.LogError(ex, "Disconnect failed for {Client}", clientIdentifier);
+            case CommsMessageType.OcppFrame:
+                await router.HandleFrameAsync(new IngressFrame(
+                    request.ClientIdentifier,
+                    comms.ConnectionIdentifier,
+                    request.RoutingKey,
+                    comms.ConnectedAtUnixMs,
+                    comms.Payload.ToByteArray()));
+                break;
+
+            case CommsMessageType.ClientConnect:
+                await router.HandleConnectAsync(
+                    request.ClientIdentifier,
+                    new ChargerConnection(
+                        request.RoutingKey,
+                        comms.ConnectionIdentifier,
+                        comms.ConnectedAtUnixMs));
+                break;
+
+            case CommsMessageType.ClientDisconnect:
+                await router.HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier);
+                break;
+
+            default:
+                logger.LogWarning(
+                    "Dropping unsupported message type {type} from {client}",
+                    comms.MessageType,
+                    request.ClientIdentifier);
+                break;
         }
     }
 }

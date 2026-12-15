@@ -156,8 +156,15 @@ public class ChargingStationBooting(
 
     public async Task DisconnectClient(string clientIdentifier)
     {
-        var chargingStation = await context.GetChargingStation(clientIdentifier);
-        chargingStation.Booted = false;
-        await context.SaveChangesAsync();
+        try
+        {
+            var chargingStation = await context.GetChargingStation(clientIdentifier);
+            chargingStation.Booted = false;
+            await context.SaveChangesAsync();
+        }
+        catch (AggregateRootNotFoundException)
+        {
+            // A charger that never booted has nothing to un-boot.
+        }
     }
 }
