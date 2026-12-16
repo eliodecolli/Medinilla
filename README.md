@@ -6,9 +6,11 @@
 
 ![DOTNET CI](https://github.com/eliodecolli/Medinilla/actions/workflows/dotnet.yml/badge.svg)
 
-Medinilla is an OCPP 2.0.1 charging station management system (CSMS) backend, built on ASP.NET Core. Charging stations connect over WebSockets. Medinilla handles the OCPP traffic, stores state in PostgreSQL, accepts commands over gRPC and publishes events through signed webhooks.
+Medinilla is a modular backend for building OCPP 2.0.1 charging station management systems (CSMS), written in ASP.NET Core.
 
-It is built from composable libraries. The same components run as a single process or as separate services connected through Redis.
+It covers the charger-facing side of a CSMS, so the rest of your product never has to speak OCPP. Your services send commands to chargers through a gRPC API and are notified of charger activity through signed webhooks.
+
+The components run together in a single process, or as separate services connected through Redis when you need to scale.
 
 ## Features
 
