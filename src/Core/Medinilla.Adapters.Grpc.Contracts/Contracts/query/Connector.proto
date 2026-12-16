@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Query";
+
+import "google/protobuf/timestamp.proto";
+
+package medinilla.core.grpc.query;
+
+message Connector {
+    int32 evse_id = 1;
+    int32 connector_id = 2;
+    string connector_status = 3;
+    google.protobuf.Timestamp modified_at = 4;
+    // Connector type as reported by the charger in its ConnectorType variable
+    // (for example "cType2" or "cCCS2"). Empty until the charger reports it.
+    string connector_type = 5;
+}

@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Query";
+
+import "Service/query/GetChargerAPI.proto";
+import "Service/query/ListChargersAPI.proto";
+
+package medinilla.core.grpc.query;
+
+service QueryService {
+    rpc GetCharger (GetChargerRequest) returns (GetChargerResponse) {}
+    rpc ListChargers (ListChargersRequest) returns (ListChargersResponse) {}
+    // ListTransactionSnapshots RPC removed in the transaction-handling rewrite.
+}

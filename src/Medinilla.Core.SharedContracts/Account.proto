@@ -1,8 +1,0 @@
-﻿syntax = "proto3";
-
-package medinilla.core.SharedContracts;
-
-message Account {
-	string Id = 1;
-	string Name = 2;
-}
