@@ -1,17 +1,7 @@
-﻿using Medinilla.Core.Ocpp201;
-using Medinilla.Core.Ocpp201.Interfaces;
-using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.Core.Service;
-using Medinilla.Core.Service.Communication;
-using Medinilla.Core.Service.Interfaces;
-using Medinilla.Core.Service.Sequencing;
-using Medinilla.Core.Service.Types;
-using Medinilla.Core.Ocpp201.v1;
-using Medinilla.Core.Ocpp201.Workers;
+﻿using Medinilla.Adapters.Grpc;
+using Medinilla.Services.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,24 +16,10 @@ builder.Configuration.AddConfiguration(config);
 
 builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
 
-
-builder.Services.AddOcpp201(o => o.ConnectionString = builder.Configuration.GetConnectionString("MedinillaCore"));
-
-builder.Services.AddSingleton(CommunicationSettings.FromSettingsFile("settings.json"));
-builder.Services.AddCoreRedisBackend();
-builder.Services.AddScoped<IChargerTransport, ChargerTransport>();
-builder.Services.AddSingleton<MedinillaGrpc>();
-builder.Services.AddSingleton<MedinillaQueryGrpc>();
-builder.Services.AddSingleton<IInterfaceCommunication, CoreInterfaceCommunication>();
-
-builder.Services.AddHostedService<InboundWorker>();
-builder.Services.AddOcppCallTimeoutSweeperWorker();
-
-builder.Services.AddGrpc();
+HostComposition.Configure(builder.Services, builder.Configuration);
 
 var app = builder.Build();
 
-app.MapGrpcService<MedinillaGrpc>();
-app.MapGrpcService<MedinillaQueryGrpc>();
+app.MapGrpcAdapter();
 
 await app.RunAsync();

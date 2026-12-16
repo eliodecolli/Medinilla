@@ -1,5 +1,5 @@
 using Medinilla.RealTime.Redis;
-using Microsoft.Extensions.Configuration;
+using Medinilla.Transport.Redis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
@@ -8,16 +8,8 @@ namespace Medinilla.RealTime;
 
 public static class RedisServiceCollectionExtensions
 {
-    public static IServiceCollection AddRedisMessaging(this IServiceCollection services)
+    public static IServiceCollection AddRedisMessaging(this IServiceCollection services, RedisTransportOptions options)
     {
-        var builder = new ConfigurationBuilder();
-        using var stream = typeof(RedisServiceCollectionExtensions).Assembly.GetManifestResourceStream("Medinilla.RealTime.appsettings.json");
-
-        builder.AddJsonStream(stream);
-        var config = builder.Build();
-
-        var redisUri = config.GetSection("Redis")["Uri"] ?? "";
-
         static ConfigurationOptions OptionsFor(string uri, string clientName)
         {
             var options = ConfigurationOptions.Parse(uri);
@@ -25,9 +17,9 @@ public static class RedisServiceCollectionExtensions
             return options;
         }
 
-        var producerOptions = OptionsFor(redisUri, RedisUtils.ProducerConnectionMultiplexer);
-        var consumerOptions = OptionsFor(redisUri, RedisUtils.ConsumerConnectionMultiplexer);
-        var subscriptionOptions = OptionsFor(redisUri, RedisUtils.SubscriptionConnectionMultiplexer);
+        var producerOptions = OptionsFor(options.Uri, RedisUtils.ProducerConnectionMultiplexer);
+        var consumerOptions = OptionsFor(options.Uri, RedisUtils.ConsumerConnectionMultiplexer);
+        var subscriptionOptions = OptionsFor(options.Uri, RedisUtils.SubscriptionConnectionMultiplexer);
 
         services.AddKeyedSingleton(RedisUtils.ProducerConnectionMultiplexer,
             (_, _) => ConnectionMultiplexer.Connect(producerOptions));
@@ -47,20 +39,6 @@ public static class RedisServiceCollectionExtensions
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.ConsumerConnectionMultiplexer),
             sp.GetRequiredService<ILogger<IReceiver>>())
         );
-
-        return services;
-    }
-
-    // Requires AddRedisMessaging to have run first. Gets its own multiplexer:
-    // the dispatch loop sits in a blocking BLPOP permanently, which would stall
-    // every other command sharing that connection.
-    public static IServiceCollection AddRedisDeliverySubscription(this IServiceCollection services)
-    {
-        services.AddSingleton<ISubscriptionReceiver>(sp => new RedisSubscriptionReceiver(
-            new RedisReceiver(
-                sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.SubscriptionConnectionMultiplexer),
-                sp.GetRequiredService<ILogger<IReceiver>>()),
-            sp.GetRequiredService<ILogger<RedisSubscriptionReceiver>>()));
 
         return services;
     }

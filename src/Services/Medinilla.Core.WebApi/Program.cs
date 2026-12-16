@@ -1,10 +1,10 @@
-using Medinilla.Core.WebApi.Services;
-using Medinilla.WebApi;
-using Medinilla.WebApi.Interfaces;
-
+using Medinilla.Gateway;
+using Medinilla.Services.Gateway;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
 
 builder.WebHost.ConfigureKestrel(options =>
 {
@@ -14,40 +14,11 @@ builder.WebHost.ConfigureKestrel(options =>
     });
 });
 
-builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
-
-builder.Services.AddControllers(options => options.InputFormatters.Add(new PlainTextFormatter()));
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-
-
-builder.Services.AddWebApiRedisBackend();
-
-builder.Services.AddSingleton<IInstanceIdentifier, InstanceIdentifier>();
-builder.Services.AddHostedService<SubscriptionReceiverHostedService>();
-
-builder.Services.AddScoped<IWSDigestionServiceCollection, WSDigestionServiceCollection>();
-builder.Services.AddScoped<IBasicWebSocketDigestionService, WebSocketDigestionService>();
+HostComposition.Configure(builder.Services, builder.Configuration);
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    //app.UseSwaggerUI();
-}
-else if (app.Environment.IsProduction())
-{
-    app.UseHttpsRedirection();
-}
-
-app.UseAuthorization();
-
-app.UseAuthentication();
-
-app.MapControllers();
-
 app.UseWebSockets();
+app.MapOcppWebsocketGateway();
 
 app.Run();

@@ -10,11 +10,11 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0"/>
         <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0"/>
-        <PackageReference Include="StackExchange.Redis" Version="2.9.17"/>
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\..\Core\Medinilla.Core.Abstractions\Medinilla.Core.Abstractions.csproj"/>
+        <ProjectReference Include="..\..\Core\Medinilla.Transport.Webhooks\Medinilla.Transport.Webhooks.csproj"/>
+        <ProjectReference Include="..\..\Core\Medinilla.Transport.Redis\Medinilla.Transport.Redis.csproj"/>
     </ItemGroup>
 
 </Project>

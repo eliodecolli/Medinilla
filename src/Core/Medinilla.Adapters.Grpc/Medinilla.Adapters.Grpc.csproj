@@ -16,6 +16,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Medinilla.Adapters.Grpc.Contracts\Medinilla.Adapters.Grpc.Contracts.csproj" />
+    <ProjectReference Include="..\Medinilla.Core.Ocpp201\Medinilla.Core.Ocpp201.csproj" />
+    <ProjectReference Include="..\Medinilla.Core.Abstractions\Medinilla.Core.Abstractions.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Medinilla.Adapters.Grpc.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
 </Project>
