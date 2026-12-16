@@ -4,7 +4,6 @@ using Medinilla.Core.Ocpp201.Actions.Ocpp201;
 using Medinilla.Core.Ocpp201.Commands;
 using Medinilla.Core.Ocpp201.Commands.Ocpp201;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.UnitOfWork;
 using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Abstractions.Sequencing;
@@ -73,9 +72,6 @@ public static class ServiceExtensions
                 db.UseNpgsql(options.ConnectionString, b => b.MigrationsAssembly("Medinilla.Core.Ocpp201"));
             });
         }
-
-        services.AddTransient<CommandExecutionUnitOfWork>();
-        services.AddTransient<ChargerConfigUnitOfWork>();
 
         AddOcppActions(services);
         AddOcppChargerCommands(services);

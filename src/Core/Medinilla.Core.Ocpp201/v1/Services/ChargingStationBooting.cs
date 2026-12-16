@@ -6,7 +6,6 @@ using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.UnitOfWork;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
 using Medinilla.Core.Abstractions.WAMP;
