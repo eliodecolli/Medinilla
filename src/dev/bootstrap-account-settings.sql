@@ -3,7 +3,7 @@
 -- Requires the AddAccountSettings migration to have been applied.
 --
 -- The measurands below match DefaultAllowedMeasurands in
--- src/Medinilla.Core.Service/defaults.json; update this literal if defaults change.
+-- src/Core/Medinilla.Core.Ocpp201/defaults.json; update this literal if defaults change.
 --
 -- Run against the intended database with:
 --   psql "$MEDINILLA_CONNECTION_URI" -v ON_ERROR_STOP=1 -f src/dev/bootstrap-account-settings.sql

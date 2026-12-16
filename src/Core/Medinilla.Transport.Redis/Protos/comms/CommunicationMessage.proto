@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package medinilla.core.SharedContracts.comms;
+
+option csharp_namespace = "Medinilla.Transport.Redis.Comms";
+
+enum CommsMessageType {
+    // Legacy OCPP frame types. Kept unchanged on the wire until old hosts are
+    // drained; new code uses OcppFrame.
+    OcppRequest      = 0;
+    OcppResponse     = 1;
+    ClientDisconnect = 2;
+
+    // One envelope for every OCPP-J frame: CALL, CALLRESULT or CALLERROR.
+    OcppFrame        = 3;
+
+    // Sent by WebApi after it registers a charger's route.
+    ClientConnect    = 4;
+}
+
+message Comms {
+    CommsMessageType MessageType          = 1;
+    string           ClientIdentifier     = 2;
+    bytes            Payload              = 3;
+
+    // The WebApi socket's Guid. Always set on ingress and delivery.
+    // WebApi drops a delivery whose value is not its own socket's.
+    string           ConnectionIdentifier = 4;
+
+    // Wall-clock time when the WebApi accepted the socket, fixed for its life.
+    int64            ConnectedAtUnixMs    = 5;
+
+    string           Protocol              = 6;
+}

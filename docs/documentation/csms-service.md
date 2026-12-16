@@ -1,124 +1,124 @@
 ---
 title: CSMS Service
-description: Request queue consumer and the CSMS-initiated dispatch path.
+description: Request queue consumer, router and command dispatch paths.
 sidebar_position: 9
 ---
 
 # CSMS Service
 
-Project: `Medinilla.Core.Service`
+Project: `Medinilla.Core.Service` (host); core library `Medinilla.Core.Ocpp201`
 
 ## Worker
 
-`InboundWorker.cs`
+`Medinilla.Transport.Redis/Core/RedisIngressWorker.cs`
 
 ```csharp
-internal class InboundWorker(IInterfaceCommunication communication) : BackgroundService
+internal sealed class RedisIngressWorker(
+    ICoreMessageSource messageSource,
+    CoreMessageDispatcher dispatcher,
+    ILogger<RedisIngressWorker> logger) : BackgroundService
 ```
 
-`ExecuteAsync` calls `communication.Run(stoppingToken)`.
+`ExecuteAsync` loops on `messageSource.ReceiveAsync(stoppingToken)` and dispatches each non-null message with `_ = Task.Run(() => dispatcher.DispatchAsync(message))`. Cancellation ends the loop; receive errors are logged and the loop continues. The core host opts in with `AddRedisIngressWorker()`.
 
-`Interfaces/IInterfaceCommunication.cs`
+`Core/ICoreMessageSource.cs`
 
 ```csharp
-internal interface IInterfaceCommunication
+public abstract record CoreMessage;
+public sealed record ChargerReadyMessage(string ChargerId) : CoreMessage;
+public sealed record IngressMessage(byte[] Envelope) : CoreMessage;
+
+public interface ICoreMessageSource
 {
-    Task Run(CancellationToken ct);
+    Task<CoreMessage?> ReceiveAsync(CancellationToken ct);
 }
 ```
 
 ## Request queue consumer
 
-`Communication/InterfaceCommunication.cs` — `internal sealed class CoreInterfaceCommunication`
+`Core/RedisCoreMessageSource.cs` — `internal sealed class RedisCoreMessageSource`
 
-```csharp
-CoreInterfaceCommunication(
-    IServiceProvider serviceProvider,
-    IReceiver receiver,
-    ISender sender,
-    ILogger<CoreInterfaceCommunication> logger,
-    CommunicationSettings settings)
-```
+Alternates the order of `options.IngressChannel` and `RedisOcppKeys.ReadyQueue` on each call, then calls `IReceiver.ReceiveAnyAsync(queues, ct)` so ingress envelopes and ready signals cannot starve each other. It returns `IngressMessage` for the ingress channel and `ChargerReadyMessage` (UTF-8 charger id) for the ready queue.
 
-| Method | Signature |
+`Core/CoreMessageDispatcher.cs` — `public sealed class CoreMessageDispatcher`
+
+`DispatchAsync(CoreMessage message)` creates a DI scope and switches on the message:
+
+| Message | Dispatch |
 | --- | --- |
-| `Run` | `Task Run(CancellationToken ct)` |
-| `RunEvent` | `Task RunEvent(string requestChannel, CancellationToken ct)` |
-| `ProcessOcppAsync` | `Task ProcessOcppAsync(string clientIdentifier, byte[] payload, string responseQueue)` |
-| `DisconnectAsync` | `Task DisconnectAsync(string clientIdentifier)` |
+| `ChargerReadyMessage` | Resolves the keyed `IOcppCallRouter` for `OcppProtocols.Ocpp201` and calls `DispatchReadyAsync(ready.ChargerId)` |
+| `IngressMessage` | Parses `QueuedMessageRequest` and dispatches its `Comms` payload to the keyed router for `Comms.Protocol` (defaulting to `ocpp2.0.1` when empty) |
 
-### Loop
+Ingress payload dispatch:
 
-Reads `settings.RequestQueue`, parses `QueuedMessageRequest`, then switches on `Payload.MessageType`.
-
-| `CommsMessageType` | Dispatch |
+| `CommsMessageType` | Router call |
 | --- | --- |
-| `OcppRequest`, `OcppResponse` | `ProcessOcppAsync(request.ClientIdentifier, ocppBytes, request.ResponseQueue)` |
-| `ClientDisconnect` | `DisconnectAsync(request.ClientIdentifier)` |
+| `OcppFrame` | `HandleFrameAsync(new IngressFrame(request.ClientIdentifier, comms.ConnectionIdentifier, request.RoutingKey, comms.ConnectedAtUnixMs, comms.Payload.ToByteArray()))` |
+| `ClientConnect` | `HandleConnectAsync(request.ClientIdentifier, new ChargerConnection(request.RoutingKey, comms.ConnectionIdentifier, comms.ConnectedAtUnixMs))` |
+| `ClientDisconnect` | `HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier)` |
+| Anything else | Logged and dropped |
 
-Both dispatches run on `Task.Run` and are not awaited by the loop. Exceptions are caught and logged per iteration, so malformed payloads do not stop the loop.
+An envelope without `Payload` is logged and dropped. Exceptions are caught and logged per message so malformed envelopes do not stop the worker.
 
-### Response path
+## Call router
 
-`ProcessOcppAsync` resolves `IOcppCallRouter` from a new scope and calls `RouteOcppCall(payload, clientIdentifier)`.
+`Medinilla.Core.Ocpp201/v1/OcppCallRouter.cs`
 
-| `RpcResult` | Sent |
+`OcppCallRouter` implements `IOcppCallRouter` and is registered keyed by `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`) by `AddOcpp201()`.
+
+| Method | Behaviour |
 | --- | --- |
-| `Error` set | `Error.ToByteArray()` |
-| `Result` set | `Result.ToByteArray()` |
-| Both null | Nothing |
+| `HandleConnectAsync(chargerId, connection)` | Observes the location (bypassing refresh throttle). Created or replaced clears non-matching active calls (`"Connection replaced"`) and signals ready; refreshed signals ready; stale is ignored. |
+| `HandleFrameAsync(frame)` | Parses the OCPP-J frame. CALL runs an action under the inbound active key; CALLRESULT/CALLERROR routes the reply to the matching outbound command. |
+| `HandleDisconnectAsync(chargerId, connectionId)` | Releases active calls for that connection (outbound marked failed with `"Error contacting charging station"`), removes the location if still owned, and un-boots the charger when no live connection remains. |
+| `SubmitCallAsync(chargerId, request)` | Verifies the charger location exists, opens the audit row, and enqueues an outbound call. |
+| `DispatchReadyAsync(chargerId)` | Claims and sends the next queued outbound call for the charger. |
 
-The reply is wrapped in a `Comms` of type `OcppResponse`, then in a `QueuedMessageResponse`, and sent to the `responseQueue` taken from the inbound envelope. The routing table is not consulted.
+### Inbound call path
 
-## CSMS-initiated dispatch
+`HandleInboundCallAsync` claims `TryActivateInboundAsync` with `ActiveCall(messageId, connectionId)`. If the lane is already held, it sends an OCPP `CALLERROR` (`GenericError`, `"Duplicate inbound CALL."`). Otherwise it executes the action and sends the encoded `Result` or `Error` through `IChargerTransport`. On successful handoff it releases the active key; if sending throws, the key is kept for its TTL.
 
-`Communication/OcppRequestDispatcher.cs`
+### Outbound call path
 
-```csharp
-internal sealed class OcppRequestDispatcher(
-    ISender sender,
-    IWebSocketRoutingTable routing) : IOcppRequestDispatcher
-```
+`SubmitCallAsync` looks up `IChargerLocationStore.GetAsync(chargerId)`; a missing location throws `ChargerNotConnectedException`. It then calls `ICommandExecutionService.RegisterExecution(chargerId, messageId, action)` and `IOcppCallSequencer.EnqueueOutboundAsync(chargerId, new OutboundCall(messageId, action, payload))`. If enqueueing fails, it marks the execution failed with `"Error contacting charging station"` and rethrows.
 
-`Medillina.Core/Interfaces/IOcppRequestDispatcher.cs`
+`DispatchReadyAsync` loads the current location, calls `sequencer.TryClaimNextOutboundAsync(chargerId, connection.ConnectionId)`, adds `messageId → action` to `BaseOcppRoutingTable`, and sends the payload with `IChargerTransport.SendAsync(chargerId, connection, payload)`. On failure it marks the execution failed with `"Error contacting charging station"`, removes the routing entry, and releases the outbound active key.
 
-```csharp
-public interface IOcppRequestDispatcher
-{
-    Task SubmitRequest(string clientIdentifier, byte[] payload);
-}
-```
+### Sequencer
 
-`SubmitRequest` looks up `routing.GetResponseQueueAsync(clientIdentifier)`, wraps the payload in a `Comms` of type `OcppRequest` then a `QueuedMessageResponse`, and sends it to the returned queue.
+`Medinilla.Core.Ocpp201/v1/OcppCallSequencer.cs` implements `IOcppCallSequencer` over `ICallStateStore` and `IOutboundCallQueue`:
 
-A `null` lookup throws `ChargerNotConnectedException`. There is no retry and no fallback queue.
+- `TryActivateInboundAsync` acquires the inbound active key.
+- `EnqueueOutboundAsync` stores the call in the per-charger FIFO and signals ready.
+- `TryClaimNextOutboundAsync` acquires the outbound key with a `claim:{guid}` placeholder, dequeues the next call, and swaps the placeholder for `messageId|connectionId`; if the swap loses the claim it puts the call back at the head.
+- `ReleaseAsync` clears the key only when the expected call still matches; releasing outbound signals ready again when more calls are pending.
+- `ScanActiveAsync` and `ScanStrandedOutboundAsync` feed the timeout sweeper.
 
-## Caller
+### Timeout sweeper
 
-`Medillina.Core/v1/OcppCallRouter.cs`
+`Medinilla.Core.Ocpp201/v1/OcppCallTimeoutSweeper.cs` implements `IOcppCallTimeoutSweeper.SweepAsync`:
 
-```csharp
-Task SubmitAsync(string clientIdentifier, OcppCallRequest request)
-```
+1. Scans active calls in both directions; calls older than `OcppSequencing.CallDeadline` (90 seconds) are released.
+2. For a timed-out outbound call, removes its routing entry and marks the execution failed with `"Timed out"`.
+3. Re-signals ready for chargers whose outbound queue has items but no active outbound key.
 
-Adds the message ID to `BaseOcppRoutingTable`, then calls `executionService.RegisterExecution(clientId, messageId, action)` to open the audit row, then calls `dispatcher.SubmitRequest`. If either call throws, the routing-table entry is removed, the audit row is closed via `executionService.SetExecutionResult(clientId, ExecutionResult{MessageId, Error=true, ErrorMessage="Error contacting charging station"})`, and the exception is rethrown.
-
-The corresponding `IOcppChargerCommand.HandleResponse` / `HandleError` is responsible for closing the audit row via `executionService.SetExecutionResult(...)` when the charger replies. See [Command audit](./message-flows.md#command-audit).
+`Medinilla.Core.Ocpp201/Workers/OcppCallTimeoutSweeperWorker.cs` drives it every `OcppSequencing.SweepInterval` (10 seconds). The host opts in with `AddOcppCallTimeoutSweeperWorker()`.
 
 ## Exception
 
-`Exceptions/ChargerNotConnectedException.cs`
+`Medinilla.Core.Ocpp201/v1/Exceptions/ChargerNotConnectedException.cs`
 
 ```csharp
-public sealed class ChargerNotConnectedException(string clientIdentifier) : Exception
+public sealed class ChargerNotConnectedException(string clientIdentifier)
+    : Exception($"Charger '{clientIdentifier}' is not connected to any instance.")
 {
-    public string ClientIdentifier { get; }
+    public string ClientIdentifier { get; } = clientIdentifier;
 }
 ```
 
 ## Command execution audit
 
-Outbound calls are audited through `ICommandExecutionService` (`Medillina.Core/Interfaces/Services/ICommandExecutionService.cs`):
+Outbound calls are audited through `ICommandExecutionService` (`Medinilla.Core.Ocpp201/Interfaces/Services/ICommandExecutionService.cs`):
 
 ```csharp
 public interface ICommandExecutionService
@@ -131,9 +131,9 @@ public interface ICommandExecutionService
 
 | Method | Caller | Effect |
 | --- | --- | --- |
-| `RegisterExecution` | `OcppCallRouter.SubmitAsync` | Inserts a `CommandExecution` row (`Completed = false`, `Error = false`, `StartTime = UtcNow`) |
-| `SetExecutionResult` | `OcppCallRouter.SubmitAsync` (on dispatch failure), `IOcppChargerCommand.HandleResponse` / `HandleError` | Updates the row by `MessageId` (`Completed = true`, `Error`, `ErrorMessage`, `EndTime = UtcNow`) |
-| `FetchExecutionsForCharger` | callers | Reads back the rows for a charger |
+| `RegisterExecution` | `OcppCallRouter.SubmitCallAsync` | Inserts a `CommandExecution` row (`Completed = false`, `Error = false`, `StartTime = UtcNow`) |
+| `SetExecutionResult` | `OcppCallRouter` on enqueue/send failure, disconnect or replaced connection; `OcppCallTimeoutSweeper` on timeout; `IOcppChargerCommand.HandleResponse` / `HandleError` | Updates the row by `MessageId` (`Completed = true`, `Error`, `ErrorMessage`, `EndTime = UtcNow`) |
+| `FetchExecutionsForCharger` | `MedinillaGrpc.FetchExecutedCommands` | Reads back the rows for a charger |
 
 The full state machine and per-handler rules live in [Message Flows → Command audit](./message-flows.md#command-audit).
 
@@ -141,27 +141,27 @@ Implementation pieces:
 
 | File | Role |
 | --- | --- |
-| `Medinilla.DataTypes/Core/ExecutionResult.cs` | `record ExecutionResult(string MessageId, bool Error, string? ErrorMessage)` |
-| `Medinilla.DataAccess/Relational/Models/Audit/CommandExecution.cs` | EF entity; mapped to table `core_command_executions` with an index on `MessageId` |
-| `Medinilla.DataAccess/Relational/UnitOfWork/CommandExecutionUnitOfWork.cs` | `CreateExecution` / `FetchExecution` / `FetchExecutions` |
-| `Medillina.Core/v1/Services/CommandExecutionService.cs` | `ICommandExecutionService` implementation |
+| `Medinilla.Core.Ocpp201/DataTypes/Core/ExecutionResult.cs` | `public sealed record ExecutionResult(string MessageId, string ActionName, bool Error, string? ErrorMessage)` |
+| `Medinilla.Core.Ocpp201/DataAccess/Relational/Models/Audit/CommandExecution.cs` | EF entity; mapped to table `core_command_executions` with an index on `MessageId` |
+| `Medinilla.Core.Ocpp201/DataAccess/Relational/UnitOfWork/CommandExecutionUnitOfWork.cs` | `CreateExecution` / `FetchExecution` / `FetchExecutions` |
+| `Medinilla.Core.Ocpp201/v1/Services/CommandExecutionService.cs` | `ICommandExecutionService` implementation |
 
 ## Query service
 
-`Communication/MedinillaQueryGrpc.cs` exposes `GetCharger` and `ListChargers`.
+`Medinilla.Adapters.Grpc/Services/MedinillaQueryGrpc.cs` exposes `GetCharger` and `ListChargers`; `AddGrpcAdapter()` registers the gRPC services (`MedinillaGrpc` and `MedinillaQueryGrpc`) and `MapGrpcAdapter()` maps both.
 
 `IChargerService` returns `ChargerReadModel` / `IReadOnlyList<ChargerReadModel>` from
-`Medillina.Core/Contracts`. `ChargerService` materializes the connector list, including the
+`Medinilla.Core.Ocpp201/Contracts`. `ChargerService` (`Medinilla.Core.Ocpp201/v1/Services/ChargerService.cs`) materializes the connector list, including the
 `ConnectorType` variable, so the read model carries no EF entity, navigation property, or
 deferred query.
 
-`Communication/Mapping/query/ChargerMapping.cs` is a pure read-model → protobuf mapper: it
+`Medinilla.Adapters.Grpc/Mapping/query/ChargerMapping.cs` — `MedinillaMapping.MapCharger` is a pure read-model → protobuf mapper: it
 only converts in-memory values and formats timestamps.
 
-A missing charger surfaces as `ChargerNotFoundException` (owned by `Medillina.Core`), which
+A missing charger surfaces as `ChargerNotFoundException` (owned by `Medinilla.Core.Ocpp201`), which
 `MedinillaQueryGrpc.GetCharger` translates to an `RpcException` with `StatusCode.NotFound`.
-Blank `client_identifier` remains `InvalidArgument`.
+Blank `client_identifier` remains `InvalidArgument`; `ListChargers` rejects a missing or invalid `account_id` with `InvalidArgument`.
 
 ## gRPC mapping
 
-`Communication/MedinillaGrpc.cs` catches it in `SetVariables` and `GetVariables` and returns an `Error` whose `Message` is a serialised OCPP `CALLERROR` with code `GenericError` and a `NotConnected:` prefix. Any other exception falls through to the generic handler.
+`Medinilla.Adapters.Grpc/Services/MedinillaGrpc.cs` catches `ChargerNotConnectedException` in the command RPCs (`SetVariables`, `GetVariables`, `GetBaseReport`, `Reset`, `RequestStartTransaction`, `RequestStopTransaction`) and returns an `Error` (`HasError = true`) whose `Message` is a serialised OCPP `CALLERROR` with code `GenericError` and a `NotConnected:` prefix. Other exceptions are also caught and returned as an `Error` with `HasError = true`: the five simpler commands use the exception message, while `RequestStartTransaction` maps validation, authorization and not-found failures to its own messages and a generic internal-error message, all with the correlation id.

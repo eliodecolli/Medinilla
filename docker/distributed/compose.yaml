@@ -1,0 +1,95 @@
+name: medinilla-distributed
+
+# Dev defaults; .env overrides them.
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-medinilla}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-medinilla}
+      POSTGRES_DB: ${POSTGRES_DB:-medinilla}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5434}:5432"
+    volumes:
+      - medinilla-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: mirror.gcr.io/library/redis:7-alpine
+    ports:
+      - "${REDIS_HOST_PORT:-6380}:6379"
+    volumes:
+      - medinilla-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: medinilla/migrator:dev
+    build:
+      context: ../../src
+      dockerfile: ../docker/dockerfiles/migrator.Dockerfile
+    environment:
+      MEDINILLA_CONNECTION_STRING: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  core:
+    image: medinilla/core:dev
+    build:
+      context: ../../src
+      dockerfile: ../docker/dockerfiles/core.Dockerfile
+    environment:
+      ConnectionStrings__MedinillaCore: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
+      Redis__Uri: redis:6379
+    ports:
+      - "${GRPC_PORT:-5005}:5005"
+    # Redis healthcheck ordering makes a fail-fast-on-connect client safe.
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gateway:
+    image: medinilla/gateway:dev
+    build:
+      context: ../../src
+      dockerfile: ../docker/dockerfiles/gateway.Dockerfile
+    environment:
+      Redis__Uri: redis:6379
+    ports:
+      - "${GATEWAY_PORT:-5033}:5033"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  webhooks:
+    image: medinilla/webhooks:dev
+    build:
+      context: ../../src
+      dockerfile: ../docker/dockerfiles/webhooks.Dockerfile
+    environment:
+      Webhooks__RedisUri: redis:6379
+      Webhooks__Subscriptions__0__Url: ${WEBHOOK_URL:-http://host.docker.internal:9977/api/v1/webhooks/medinilla}
+      Webhooks__Secrets__LocalConnectorSigning: ${WEBHOOK_SECRET:-dev-secret}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  medinilla-pgdata:
+  medinilla-redisdata:

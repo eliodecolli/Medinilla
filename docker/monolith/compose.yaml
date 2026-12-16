@@ -1,0 +1,53 @@
+name: medinilla-monolith
+
+# Dev defaults; .env overrides them.
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-medinilla}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-medinilla}
+      POSTGRES_DB: ${POSTGRES_DB:-medinilla}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5434}:5432"
+    volumes:
+      - medinilla-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: medinilla/migrator:dev
+    build:
+      context: ../../src
+      dockerfile: ../docker/dockerfiles/migrator.Dockerfile
+    environment:
+      MEDINILLA_CONNECTION_STRING: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  monolith:
+    image: medinilla/monolith:dev
+    build:
+      context: ../../src
+      dockerfile: ../docker/dockerfiles/monolith.Dockerfile
+    environment:
+      ConnectionStrings__MedinillaCore: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
+      Webhooks__Subscriptions__0__Url: ${WEBHOOK_URL:-http://host.docker.internal:9977/api/v1/webhooks/medinilla}
+      Webhooks__Secrets__LocalConnectorSigning: ${WEBHOOK_SECRET:-dev-secret}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${GATEWAY_PORT:-5033}:5033"
+      - "${GRPC_PORT:-5005}:5005"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  medinilla-pgdata:

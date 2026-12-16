@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package medinilla.core.SharedContracts.comms;
+
+option csharp_namespace = "Medinilla.Transport.Redis.Comms";
+
+import "comms/CommunicationMessage.proto";
+
+// WebApi -> CSMS. Carries the routing metadata the CSMS needs to answer
+// without inferring anything from the payload.
+message QueuedMessageRequest {
+	string ClientIdentifier = 1;
+	string RoutingKey = 2;
+	Comms Payload = 3;
+}
+
+// CSMS -> WebApi. The receiving instance fans out by ClientIdentifier.
+message QueuedMessageResponse {
+	string ClientIdentifier = 1;
+	Comms Payload = 2;
+}

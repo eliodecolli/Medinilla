@@ -1,0 +1,26 @@
+using Medinilla.Adapters.Grpc;
+using Medinilla.Core.Ocpp201;
+using Medinilla.Core.Ocpp201.Workers;
+using Medinilla.Gateway;
+using Medinilla.Transport.InProcess;
+using Medinilla.Transport.Webhooks;
+using Medinilla.Transport.Webhooks.Configuration;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Medinilla.Services.Monolith;
+
+public static class HostComposition
+{
+    public static void Configure(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+        services.AddOcppWebSocketGateway();
+        services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
+        services.AddGrpcAdapter();
+        services.AddInProcessTransport();
+        services.AddInProcessReadyWorker();
+        services.AddOcppCallTimeoutSweeperWorker();
+        services.AddWebhookDeliveryWorker();
+    }
+}

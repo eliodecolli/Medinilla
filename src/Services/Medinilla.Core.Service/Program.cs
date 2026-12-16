@@ -1,0 +1,26 @@
+﻿using Medinilla.Adapters.Grpc;
+using Medinilla.Services.Core;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Serilog;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var cfgBuilder = new ConfigurationBuilder();
+using var stream = typeof(Program).Assembly.GetManifestResourceStream("Medinilla.Core.Service.settings.json");
+
+cfgBuilder.AddJsonStream(stream);
+var config = cfgBuilder.Build();
+
+// Insert first so appsettings, environment variables and command line override embedded defaults.
+builder.Configuration.Sources.Insert(0, new ChainedConfigurationSource { Configuration = config });
+
+builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
+
+HostComposition.Configure(builder.Services, builder.Configuration);
+
+var app = builder.Build();
+
+app.MapGrpcAdapter();
+
+await app.RunAsync();

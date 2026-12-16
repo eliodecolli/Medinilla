@@ -1,63 +1,65 @@
 ---
 title: Routing Table
-description: Maps a charger to the response queue of the instance hosting its WebSocket.
+description: Maps an outbound OCPP message id to the command action awaiting its reply.
 sidebar_position: 6
 ---
 
 # Routing Table
 
-Project: `Medinilla.RealTime`
+Project: `Medinilla.Transport.Redis` (`Core/`)
 
 ## Interface
 
-`IWebSocketRoutingTable.cs`
+`Medinilla.Core.Abstractions/Sequencing/OcppRoutingTable.cs`
 
 ```csharp
-public interface IWebSocketRoutingTable
+public abstract class BaseOcppRoutingTable : IRoutingTable<string>
 {
-    Task RegisterAsync(string clientId, string queue, CancellationToken hostCt = default);
-    Task UnregisterAsync(string clientId, CancellationToken ct = default);
-    Task<string?> GetResponseQueueAsync(string clientId, CancellationToken ct = default);
-    Task RefreshEntryAsync(string clientId, CancellationToken ct = default);
+    public abstract Task Add(string messageId, string value);
+    public abstract Task Remove(string messageId);
+    public abstract Task<string?> TryGetValue(string messageId);
 }
 ```
 
 ## Implementation
 
-`Redis/RedisWebSocketRoutingTable.cs` — `internal sealed class RedisWebSocketRoutingTable`
+`Core/RedisRoutingTable.cs` — `internal class RedisRoutingTable(IServiceProvider sp) : BaseOcppRoutingTable`
 
 ```csharp
-RedisWebSocketRoutingTable(IDatabase db, ILogger<RedisWebSocketRoutingTable> logger)
+internal class RedisRoutingTable(IServiceProvider sp) : BaseOcppRoutingTable
 ```
+
+Uses the producer connection multiplexer.
 
 | Constant | Value |
 | --- | --- |
-| Key prefix | `medinilla.ws.routing` |
-| Key format | `medinilla.ws.routing.{clientId}` |
-| `Ttl` | 60 seconds |
-| `RefreshDue` | 30 seconds |
+| Key format | `routing:out:{messageId}` |
+| TTL | 100 seconds |
 
 ## Redis commands
 
 | Method | Command |
 | --- | --- |
-| `RegisterAsync` | `SET key queue EX 60` |
-| `RefreshEntryAsync` | `SET key queue EX 60` |
-| `UnregisterAsync` | `DEL key` |
-| `GetResponseQueueAsync` | `GET key` |
+| `Add` | `SET routing:out:{messageId} action EX 100` |
+| `Remove` | `DEL routing:out:{messageId}` |
+| `TryGetValue` | `GET routing:out:{messageId}` |
 
 ## Behaviour
 
-- `RegisterAsync` writes the key, then starts a per-client refresh loop linked to `hostCt`. Callers pass `IHostApplicationLifetime.ApplicationStopping`, so host shutdown ends every loop.
-- Re-registering the same `clientId` cancels the previous loop and replaces the entry.
-- `UnregisterAsync` cancels the loop and deletes the key. It deletes the key even for a client that was never registered.
-- `RefreshEntryAsync` is a no-op for unknown clients. It writes only for entries this instance owns.
-- `GetResponseQueueAsync` returns `null` when the key is absent or expired. The two cases are indistinguishable at this layer.
+- `OcppCallRouter.DispatchReadyAsync` calls `Add(messageId, action)` before sending an outbound CALL.
+- On a reply, `OcppCallRouter.HandleOutboundReplyAsync` first checks that the active outbound call matches the message id and connection id. `DispatchCommandReplyAsync` then looks up the action, removes the entry and runs the matching `IOcppChargerCommand.HandleResponse` / `HandleError` (only when the action resolves to a command).
+- A dispatch failure, outbound timeout (`OcppCallTimeoutSweeper.SweepAsync`), disconnect or replaced connection removes the entry.
+- `TryGetValue` returns `null` when the key is absent or expired.
+- This table is not used for socket addressing. Outbound addressing comes from `IChargerLocationStore`, and replies to inbound frames are sent using `IngressFrame.RoutingKey`.
+
+`Medinilla.Transport.InProcess` provides `InMemoryRoutingTable`, which stores message-id-to-action entries in memory and expires them after `OcppSequencing.ActiveKeyTtl` (100 seconds, matching the Redis TTL).
 
 ## Registration
 
+Registered by the core role:
+
 ```csharp
-builder.Services.AddWebSocketRoutingTable();
+services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();
 ```
 
-Registered in both `Medinilla.Core.WebApi/Program.cs` and `Medinilla.Core.Service/Program.cs`. Requires `AddRealTimeServices()` first.
+inside `AddRedisTransport(o => ...).ForCore()`. The in-process transport registers its in-memory implementation as a singleton.

@@ -15,8 +15,8 @@ boundary OCPP itself uses for `CALL`s:
 
 | Our term | Folder | Direction | Source-of-truth files |
 | --- | --- | --- | --- |
-| **Action** | `src/Medillina.Core/Actions/Ocpp201/<Name>Action.cs` | Charger → CSMS | Class implementing `IOcppAction` (`src/Medillina.Core/Actions/IOcppAction.cs:6`) |
-| **Command** | `src/Medillina.Core/Commands/Ocpp201/<Name>Command.cs` | CSMS → Charger | Class implementing `IOcppChargerCommand` (`src/Medillina.Core/Commands/IOcppChargerCommand.cs:6`) |
+| **Action** | `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<Name>Action.cs` | Charger → CSMS | Class implementing `IOcppAction` (`src/Core/Medinilla.Core.Ocpp201/Actions/IOcppAction.cs:6`) |
+| **Command** | `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/<Name>Command.cs` | CSMS → Charger | Class implementing `IOcppChargerCommand` (`src/Core/Medinilla.Core.Ocpp201/Commands/IOcppChargerCommand.cs:6`) |
 
 **Both are OCPP actions** in the protocol sense. The internal split exists only
 because our code treats the two directions differently (inbound has no gRPC
@@ -39,17 +39,17 @@ OCPP 2.0.1 message lives in exactly one of the two per-direction tables in
 Do **not** trust the doc as the source of truth — read the code:
 
 1. **Actions (charger → CSMS)** — list every file under
-   `src/Medillina.Core/Actions/Ocpp201/`. The OCPP-J `ActionName` you care
+   `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/`. The OCPP-J `ActionName` you care
    about comes from:
    - the `ActionName` property on the class (e.g. `AuthorizeAction`
      returns `"Authorize"`), and/or
-   - the constant in `src/Medinilla.Infrastructure/WAMP/OcppActionNames.cs`
+   - the constant in `src/Core/Medinilla.Core.Abstractions/WAMP/OcppActionNames.cs`
      (`public const string Authorize = "Authorize";` etc.).
 2. **Commands (CSMS → charger)** — list every file under
-   `src/Medillina.Core/Commands/Ocpp201/`. The OCPP-J `Action` comes from:
+   `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/`. The OCPP-J `Action` comes from:
    - the `Action` property on the class, and/or
    - the same `OcppActionNames.cs` constants.
-3. **Sanity-check** by reading `src/Medillina.Core/ServiceExtensions.cs`:
+3. **Sanity-check** by reading `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs`:
    - The `AddOcppActions` block lists every `services.AddScoped<IOcppAction, …Action>()`
      — that is the authoritative set of inbound actions.
    - The `AddOcppChargerCommands` block lists every

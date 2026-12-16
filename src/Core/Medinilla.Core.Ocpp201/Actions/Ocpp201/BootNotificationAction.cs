@@ -1,0 +1,55 @@
+using Medinilla.Core.Ocpp201.Interfaces.Services;
+using Medinilla.Core.Ocpp201.DataTypes.Contracts;
+using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
+using Medinilla.Core.Ocpp201.DataTypes.Core;
+using Medinilla.Core.Abstractions.WAMP;
+using Microsoft.Extensions.Logging;
+
+namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
+
+public sealed class BootNotificationAction(
+    IChargingStationBootingService service,
+    ILogger<BootNotificationAction> _logger) : IOcppAction
+{
+    public string ActionName => OcppActionNames.BootNotification;
+
+    public async Task<RpcResult> Execute(OcppCallRequest call, string clientIdentifier)
+    {
+        var notification = call.As<BootNotificationRequest>();
+        _logger.LogInformation("Received boot notification {0} from {3}. Vendor: {1} Model: {2}",
+            notification.Reason,
+            notification.ChargingStation is not null ? notification.ChargingStation.VendorName : "UNDEFINED",
+            notification.ChargingStation is not null ? notification.ChargingStation.Model : "UNDEFINED",
+            clientIdentifier);
+
+        try
+        {
+            await service.ProcessBootup(clientIdentifier, notification);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError($"[{clientIdentifier}]: Error while processing BootNotification request: {ex}");
+            return new RpcResult()
+            {
+                Result = call.CreateResult(new BootNotificationResponse(60, RegistrationStatusEnum.Rejected, new StatusInfo()
+                {
+                    ReasonCode = BootReasonCode.BootError.Code,
+                    AdditionalInfo = BootReasonCode.BootError.Detail,
+                })),
+                Error = null,
+                ReturnToCS = true,
+            };
+        }
+
+        return new RpcResult()
+        {
+            Result = call.CreateResult(new BootNotificationResponse(60, RegistrationStatusEnum.Accepted, new StatusInfo()
+            {
+                ReasonCode = BootReasonCode.BootOk.Code,
+                AdditionalInfo = BootReasonCode.BootOk.Detail,
+            })),
+            Error = null,
+            ReturnToCS = true
+        };
+    }
+}

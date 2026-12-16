@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT="Medinilla.DataAccess/Medinilla.DataAccess.csproj"
-STARTUP="Medinilla.DataAccess/Medinilla.DataAccess.csproj"
+PROJECT="Core/Medinilla.Core.Ocpp201/Medinilla.Core.Ocpp201.csproj"
+STARTUP="Core/Medinilla.Core.Ocpp201/Medinilla.Core.Ocpp201.csproj"
 CONTEXT="MedinillaOcppDbContext"
 
 usage() {

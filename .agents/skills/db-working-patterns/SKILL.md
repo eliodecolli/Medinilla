@@ -32,7 +32,7 @@ Before running ANY command, answer these:
 | Which database(s) exist? | `\l` / `SHOW DATABASES` | `medinilla`, `postgres` |
 | Which container / host / port? | `docker ps`, compose file | `medinilla-postgres` @ 5432 |
 | Does a named volume already hold data? | `docker volume ls`, `docker volume inspect <vol>` (check `CreatedAt`, size) | `dev_medinilla-pgdata` from weeks ago → **not empty** |
-| Were migrations already applied? | `\dt`, `dotnet ef migrations list` / migration history table | table already exists → data may exist |
+| Were migrations already applied? | `\dt`, `(cd src && ./migrate.sh list)` / migration history table | table already exists → data may exist |
 | Row counts in tables you'll touch? | `SELECT count(*) FROM ...` | 42 rows in `core_account` |
 | Are there existing backups? | `ls` for *.dump/*.sql.gz, `\df`, pg_dumpall repos | none → say so |
 | Is data likely real or disposable? | Ask the user if unsure. Never assume. | — |
@@ -73,7 +73,7 @@ Bare-metal Postgres: `pg_dump -U <user> -d <db> -Fc -f backup.dump` (or `--forma
 MySQL: `mysqldump -u <user> -p <db> > backup.sql`.
 
 Also back up before:
-- `dotnet ef database update` / other migration tooling that could drop/alter columns and fail halfway
+- `(cd src && ./migrate.sh apply)` / other migration tooling that could drop/alter columns and fail halfway
 - Truncate/reseed flows
 - Any bulk `UPDATE`/`DELETE` you were asked to write
 
@@ -154,7 +154,7 @@ BEGIN;
 ROLLBACK;
 SQL
 
-# Migrations
-dotnet ef migrations list                    # see what's applied
-dotnet ef database update                    # only with backup + OK if schema reshaping
+# Migrations (run from src/)
+./migrate.sh list                            # see what's applied
+./migrate.sh apply                           # only with backup + OK if schema reshaping
 ```
