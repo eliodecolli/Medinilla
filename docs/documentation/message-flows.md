@@ -10,111 +10,128 @@ sidebar_position: 10
 
 | # | Component | Action |
 | --- | --- | --- |
-| 1 | `WSController` | Accepts `GET /ws/{clientIdentifier}`, subprotocol `ocpp2.0.1` |
-| 2 | `WSController` | `IWSDigestionServiceCollection.Set(clientIdentifier, service)` |
-| 3 | `WebSocketDigestionService` | `routing.RegisterAsync(clientId, instance.ResponseQueue, ApplicationStopping)` |
-| 4 | `WebSocketDigestionService` | `subscription.Subscribe(clientId, callback)` |
-| 5 | `WebSocketDigestionService` | Starts heartbeat and vacuum tasks, enters the receive loop |
+| 1 | `GatewayEndpointExtensions.MapOcppWebSocketGateway` | Accepts `GET /ws/{clientIdentifier}`, validates WebSocket and identifier, runs `IChargerAuthenticator`, and negotiates a subprotocol from `GatewayOptions.Protocols` |
+| 2 | `ChargerSocket.Consume` | Creates `ChargerSession(ChargerId, ConnectionId, Protocol, ConnectedAtUnixMs)` |
+| 3 | `ConnectionRegistry.Register` | Registers the socket for the charger before telling Core (last registration wins) |
+| 4 | `ChargerSocket.Consume` | Calls `IChargerIngress.ConnectAsync(session)` |
+| 5 | `RedisChargerIngress.ConnectAsync` | Publishes `QueuedMessageRequest` with `Comms.MessageType = ClientConnect` and `RoutingKey = IInstanceIdentifier.RoutingKey` to the ingress channel |
+| 6 | `ChargerSocket.Consume` | Enters the receive loop, forwarding each frame with `IChargerIngress.FrameAsync(session, frame)` |
+
+On the core side, `RedisIngressWorker` → `CoreMessageDispatcher` → `OcppCallRouter.HandleConnectAsync` observes the charger location. A created or replaced location clears calls held by other connections (`"Connection replaced"`) and signals ready; a refresh signals ready; a stale connection is ignored.
 
 ## Charger-initiated call
 
 ```
-charger ──[2,"req-1","BootNotification",{}]──► WebSocketDigestionService
-                                                 │ _processingInboundId = "req-1"
+charger ──[2,"req-1","BootNotification",{}]──► ChargerSocket
+                                                 │ IChargerIngress.FrameAsync
                                                  ▼
                     RPUSH medinilla.core.request  (QueuedMessageRequest)
                       ClientIdentifier = charger
-                      ResponseQueue    = medinilla.ws.a1b2c3d4.response
-                      Payload.MessageType = OcppRequest
-                                                 │
+                      RoutingKey       = medinilla.ws.a1b2c3d4.response
+                      Payload.MessageType = OcppFrame
+                      Payload.ConnectionIdentifier = <socket guid>
+                                                 │ BLPOP over ingress + ready (queue order alternates)
                                                  ▼
-                                    CoreInterfaceCommunication
-                                      IOcppCallRouter.RouteOcppCall
+                                    RedisIngressWorker
+                                      Task.Run -> CoreMessageDispatcher.DispatchAsync
+                                        keyed IOcppCallRouter.HandleFrameAsync
+                                          Observe location; TryActivateInboundAsync
+                                          action executes -> reply bytes
                                                  │
+                                    ChargerTransport.SendAsync
                     RPUSH medinilla.ws.a1b2c3d4.response  (QueuedMessageResponse)
-                      Payload.MessageType = OcppResponse
-                                                 │
+                      Payload.MessageType = OcppFrame
+                      Payload.ConnectionIdentifier = <socket guid>
+                                                 │ BLPOP
                                                  ▼
-                                    RedisSubscriptionReceiver
-                                      fan-out by ClientIdentifier
+                                    RedisDeliveryWorker -> RedisDeliveryReader
+                                      IChargerConnections.SendAsync(charger, connId, frame)
                                                  │
-                                                 ▼
-                                    WebSocketDigestionService.OnComms
-                                      matches _processingInboundId, clears slot
+                                    ConnectionRegistry -> ChargerSocket.WriteAsync
                                                  │
 charger ◄─[3,"req-1",{}]─────────────────────────┘
 ```
 
-The reply address comes from the envelope. The routing table is not read.
+The reply address comes from `QueuedMessageRequest.RoutingKey` (carried on `IngressFrame`), and the owning socket is selected by `ConnectionIdentifier`. A duplicate inbound CALL while the inbound active key is held gets an OCPP `CALLERROR` (`GenericError`, `"Duplicate inbound CALL."`).
 
 ## CSMS-initiated call
 
 ```
-gRPC SetVariables / GetVariables
+gRPC command (e.g. SetVariables / GetVariables, MedinillaGrpc)
         │
         ▼
-OcppCallRouter.SubmitAsync
-   BaseOcppRoutingTable.Add(messageId, action)
-   ICommandExecutionService.RegisterExecution(clientId, messageId, action)
+keyed IOcppCallRouter (ocpp2.0.1) -> OcppCallRouter.SubmitCallAsync
+   IChargerLocationStore.GetAsync(chargerId) ── null -> ChargerNotConnectedException
+   ICommandExecutionService.RegisterExecution(chargerId, messageId, action)
+   IOcppCallSequencer.EnqueueOutboundAsync
+     RPUSH medinilla.ocpp.out.{chargerId}  (QueuedOutboundCall)
+     RPUSH medinilla.ocpp.ready            (chargerId)
         │
         ▼
-OcppRequestDispatcher.SubmitRequest
-   routing.GetResponseQueueAsync(clientId) ──► medinilla.ws.a1b2c3d4.response
+RedisIngressWorker -> CoreMessageDispatcher -> ChargerReadyMessage
+   OcppCallRouter.DispatchReadyAsync(chargerId)
+     locationStore.GetAsync(chargerId)
+     sequencer.TryClaimNextOutboundAsync:
+       SET medinilla.ocpp.active.out.{chargerId} claim:<guid>|connId NX PX 100s
+       LPOP out queue -> swap claim for msgId|connId
+     BaseOcppRoutingTable.Add(messageId, action)
+     ChargerTransport.SendAsync
         │
         ▼
-RPUSH medinilla.ws.a1b2c3d4.response  (QueuedMessageResponse)
-   Payload.MessageType = OcppRequest
+RPUSH medinilla.ws.a1b2c3d4.response  (QueuedMessageResponse, OcppFrame CALL)
         │
         ▼
-RedisSubscriptionReceiver ──► WebSocketDigestionService.OnComms
-   _processingOutboundId = "out-1"
+RedisDeliveryWorker -> RedisDeliveryReader ──► ConnectionRegistry ──► ChargerSocket.WriteAsync
         │
 charger ◄─[2,"out-1","GetVariables",{}]
         │
-charger ──[3,"out-1",{}]──► ProcessMessageInbound
-   matches _processingOutboundId, clears slot
+charger ──[3,"out-1",{}]──► ChargerSocket -> ingress -> medinilla.core.request (OcppFrame)
         │
         ▼
-RPUSH medinilla.core.request  (QueuedMessageRequest, OcppResponse)
-        │
-        ▼
-CoreInterfaceCommunication ──► RouteOcppCall
-   lookup action by messageId in BaseOcppRoutingTable
-        │
-        ▼
-IOcppChargerCommand.HandleResponse(clientId, result, executionService)
-   ICommandExecutionService.SetExecutionResult(clientId, ExecutionResult{...})
+CoreMessageDispatcher -> OcppCallRouter.HandleFrameAsync
+   HandleOutboundReplyAsync:
+     active outbound must match messageId and connectionId
+     DispatchCommandReplyAsync:
+       BaseOcppRoutingTable.TryGetValue(messageId) -> resolve command
+       BaseOcppRoutingTable.Remove(messageId)
+       IOcppChargerCommand.HandleResponse / HandleError
+         ICommandExecutionService.SetExecutionResult(chargerId, ExecutionResult{...})
+   finally: sequencer.ReleaseAsync(outbound):
+     clear active key; signal ready if outbound queue has more
 ```
 
-Each OCPP command owns the audit row it opened. See [Command audit](#command-audit) below.
+`SubmitCallAsync` opens the audit row; the matching `IOcppChargerCommand` handler closes it. See [Command audit](#command-audit) below.
 
 ## Offline charger
 
 | # | Component | Action |
 | --- | --- | --- |
-| 1 | `OcppRequestDispatcher` | `GetResponseQueueAsync` returns `null` |
-| 2 | `OcppRequestDispatcher` | Throws `ChargerNotConnectedException`; nothing is sent |
-| 3 | `OcppCallRouter` | Removes the message ID from `BaseOcppRoutingTable`, closes the audit row with `SetExecutionResult(clientId, ExecutionResult{MessageId, Error=true, ErrorMessage="Error contacting charging station"})`, rethrows |
-| 4 | `MedinillaGrpc` | Returns `Error` carrying an OCPP `CALLERROR` |
+| 1 | `OcppCallRouter.SubmitCallAsync` | `IChargerLocationStore.GetAsync` returns `null` |
+| 2 | `OcppCallRouter.SubmitCallAsync` | Throws `ChargerNotConnectedException`; no audit row is opened and nothing is enqueued or sent |
+| 3 | `MedinillaGrpc` | Returns `Error` carrying an OCPP `CALLERROR` (`GenericError`, `NotConnected:` prefix) |
 
-A dispatch failure always closes the audit row synchronously with `Error = true`. `ErrorMessage = "Error contacting charging station"` covers the `ChargerNotConnectedException` path; other dispatcher exceptions fall through the same `catch` and get the same audit result.
+A failure after the audit row is opened closes the row with `Error = true` and `ErrorMessage = "Error contacting charging station"`: an enqueue failure in `SubmitCallAsync` sets the result and rethrows; a send failure in `DispatchReadyAsync` sets the result, removes the routing entry and releases the outbound active key.
 
 ## Command audit
 
-Every CSMS → charger call is audited via `ICommandExecutionService` so callers can correlate results by `MessageId`.
+Every CSMS → charger call is audited via `ICommandExecutionService`, keyed by `MessageId`.
 
 | Phase | Component | Call | Row state |
 | --- | --- | --- | --- |
-| Dispatch | `OcppCallRouter.SubmitAsync` | `RegisterExecution(clientId, messageId, action)` | `Completed = false`, `Error = false` |
-| Dispatch failure | `OcppCallRouter.SubmitAsync` (`catch` arm) | `SetExecutionResult(clientId, ExecutionResult{MessageId, Error=true, ErrorMessage="Error contacting charging station"})` | `Completed = true`, `Error = true` |
-| Reply (success) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(clientId, ExecutionResult{MessageId, Error=false, ErrorMessage=null})` | `Completed = true`, `Error = false` |
-| Reply (partial) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(clientId, ExecutionResult{MessageId, Error=true, ErrorMessage="<failing items>"})` | `Completed = true`, `Error = true` |
-| Reply (deserialize fail) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(clientId, ExecutionResult{MessageId, Error=true, ErrorMessage="Incoming charger response could not be serialized."})` | `Completed = true`, `Error = true` |
-| OCPP error | `IOcppChargerCommand.HandleError` | `SetExecutionResult(clientId, ExecutionResult{MessageId, Error=true, ErrorMessage=error.ErrorDescription})` | `Completed = true`, `Error = true` |
+| Dispatch | `OcppCallRouter.SubmitCallAsync` | `RegisterExecution(chargerId, messageId, action)` | `Completed = false`, `Error = false` |
+| Enqueue failure | `OcppCallRouter.SubmitCallAsync` (`catch` arm) | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Error contacting charging station"})` | `Completed = true`, `Error = true` |
+| Send failure | `OcppCallRouter.DispatchReadyAsync` (`catch` arm) | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Error contacting charging station"})` | `Completed = true`, `Error = true` |
+| Disconnect | `OcppCallRouter.HandleDisconnectAsync` → `ClearCallsAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Error contacting charging station"})` | `Completed = true`, `Error = true` |
+| Replaced | `OcppCallRouter.HandleConnectAsync` → `ClearCallsAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Connection replaced"})` | `Completed = true`, `Error = true` |
+| Timeout | `OcppCallTimeoutSweeper.SweepAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Timed out"})` | `Completed = true`, `Error = true` |
+| Reply (success) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=false, ErrorMessage=<status info or null>})` | `Completed = true`, `Error = false` |
+| Reply (failed / partial) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage=<status info or failed-item lines>})` | `Completed = true`, `Error = true` |
+| Reply (deserialize fail) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Incoming charger response could not be serialized."})` | `Completed = true`, `Error = true` |
+| OCPP error | `IOcppChargerCommand.HandleError` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage=error.ErrorDescription})` | `Completed = true`, `Error = true` |
 
 Audit rules the handler is responsible for:
 
-- `Error = false` only when every per-item status is `Accepted`. Anything else (`Rejected`, `NotSupportedAttribute`, `Unknown`, `UnknownComponent`, `UnknownVariable`, or any status outside the OCPP 2.0.1 spec for the action) sets `Error = true` and contributes a one-line entry to `ErrorMessage`. Unknown statuses are real problems from a CSMS perspective — asking the charger for something it does not know about is a configuration / support issue worth surfacing.
+- `Error = false` only when every status is accepted — `Accepted` for the single-status commands and `GetVariables`, or `Accepted`/`RebootRequired` for `SetVariables`. Any other status sets `Error = true` and contributes to `ErrorMessage`: one `[Component.Instance.Variable: Status]` line each for `SetVariables`/`GetVariables`, or the status text (`Status (ReasonCode: AdditionalInfo)` when `StatusInfo` is present) for the single-status commands. On success the single-status commands still store that status text as `ErrorMessage`; `SetVariables`/`GetVariables` store `null`. Unknown statuses are real problems from a CSMS perspective — asking the charger for something it does not know about is a configuration / support issue worth surfacing.
 - `HandleError` always sets `Error = true`; `ErrorMessage` is the OCPP error description.
 - If the handler does not call `SetExecutionResult`, the row stays open with `Completed = false`. Treat handlers as required, not optional.
 
@@ -122,20 +139,25 @@ Audit rules the handler is responsible for:
 
 | # | Event | Result |
 | --- | --- | --- |
-| 1 | Charger sends `req-1` | Forwarded; `_processingInboundId = "req-1"` |
-| 2 | Charger sends `req-2` | Buffered in `_inbound` |
-| 3 | CSMS replies to `req-1` | Slot cleared, reply sent to charger |
-| 4 | `DrainInbound` | `req-2` forwarded; `_processingInboundId = "req-2"` |
+| 1 | Charger sends inbound `req-1` | Inbound active key acquired; action runs |
+| 2 | Charger sends inbound `req-2` while `req-1` is active | Rejected with `CALLERROR` (`GenericError`, `"Duplicate inbound CALL."`) |
+| 3 | CSMS submits outbound `out-1` | Stored in `medinilla.ocpp.out.{chargerId}`; ready signaled |
+| 4 | CSMS submits outbound `out-2` | Stored behind `out-1` in the charger's FIFO |
+| 5 | Ready dispatch runs | `out-1` claimed as active outbound and sent |
+| 6 | Charger replies to `out-1` | Active key cleared; queue has `out-2`, so ready is signaled again |
+| 7 | Next ready dispatch runs | `out-2` claimed and sent |
 
-The outbound direction behaves the same via `_outbound` and `DrainOutbound`. The two directions are independent, so a charger request and a CSMS request can be in flight simultaneously.
+Inbound and outbound lanes are independent, so a charger request and a CSMS request can be in flight at the same time. The in-process transport mirrors the same active-key and FIFO semantics in memory.
 
 ## Disconnect
 
 | # | Component | Action |
 | --- | --- | --- |
-| 1 | `WebSocketDigestionService` | Receive loop exits on close status or cancellation |
-| 2 | `WebSocketDigestionService` | Cancels heartbeat, `subscription.Unsubscribe(clientId)` |
-| 3 | `WSController` | `IWSDigestionServiceCollection.Remove`, then `DisposeAsync` |
-| 4 | `DisposeAsync` | `routing.UnregisterAsync(clientId)` deletes the routing key |
+| 1 | `ChargerSocket` | Receive loop exits on close status or cancellation |
+| 2 | `ChargerSocket.EndAsync` | `ConnectionRegistry.Remove(chargerId, connectionId)` removes only if this connection still owns the entry |
+| 3 | `ChargerSocket.EndAsync` | `IChargerIngress.DisconnectAsync(session)` publishes `ClientDisconnect`; failures are logged |
+| 4 | `ChargerSocket.DisposeAsync` | Closes and disposes the socket |
+| 5 | `OcppCallRouter.HandleDisconnectAsync` | Releases active calls matching the connection id; failed outbound calls are audited and their routing entries removed |
+| 6 | `OcppCallRouter.HandleDisconnectAsync` | `IChargerLocationStore.TryRemoveAsync` removes the location only if it still belongs to this connection; un-boots the charger when no live location remains |
 
-If the process dies without disposing, the routing key expires 60 seconds after its last refresh.
+If the process dies without disposing, the charger location key expires after 5 minutes (`OcppSequencing.LocationTtl`), and active call keys and `routing:out:{messageId}` entries expire after 100 seconds (`OcppSequencing.ActiveKeyTtl`, `RedisRoutingTable`).

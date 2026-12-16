@@ -1,0 +1,13 @@
+# Build outputs and local tooling
+**/bin/
+**/obj/
+**/TestResults/
+**/*.user
+**/.idea
+**/.vs
+**/.claude
+**/.DS_Store
+.git
+# Images build host projects only
+Tests/
+third_party/

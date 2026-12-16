@@ -1,123 +1,97 @@
 ---
-title: WebSocket Digestion
-description: Per-connection service bridging a charger socket and the queues.
+title: Gateway
+description: WebSocket endpoint, per-connection socket and connection registry.
 sidebar_position: 8
 ---
 
-# WebSocket Digestion
+# Gateway
 
-Project: `Medinilla.Core.WebApi`
+Project: `Medinilla.Gateway` (`src/Core/Medinilla.Gateway`)
 
-One instance per WebSocket connection, scoped to the request.
+Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side.
 
-## Entry point
+## Entry points
 
-`Controllers/WSController.cs`
-
-| Route | Subprotocol |
-| --- | --- |
-| `GET /ws/{clientIdentifier}` | `ocpp2.0.1` |
-
-The controller registers the service in `IWSDigestionServiceCollection`, calls `Consume`, then removes it and disposes in a `finally`.
-
-## Interface
-
-`Interfaces/IBasicWebSocketDigestionService.cs`
+`GatewayServiceCollectionExtensions.cs`
 
 ```csharp
-public interface IBasicWebSocketDigestionService : IAsyncDisposable
-{
-    Task Consume(WebSocket webSocket, string clientIdentifier);
-}
+public static IServiceCollection AddOcppWebSocketGateway(
+    this IServiceCollection services,
+    Action<GatewayOptions>? configure = null)
 ```
 
-## Implementation
+Registers `GatewayOptions`, `ConnectionRegistry` (also exposed as `IChargerConnections`), the `IChargerAuthenticator` (allow-all default when none is registered), `TimeProvider`, and a transient `ChargerSocket`.
 
-`Services/WebSocketDigestionService.cs`
+`GatewayEndpointExtensions.cs`
 
 ```csharp
-public WebSocketDigestionService(
-    IConfiguration config,
-    ILogger<WebSocketDigestionService> logger,
-    ISender sender,
-    ISubscriptionReceiver subscription,
-    IWebSocketRoutingTable routing,
-    IInstanceIdentifier instance,
-    IHostApplicationLifetime hostLifetime,
-    IMessageQueueFactory queueFactory)
+public static IEndpointConventionBuilder MapOcppWebSocketGateway(
+    this IEndpointRouteBuilder endpoints,
+    string pattern = "/ws/{clientIdentifier}")
 ```
 
-Every parameter is null-checked and throws `ArgumentNullException`.
+The host keeps `app.UseWebSockets()`, then calls `app.MapOcppWebSocketGateway()`.
 
-## Consume sequence
+## Endpoint
 
-1. Store the socket and client identifier.
-2. Read `Comms:RequestQueue` into the outbound queue name. Missing key throws `InvalidOperationException`.
-3. `routing.RegisterAsync(clientIdentifier, instance.ResponseQueue, hostLifetime.ApplicationStopping)`.
-4. `subscription.Subscribe(clientIdentifier, callback)`.
-5. Start the heartbeat loop.
-6. Start the inbound and outbound vacuum tasks.
-7. Run the receive loop until the socket closes or the token cancels.
-8. Cancel the heartbeat and unsubscribe.
+Route: `GET /ws/{clientIdentifier}`
 
-## Heartbeat
-
-A background loop calls `routing.RefreshEntryAsync(clientIdentifier, ct)` every 30 seconds (`HeartbeatInterval`), keeping the routing entry alive while the socket is connected.
-
-## Ordering slots
-
-Two fields serialise OCPP request/response pairs in each direction.
-
-| Field | Meaning |
+| Condition | HTTP response |
 | --- | --- |
-| `_processingInboundId` | Message ID of the charger request awaiting a CSMS reply |
-| `_processingOutboundId` | Message ID of the CSMS request awaiting a charger reply |
+| Request is not a WebSocket request | `400 Bad Request` — `Only websocket connections are allowed.` |
+| `clientIdentifier` is missing or empty | `400 Bad Request` — `Client Identifier must be provided.` |
+| `IChargerAuthenticator.AuthenticateAsync` returns `false` | `401 Unauthorized` — `Unauthorized.` |
+| Accepted | WebSocket upgrade; `ChargerSocket.Consume` runs until the socket closes |
 
-A second request arriving while a slot is occupied is buffered in an `IMessageQueue` and drained when the slot clears.
+`IChargerAuthenticator` runs before the upgrade, so a rejection never accepts the socket. The default `AllowAllChargerAuthenticator` accepts every charger; register another implementation to replace it.
 
-| Queue | Holds |
+## Subprotocol choice
+
+`GatewayOptions.Protocols` holds the accepted subprotocols in preference order and defaults to `["ocpp2.0.1"]`. The endpoint inspects `WebSocketRequestedProtocols` and picks the first configured protocol the client requested; if none match, it falls back to `Protocols[0]`. The chosen value is passed to `AcceptWebSocketAsync` and stored on `ChargerSession.Protocol`. The socket is accepted with compression enabled.
+
+## `ChargerSocket`
+
+`ChargerSocket.cs` — one instance per accepted connection, created as transient and disposed in the endpoint's `finally`.
+
+```csharp
+ChargerSocket(
+    ILogger<ChargerSocket> logger,
+    IChargerIngress ingress,
+    ConnectionRegistry registry,
+    TimeProvider timeProvider)
+```
+
+Each socket gets a new connection id (a `Guid`). `Consume(WebSocket webSocket, string clientIdentifier, string protocol)`:
+
+1. Builds `ChargerSession(clientIdentifier, connectionId, protocol, connectedAtUnixMs)`.
+2. Calls `registry.Register(chargerId, connectionId, this)`.
+3. Calls `ingress.ConnectAsync(session)`.
+4. Enters the receive loop until the socket closes or the token cancels.
+5. Cancels its token and calls `EndAsync`.
+
+**Register before connect:** the socket is registered in `ConnectionRegistry` before `ConnectAsync` tells Core about the connection. A queued outbound CALL dispatched on connect can therefore be delivered to this socket immediately.
+
+Received messages are forwarded with `await ingress.FrameAsync(session, frame)`. A forwarding error is logged and that frame is dropped; the loop continues. Outbound writes go through `WriteAsync`, which returns `false` when the socket is not open and otherwise serialises text-frame writes under `_sendLock`.
+
+`EndAsync` is idempotent: it removes this connection from the registry and publishes `DisconnectAsync(session)` through the ingress. `DisposeAsync` cancels the token, awaits `EndAsync`, closes an open socket with `NormalClosure` (`Service disposing`), and disposes the socket, send lock and token source.
+
+## `ConnectionRegistry`
+
+`ConnectionRegistry.cs` — `internal sealed class ConnectionRegistry : IChargerConnections`, registered as a singleton. Entries are keyed by charger id and store `(ConnectionId, ChargerSocket)`.
+
+| Method | Behaviour |
 | --- | --- |
-| `_inbound` | Charger requests waiting for the inbound slot |
-| `_outbound` | CSMS requests waiting for the outbound slot |
-
-`IMessageQueue.ScheduleVacuum` ticks every 5 seconds and calls `OnDrainQueue` when the queue is non-empty and its most recent enqueue is older than `General:MessageQueueTTL` seconds.
-
-## Key methods
-
-| Method | Role |
-| --- | --- |
-| `ProcessMessageInbound(byte[])` | Handles a frame received from the charger |
-| `OnComms(Comms)` | Handles a message delivered by the subscription receiver |
-| `PublishCommsMessage(Comms)` | Wraps in `QueuedMessageRequest` and sends to the request queue |
-| `DrainInbound()` / `DrainOutbound()` | Release one buffered message |
-| `SendRaw(byte[])` | Write to the socket under `_sendLock` |
-| `GetMessageHeader(byte[])` | Extract `OcppHeader` (message ID and `CommsMessageType`) |
-| `HeartbeatLoop(CancellationToken)` | Refresh the routing entry |
-
-## Published envelope
-
-`PublishCommsMessage` sends to `Comms:RequestQueue`:
-
-| Field | Value |
-| --- | --- |
-| `QueuedMessageRequest.ClientIdentifier` | Connection's client identifier |
-| `QueuedMessageRequest.ResponseQueue` | `IInstanceIdentifier.ResponseQueue` |
-| `QueuedMessageRequest.Payload` | The `Comms` message |
-
-## Disposal
-
-`DisposeAsync` is idempotent and, in order:
-
-1. Cancels the main and heartbeat tokens.
-2. `subscription.Unsubscribe(clientIdentifier)`.
-3. `routing.UnregisterAsync(clientIdentifier)` — failures are logged, not thrown.
-4. Closes and disposes the socket.
-5. Disposes the message queues, send lock and token sources.
-
-Steps 2 and 3 are skipped when `Consume` was never called.
+| `Register(chargerId, connectionId, socket)` | Last registration wins: a reconnecting charger replaces its stale socket. |
+| `Remove(chargerId, connectionId)` | Removes the entry only when its stored connection id matches; a stale connection's teardown cannot remove its successor. |
+| `SendAsync(chargerId, connectionId, frame, ct)` | Drops and returns `false` when there is no entry or the stored connection id differs. Otherwise writes to the owning socket and returns its result. Deliveries for another connection id are dropped. |
 
 ## Registration
 
 ```csharp
-builder.Services.AddScoped<IBasicWebSocketDigestionService, WebSocketDigestionService>();
+services.AddOcppWebSocketGateway();
+// ...
+app.UseWebSockets();
+app.MapOcppWebSocketGateway();
 ```
+
+Register an `IChargerAuthenticator` to replace the allow-all default. The gateway host (`Medinilla.Core.WebApi`) and `Medinilla.Monolith` compose it this way.

@@ -12,7 +12,8 @@ using var stream = typeof(Program).Assembly.GetManifestResourceStream("Medinilla
 cfgBuilder.AddJsonStream(stream);
 var config = cfgBuilder.Build();
 
-builder.Configuration.AddConfiguration(config);
+// Insert first so appsettings, environment variables and command line override embedded defaults.
+builder.Configuration.Sources.Insert(0, new ChainedConfigurationSource { Configuration = config });
 
 builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
 

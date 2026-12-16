@@ -9,8 +9,16 @@
 .DS_Store
 __pycache__
 
-# ignore compiled protobufs
-/Medinilla.Core.SharedContracts/compiled/*
+# Temporary plans and agent task specs; never committed
+docs/plans/
+
+# Local tool and editor state
+docs/.obsidian/
+**/.claude/settings.local.json
+
+# Local environment files
+.env
+*.env
 
 # our own stuff
 **/bin/

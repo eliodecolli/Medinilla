@@ -1,49 +1,50 @@
 ---
 title: Instance Identity
-description: Per-process identity and the response queue name derived from it.
-sidebar_position: 5
+description: Per-process identity and the delivery channel name derived from it.
+sidebar_position: 6
 ---
 
 # Instance Identity
 
-Project: `Medinilla.Core.WebApi`
+Project: `Medinilla.Transport.Redis` (`Gateway/`)
 
 ## Interface
 
-`Interfaces/IInstanceIdentifier.cs`
+`Gateway/IInstanceIdentifier.cs`
 
 ```csharp
 public interface IInstanceIdentifier
 {
     string InstanceId { get; }
-    string ResponseQueue { get; }
+    string RoutingKey { get; }
 }
 ```
 
 ## Implementation
 
-`Services/InstanceIdentifier.cs` — `internal sealed class InstanceIdentifier`
+`Gateway/InstanceIdentifier.cs` — `internal sealed class InstanceIdentifier`
 
 | Member | Value |
 | --- | --- |
 | `InstanceId` | First 8 chars of `Guid.NewGuid().ToString("N")` |
-| `ResponseQueue` | `medinilla.ws.{InstanceId}.response` |
+| `RoutingKey` | `medinilla.ws.{InstanceId}.response` |
 
-Registered as a singleton, so the ID is generated once per host start.
+Registered as a singleton by `GatewayRole.Register`, so the ID is generated once per host start.
 
 ```csharp
-builder.Services.AddSingleton<IInstanceIdentifier, InstanceIdentifier>();
+services.AddRedisTransport(o => ...).ForGateway();
 ```
 
 ## Consumers
 
 | Consumer | Use |
 | --- | --- |
-| `SubscriptionReceiverHostedService` | Queue name passed to `ISubscriptionReceiver.Start` |
-| `WebSocketDigestionService` | Value written to `QueuedMessageRequest.ResponseQueue` and registered in the routing table |
+| `RedisChargerIngress` | Written to `QueuedMessageRequest.RoutingKey` |
+| `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync` |
+| `RedisDeliveryWorker` | Logs `instance.RoutingKey` at startup and on read errors |
 
 ## Properties
 
 - Not configurable. Config would collide across replicas.
-- Not persisted. A restarted process gets a new ID and a new queue; stale routing entries expire by TTL.
-- Never sent to the CSMS directly. The CSMS learns the queue from the envelope or the routing table.
+- Not persisted. A restarted process gets a new ID and a new delivery channel; stale charger location entries expire after `OcppSequencing.LocationTtl` (5 minutes).
+- Never sent to the CSMS directly. The CSMS learns the channel from the `QueuedMessageRequest.RoutingKey` envelope field.

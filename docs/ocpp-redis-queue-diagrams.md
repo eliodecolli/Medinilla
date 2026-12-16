@@ -54,7 +54,7 @@ sequenceDiagram
     participant C as Core router
 
     CS->>WA: CALL
-    WA->>R: RPUSH ingress (OcppFrame, connectionId, responseQueue)
+    WA->>R: RPUSH ingress (OcppFrame, connectionId, routingKey)
     R-->>C: BLPOP
     C->>R: SET active.in.{c} msgId|connId NX PX 100s
     alt key already held
@@ -172,14 +172,15 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    subgraph WebApi
-        WS["WebSocketDigestionService"] --> PUBW["IMessagePublisher"]
-        WS --> SUB["ISubscriptionReceiver"]
+    subgraph WebApi["Medinilla.Core.WebApi"]
+        WS["ChargerSocket"] --> PUBW["RedisChargerIngress"]
+        WS --> REG["ConnectionRegistry"]
+        DELIV["RedisDeliveryReader"] --> REG
     end
 
     subgraph Core
-        LOOP["CoreInterfaceCommunication<br/>single loop"] --> SRC["ICoreMessageSource"]
-        LOOP --> ROUTER["OcppCallRouter"]
+        LOOP["RedisIngressWorker<br/>single loop"] --> SRC["ICoreMessageSource"]
+        LOOP --> DISP["CoreMessageDispatcher"] --> ROUTER["OcppCallRouter"]
         SWEEP["OcppCallTimeoutSweeper"] --> SEQ
         ROUTER --> SEQ["IOcppCallSequencer<br/>OcppCallSequencer: claim and release"]
         ROUTER --> LOCS["IChargerLocationStore"]
@@ -191,7 +192,7 @@ flowchart TD
 
     subgraph Swap["Queues: swappable, picked by one DI call per host"]
         Q1["RedisSender"]
-        Q2["RedisSubscriptionReceiver"]
+        Q2["RedisDeliveryReader"]
         Q3["RedisCoreMessageSource"]
         Q4["RedisOutboundCallQueue"]
         Q5["RedisChargerEventPublisher"]
@@ -202,8 +203,8 @@ flowchart TD
         S2["RedisChargerLocationStore"]
     end
 
-    PUBW & PUBC -.-> Q1
-    SUB -.-> Q2
+    PUBW -.-> Q1
+    DELIV -.-> Q2
     SRC -.-> Q3
     QUEUE -.-> Q4
     EVT -.-> Q5

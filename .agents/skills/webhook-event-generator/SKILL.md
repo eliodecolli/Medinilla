@@ -9,7 +9,7 @@ Use this skill when adding a new outbound webhook event or changing an existing 
 payload or producer.
 
 The webhook system publishes **completed application milestones** from Core to a Redis
-Stream, which `Medinilla.Webhooks.Service` fans out to configured HTTP endpoints. An event
+Stream, which the Webhooks host fans out to configured HTTP endpoints. An event
 is not a copy of an OCPP message and is not emitted from the transport layer.
 
 ## 1. Current architecture
@@ -24,7 +24,7 @@ OCPP action (protocol adapter)
             -> MedinillaHttpEvent protobuf wrapper
             -> IChargerEventPublisher
             -> Redis stream
-            -> Medinilla.Webhooks.Service -> HTTP subscribers
+            -> Webhooks host -> HTTP subscribers
 ```
 
 Ownership rules:
@@ -87,18 +87,18 @@ Use `<Name>` as the PascalCase payload name (`BootupEvent`, `FaultEvent`, etc.) 
 
 | Step | File |
 |---|---|
-| 1. Protobuf payload | `src/Medinilla.Core.SharedContracts/events/<Name>.proto` |
-| 2. Protobuf registration | `src/Medinilla.Core.SharedContracts/Medinilla.Core.SharedContracts.csproj` |
-| 3. Event type constant | `src/Medinilla.Core.SharedContracts/events/WebhookEventTypes.cs` |
-| 4. Materialized snapshot | `src/Medillina.Core/Events/CompletionSnapshots.cs` |
-| 5. Pure mapper | `src/Medillina.Core/Events/EventMappers.cs` |
-| 6. Mapper registration | `src/Medillina.Core/ServiceExtensions.cs` |
-| 7. Emission | The owning service under `src/Medillina.Core/v1/Services/` |
-| 8. Tests | `src/Medinilla.Core.Tests/` |
-| 9. Consumer docs | `docs/webhook-implementation-plan.md`, `src/Medinilla.Webhooks.Service/README.md` |
+| 1. Protobuf payload | `src/Core/Medinilla.Core.Abstractions/Protos/events/<Name>.proto` |
+| 2. Protobuf registration | `src/Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj` |
+| 3. Event type constant | `src/Core/Medinilla.Core.Abstractions/Events/WebhookEventTypes.cs` |
+| 4. Materialized snapshot | `src/Core/Medinilla.Core.Ocpp201/Events/CompletionSnapshots.cs` |
+| 5. Pure mapper | `src/Core/Medinilla.Core.Ocpp201/Events/EventMappers.cs` |
+| 6. Mapper registration | `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs` |
+| 7. Emission | The owning service under `src/Core/Medinilla.Core.Ocpp201/v1/Services/` |
+| 8. Tests | `src/Tests/Medinilla.Core.Ocpp201.Tests/` |
+| 9. Consumer docs | `src/Services/Medinilla.Webhooks.Service/README.md` |
 
-Do not put event contracts in `Medinilla.DataTypes`. The event protobufs and the
-`MedinillaHttpEvent` wrapper belong to `Medinilla.Core.SharedContracts`.
+Do not put event contracts in `Medinilla.Core.Ocpp201.DataTypes`. The event protobufs and the
+`MedinillaHttpEvent` wrapper belong to `Medinilla.Core.Abstractions`.
 
 ## 4. Protobuf contract
 
@@ -109,7 +109,7 @@ syntax = "proto3";
 
 import "google/protobuf/timestamp.proto";
 
-option csharp_namespace = "Medinilla.Core.SharedContracts.Events";
+option csharp_namespace = "Medinilla.Core.Abstractions.Events";
 
 message <Name> {
   string charger_id = 1;
@@ -152,11 +152,11 @@ Contract rules:
 - Do not mirror an OCPP DTO wholesale. Select the processed values consumers need.
 - Use the next unused field number. Do not renumber existing fields. If a field was
   removed from a published contract, reserve its number and name instead of reusing them.
-- Add the proto explicitly to the SharedContracts project; the event protos are not
+- Add the proto explicitly to the `Medinilla.Core.Abstractions` project; the event protos are not
   globbed.
 
 ```xml
-<Protobuf Include="events\<Name>.proto" GrpcServices="None" />
+<Protobuf Include="Protos\events\<Name>.proto" GrpcServices="None" />
 ```
 
 ## 5. Event type constant
@@ -222,7 +222,7 @@ Mapper rules:
 - Preserve optional-field absence with protobuf presence; do not fabricate values.
 - Map repeated values with a deterministic order when order is consumer-visible.
 
-Register the mapper in `AddMedinillaServices`:
+Register the mapper in `AddOcpp201`:
 
 ```csharp
 serviceCollection.AddScoped<<Name>EventMapper>();
@@ -346,9 +346,9 @@ Do not add live Redis, real HTTP, or shared-database tests for a producer change
 
 Update documentation that describes the current contract and producer inventory:
 
-- `docs/webhook-implementation-plan.md` — add the event to the event table and document
+- `src/Services/Medinilla.Webhooks.Service/README.md` — add the event to the event table and document
   its payload fields and emission rule.
-- `src/Medinilla.Webhooks.Service/README.md` — add the `EventType` to the payload mapping
+- the Webhooks host `README.md` under `src/Services/` — add the `EventType` to the payload mapping
   table and describe producer ownership, ordering, and optional-field semantics.
 - Any current review/ownership document that enumerates events or producers, if one is
   explicitly current rather than historical.
@@ -373,9 +373,9 @@ Document:
 From the repository root:
 
 ```bash
-dotnet test src/Medinilla.Core.Tests/Medinilla.Core.Tests.csproj --no-restore --verbosity minimal
-dotnet test src/Medinilla.Core.Service.Tests/Medinilla.Core.Service.Tests.csproj --no-restore --verbosity minimal
-dotnet test src/Medinilla.Webhooks.Service.Tests/Medinilla.Webhooks.Service.Tests.csproj --no-restore --verbosity minimal
+dotnet test src/Tests/Medinilla.Core.Ocpp201.Tests/Medinilla.Core.Ocpp201.Tests.csproj --no-restore --verbosity minimal
+dotnet test src/Tests/Medinilla.Services.Tests/Medinilla.Services.Tests.csproj --no-restore --verbosity minimal
+dotnet test src/Tests/Medinilla.Transport.Webhooks.Tests/Medinilla.Transport.Webhooks.Tests.csproj --no-restore --verbosity minimal
 git diff --check
 ```
 
@@ -387,14 +387,14 @@ an event producer change. Do not run application startup or seed scripts as a sh
 ```
 [ ] Event represents a completed application milestone
 [ ] Exactly one owning service selected
-[ ] Payload proto added under SharedContracts/events
-[ ] Proto added explicitly to SharedContracts.csproj with GrpcServices="None"
+[ ] Payload proto added under `src/Core/Medinilla.Core.Abstractions/Protos/events`
+[ ] Proto added explicitly to `src/Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj` with GrpcServices="None"
 [ ] EventType constant added to WebhookEventTypes
 [ ] Snapshot contains only materialized values, account_id, and the payload timestamp
 [ ] Timestamp source checked against the OCPP 2.0.1 specification for the relevant message/use case
 [ ] Payload has exactly one resource-change timestamp sourced from persisted data, the OCPP event, or operation completion
 [ ] Mapper is synchronous, pure, and has no I/O or clock reads
-[ ] Mapper registered in AddMedinillaServices
+[ ] Mapper registered in AddOcpp201
 [ ] Service supplies the payload timestamp and emits after commit
 [ ] Envelope DateTimeOffset.UtcNow is captured after commit and kept separate from the payload timestamp
 [ ] account_id comes from the already-loaded ChargingStation (no N+1)
