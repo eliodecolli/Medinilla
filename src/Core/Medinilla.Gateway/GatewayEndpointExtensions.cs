@@ -9,7 +9,7 @@ namespace Medinilla.Gateway;
 
 public static class GatewayEndpointExtensions
 {
-    public static IEndpointConventionBuilder MapOcppWebsocketGateway(
+    public static IEndpointConventionBuilder MapOcppWebSocketGateway(
         this IEndpointRouteBuilder endpoints,
         string pattern = "/ws/{clientIdentifier}")
     {

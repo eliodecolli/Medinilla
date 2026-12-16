@@ -5,7 +5,6 @@ using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Medinilla.Services.Core;
 
@@ -13,7 +12,6 @@ public static class HostComposition
 {
     public static void Configure(IServiceCollection services, IConfiguration configuration)
     {
-        services.TryAddSingleton(configuration);
         services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
         services.AddRedisTransport(o =>
         {

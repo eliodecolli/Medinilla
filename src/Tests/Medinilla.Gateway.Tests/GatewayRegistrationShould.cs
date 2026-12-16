@@ -11,7 +11,7 @@ public class GatewayRegistrationShould
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddOcppWebsocketGateway();
+        services.AddOcppWebSocketGateway();
 
         using var provider = services.BuildServiceProvider();
 

@@ -1,17 +1,18 @@
 using Medinilla.Transport.Webhooks.Configuration;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Transport.Webhooks.Delivery;
 
-public sealed class WebhookSecretResolver(IConfiguration configuration)
+public sealed class WebhookSecretResolver(WebhookOptions options)
 {
     public string Resolve(string reference)
     {
         if (string.IsNullOrWhiteSpace(reference))
             throw new InvalidOperationException("Webhook subscription signing secret reference is required.");
 
-        var configured = configuration[$"{WebhookOptions.SectionName}:Secrets:{reference}"];
+        var configured = options.Secrets
+            .FirstOrDefault(pair => string.Equals(pair.Key, reference, StringComparison.OrdinalIgnoreCase))
+            .Value;
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
 
         var environmentName = "MEDINILLA_WEBHOOK_SECRET_" + Normalize(reference);

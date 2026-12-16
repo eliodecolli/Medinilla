@@ -15,6 +15,8 @@ public sealed class WebhookOptions
     public int HttpTimeoutSeconds { get; set; } = 10;
 
     public List<WebhookSubscriptionOptions> Subscriptions { get; set; } = [];
+
+    public Dictionary<string, string> Secrets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class WebhookSubscriptionOptions

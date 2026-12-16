@@ -33,13 +33,13 @@ public class GatewayEndpointShould
                 {
                     services.AddSingleton(authenticator);
                 }
-                services.AddOcppWebsocketGateway();
+                services.AddOcppWebSocketGateway();
             })
             .Configure(app =>
             {
                 app.UseRouting();
                 app.UseWebSockets();
-                app.UseEndpoints(endpoints => endpoints.MapOcppWebsocketGateway());
+                app.UseEndpoints(endpoints => endpoints.MapOcppWebSocketGateway());
             });
 
         return new TestServer(builder);

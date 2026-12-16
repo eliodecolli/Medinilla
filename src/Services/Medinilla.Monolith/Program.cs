@@ -24,7 +24,7 @@ HostComposition.Configure(builder.Services, builder.Configuration);
 var app = builder.Build();
 
 app.UseWebSockets();
-app.MapOcppWebsocketGateway();
+app.MapOcppWebSocketGateway();
 app.MapGrpcAdapter();
 
 await app.RunAsync();

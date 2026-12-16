@@ -3,7 +3,6 @@ using Medinilla.Transport.Webhooks;
 using Medinilla.Transport.Webhooks.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Medinilla.Services.Webhooks;
 
@@ -11,7 +10,6 @@ public static class HostComposition
 {
     public static void Configure(IServiceCollection services, IConfiguration configuration)
     {
-        services.TryAddSingleton(configuration);
         services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
         services.AddRedisTransport(o =>
         {

@@ -1,5 +1,4 @@
 using Medinilla.Core.Abstractions.Events;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -12,7 +11,6 @@ public class WebhooksRegistrationShould
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddWebhooks(_ => { });
 
         using var provider = services.BuildServiceProvider();
@@ -25,7 +23,6 @@ public class WebhooksRegistrationShould
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton<IChargerEventFeed>(new FakeFeed());
         services.AddWebhooks(_ => { });
         services.AddWebhookDeliveryWorker();

@@ -3,7 +3,6 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Transport.Webhooks.Configuration;
 using Medinilla.Transport.Webhooks.Delivery;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Medinilla.Transport.Webhooks.Tests;
@@ -109,18 +108,13 @@ public class WebhookDispatcherShould
 
     private static WebhookSubscriptionRegistry CreateRegistry(WebhookOptions options)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Webhooks:Secrets:ok"] = "ok-secret",
-                ["Webhooks:Secrets:bad"] = "bad-secret",
-                ["Webhooks:Secrets:other"] = "other-secret",
-            })
-            .Build();
+        options.Secrets["ok"] = "ok-secret";
+        options.Secrets["bad"] = "bad-secret";
+        options.Secrets["other"] = "other-secret";
 
         return new WebhookSubscriptionRegistry(
             options,
-            new WebhookSecretResolver(configuration),
+            new WebhookSecretResolver(options),
             NullLogger<WebhookSubscriptionRegistry>.Instance);
     }
 

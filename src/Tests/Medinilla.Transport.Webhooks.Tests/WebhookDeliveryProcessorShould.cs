@@ -3,7 +3,6 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Transport.Webhooks.Configuration;
 using Medinilla.Transport.Webhooks.Delivery;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Medinilla.Transport.Webhooks.Tests;
@@ -92,16 +91,11 @@ public class WebhookDeliveryProcessorShould
             ]
         };
 
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Webhooks:Secrets:ok"] = "ok-secret",
-            })
-            .Build();
+        options.Secrets["ok"] = "ok-secret";
 
         var registry = new WebhookSubscriptionRegistry(
             options,
-            new WebhookSecretResolver(configuration),
+            new WebhookSecretResolver(options),
             NullLogger<WebhookSubscriptionRegistry>.Instance);
 
         var dispatcher = new WebhookDispatcher(

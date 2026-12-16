@@ -7,7 +7,6 @@ using Medinilla.Transport.Webhooks;
 using Medinilla.Transport.Webhooks.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Medinilla.Services.Monolith;
 
@@ -15,9 +14,8 @@ public static class HostComposition
 {
     public static void Configure(IServiceCollection services, IConfiguration configuration)
     {
-        services.TryAddSingleton(configuration);
         services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
-        services.AddOcppWebsocketGateway();
+        services.AddOcppWebSocketGateway();
         services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
         services.AddGrpcAdapter();
         services.AddInProcessTransport();

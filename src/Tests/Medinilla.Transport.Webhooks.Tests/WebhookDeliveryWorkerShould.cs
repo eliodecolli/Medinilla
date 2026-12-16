@@ -3,7 +3,6 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Transport.Webhooks.Configuration;
 using Medinilla.Transport.Webhooks.Delivery;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Medinilla.Transport.Webhooks.Tests;
@@ -54,10 +53,9 @@ public class WebhookDeliveryWorkerShould
     private static WebhookDeliveryWorker CreateWorker(FakeFeed feed)
     {
         var options = CreateOptions();
-        var configuration = new ConfigurationBuilder().Build();
         var registry = new WebhookSubscriptionRegistry(
             options,
-            new WebhookSecretResolver(configuration),
+            new WebhookSecretResolver(options),
             NullLogger<WebhookSubscriptionRegistry>.Instance);
         var dispatcher = new WebhookDispatcher(
             new FakeHttpClientFactory(new HttpClient(new FixedStatusHandler())),

@@ -6,7 +6,7 @@ namespace Medinilla.Gateway;
 
 public static class GatewayServiceCollectionExtensions
 {
-    public static IServiceCollection AddOcppWebsocketGateway(
+    public static IServiceCollection AddOcppWebSocketGateway(
         this IServiceCollection services,
         Action<GatewayOptions>? configure = null)
     {
