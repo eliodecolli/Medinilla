@@ -47,7 +47,7 @@ Uses the producer connection multiplexer.
 ## Behaviour
 
 - `OcppCallRouter.DispatchReadyAsync` calls `Add(messageId, action)` before sending an outbound CALL.
-- On a reply, `OcppCallRouter.HandleOutboundReplyAsync` first checks that the active outbound call matches the message id and connection id. `DispatchCommandReplyAsync` then looks up the action, removes the entry and runs the matching `IOcppChargerCommand.HandleResponse` / `HandleError` (only when the action resolves to a command).
+- On a reply, `OcppCallRouter.HandleOutboundReplyAsync` first checks that the active outbound call matches the message id and connection id. `DispatchCommandReplyAsync` then looks up the action, removes the entry, runs the matching `IOcppChargerCommand.HandleResponse` for a CALLRESULT, and writes the audit row. A CALLERROR is audited without a command.
 - A dispatch failure, outbound timeout (`OcppCallTimeoutSweeper.SweepAsync`), disconnect or replaced connection removes the entry.
 - `TryGetValue` returns `null` when the key is absent or expired.
 - This table is not used for socket addressing. Outbound addressing comes from `IChargerLocationStore`, and replies to inbound frames are sent using `IngressFrame.RoutingKey`.
