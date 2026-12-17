@@ -187,7 +187,7 @@ public class OcppCallRouterShould
     // ----------------------------------------------------------------
 
     [Fact]
-    public async Task HandleFrameAsync_ForCallResultForUnimplementedCommand_DoesNotDispatch()
+    public async Task HandleFrameAsync_ForCallResultForUnimplementedCommand_WritesNotImplementedFailedRow()
     {
         _commandsFactoryMock.Setup(f => f.GetCommand(It.IsAny<string>())).Returns((IOcppChargerCommand?)null);
         _sequencerMock
@@ -202,6 +202,14 @@ public class OcppCallRouterShould
         await sut.HandleFrameAsync(frame);
 
         _commandsFactoryMock.Verify(f => f.GetCommand("MysteryCommand"), Times.Once);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "Whatever-abc123" &&
+                r.ActionName == "MysteryCommand" &&
+                r.Error &&
+                r.ErrorMessage == "Action MysteryCommand is not implemented on our end.")), Times.Once);
+        Assert.False(await table.Contains("Whatever-abc123"));
     }
 
     [Fact]
@@ -235,9 +243,12 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleFrameAsync_ForCallResult_PassesClientIdentifierAndExecutionServiceToCommand()
+    public async Task HandleFrameAsync_ForCallResult_PassesClientIdentifierToCommandAndWritesOutcome()
     {
-        var fakeCommand = new FakeCommand("Reset");
+        var fakeCommand = new FakeCommand("Reset")
+        {
+            Outcome = new ExecutionOutcome(true, "Rejected (GenericError: nope)"),
+        };
         _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
         _sequencerMock
             .Setup(s => s.GetActiveAsync(CallDirection.Outbound, CLIENT_ID, It.IsAny<CancellationToken>()))
@@ -252,11 +263,13 @@ public class OcppCallRouterShould
 
         Assert.Equal(1, fakeCommand.HandleResponseCallCount);
         Assert.Equal(CLIENT_ID, fakeCommand.LastClientIdentifier);
-        Assert.Same(_executionServiceMock.Object, fakeCommand.LastExecutionService);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            new ExecutionResult("Reset-audit-3", "Reset", true, "Rejected (GenericError: nope)")), Times.Once);
     }
 
     [Fact]
-    public async Task HandleFrameAsync_ForCallError_PassesClientIdentifierAndExecutionServiceToCommand()
+    public async Task HandleFrameAsync_ForCallError_WritesFailedRowWithoutLookingUpCommand()
     {
         var fakeCommand = new FakeCommand("Reset");
         _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
@@ -267,13 +280,16 @@ public class OcppCallRouterShould
         var (sut, table) = CreateSut();
         await table.Add("Reset-audit-4", "Reset");
 
-        var frame = CreateFrame(BuildCallError("Reset-audit-4", "GenericError", "x", "{}"));
+        var frame = CreateFrame(BuildCallError("Reset-audit-4", "GenericError", "charger said no", "{}"));
 
         await sut.HandleFrameAsync(frame);
 
-        Assert.Equal(1, fakeCommand.HandleErrorCallCount);
-        Assert.Equal(CLIENT_ID, fakeCommand.LastClientIdentifier);
-        Assert.Same(_executionServiceMock.Object, fakeCommand.LastExecutionService);
+        _commandsFactoryMock.Verify(f => f.GetCommand(It.IsAny<string>()), Times.Never);
+        Assert.Equal(0, fakeCommand.HandleResponseCallCount);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            new ExecutionResult("Reset-audit-4", "Reset", true, "charger said no")), Times.Once);
+        Assert.False(await table.Contains("Reset-audit-4"));
     }
 
     // ----------------------------------------------------------------
@@ -411,9 +427,12 @@ public class OcppCallRouterShould
     // ----------------------------------------------------------------
 
     [Fact]
-    public async Task HandleFrameAsync_ForMatchingCallResult_DispatchesCommandAndReleases()
+    public async Task HandleFrameAsync_ForMatchingCallResult_DispatchesCommandWritesOutcomeAndReleases()
     {
-        var fakeCommand = new FakeCommand("Reset");
+        var fakeCommand = new FakeCommand("Reset")
+        {
+            Outcome = new ExecutionOutcome(false, "Accepted"),
+        };
         _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
         _sequencerMock
             .Setup(s => s.GetActiveAsync(CallDirection.Outbound, CLIENT_ID, It.IsAny<CancellationToken>()))
@@ -428,6 +447,9 @@ public class OcppCallRouterShould
 
         Assert.Equal(1, fakeCommand.HandleResponseCallCount);
         Assert.Equal("{\"status\":\"Accepted\"}", fakeCommand.LastResponsePayload);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            new ExecutionResult("Reset-1", "Reset", false, "Accepted")), Times.Once);
         Assert.False(await table.Contains("Reset-1"));
 
         _sequencerMock.Verify(s => s.ReleaseAsync(
@@ -438,7 +460,39 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleFrameAsync_ForMatchingCallError_DispatchesCommandAndReleases()
+    public async Task HandleFrameAsync_WhenCommandThrows_WritesFailedRowAndReleasesOutboundSlot()
+    {
+        var fakeCommand = new FakeCommand("Reset")
+        {
+            ThrowOnHandle = new InvalidOperationException("boom"),
+        };
+        _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
+        _sequencerMock
+            .Setup(s => s.GetActiveAsync(CallDirection.Outbound, CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActiveCall("Reset-throw", CONNECTION_ID));
+
+        var (sut, table) = CreateSut();
+        await table.Add("Reset-throw", "Reset");
+
+        var frame = CreateFrame(BuildCallResult("Reset-throw", "{\"status\":\"Accepted\"}"));
+
+        await sut.HandleFrameAsync(frame);
+
+        Assert.Equal(1, fakeCommand.HandleResponseCallCount);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            new ExecutionResult("Reset-throw", "Reset", true, "Error while handling charger response.")), Times.Once);
+        Assert.False(await table.Contains("Reset-throw"));
+
+        _sequencerMock.Verify(s => s.ReleaseAsync(
+            CallDirection.Outbound,
+            CLIENT_ID,
+            new ActiveCall("Reset-throw", CONNECTION_ID),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleFrameAsync_ForMatchingCallError_WritesFailedRowWithoutLookingUpCommandAndReleases()
     {
         var fakeCommand = new FakeCommand("Reset");
         _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
@@ -453,9 +507,12 @@ public class OcppCallRouterShould
 
         await sut.HandleFrameAsync(frame);
 
-        Assert.Equal(1, fakeCommand.HandleErrorCallCount);
-        Assert.NotNull(fakeCommand.LastError);
-        Assert.Equal("GenericError", fakeCommand.LastError!.ErrorCode);
+        _commandsFactoryMock.Verify(f => f.GetCommand(It.IsAny<string>()), Times.Never);
+        Assert.Equal(0, fakeCommand.HandleResponseCallCount);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            new ExecutionResult("Reset-1", "Reset", true, "nope")), Times.Once);
+        Assert.False(await table.Contains("Reset-1"));
 
         _sequencerMock.Verify(s => s.ReleaseAsync(
             CallDirection.Outbound,
@@ -598,7 +655,7 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task SubmitCallAsync_ThenDispatchReady_ThenCallError_DispatchesToCommand()
+    public async Task SubmitCallAsync_ThenDispatchReady_ThenCallError_WritesFailedRowWithoutLookingUpCommand()
     {
         var fakeCommand = new FakeCommand("Reset");
         _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
@@ -616,9 +673,11 @@ public class OcppCallRouterShould
         await sut.DispatchReadyAsync(CLIENT_ID);
         await sut.HandleFrameAsync(CreateFrame(BuildCallError("Reset-2", "GenericError", "nope", "{}")));
 
-        Assert.Equal(1, fakeCommand.HandleErrorCallCount);
-        Assert.NotNull(fakeCommand.LastError);
-        Assert.Equal("GenericError", fakeCommand.LastError!.ErrorCode);
+        _commandsFactoryMock.Verify(f => f.GetCommand(It.IsAny<string>()), Times.Never);
+        Assert.Equal(0, fakeCommand.HandleResponseCallCount);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            new ExecutionResult("Reset-2", "Reset", true, "nope")), Times.Once);
     }
 
     [Fact]
@@ -1206,29 +1265,19 @@ public class OcppCallRouterShould
         public FakeCommand(string action) => Action = action;
 
         public string Action { get; }
+        public ExecutionOutcome Outcome { get; set; } = new(false, null);
+        public Exception? ThrowOnHandle { get; set; }
         public string? LastResponsePayload { get; private set; }
-        public OcppCallError? LastError { get; private set; }
         public string? LastClientIdentifier { get; private set; }
-        public ICommandExecutionService? LastExecutionService { get; private set; }
         public int HandleResponseCallCount { get; private set; }
-        public int HandleErrorCallCount { get; private set; }
 
-        public Task HandleResponse(string clientIdentifier, OcppCallResult result, ICommandExecutionService executionService)
+        public Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)
         {
             HandleResponseCallCount++;
             LastClientIdentifier = clientIdentifier;
-            LastExecutionService = executionService;
             LastResponsePayload = result.Payload;
-            return Task.CompletedTask;
-        }
-
-        public Task HandleError(string clientIdentifier, OcppCallError error, ICommandExecutionService executionService)
-        {
-            HandleErrorCallCount++;
-            LastClientIdentifier = clientIdentifier;
-            LastExecutionService = executionService;
-            LastError = error;
-            return Task.CompletedTask;
+            if (ThrowOnHandle is not null) throw ThrowOnHandle;
+            return Task.FromResult(Outcome);
         }
     }
 

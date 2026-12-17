@@ -856,28 +856,14 @@ public class CrossReplicaRedisShould
     private sealed class RecordingCommand(string action) : IOcppChargerCommand
     {
         private int _responseCount;
-        private int _errorCount;
 
         public string Action { get; } = action;
         public int ResponseCount => Volatile.Read(ref _responseCount);
-        public int ErrorCount => Volatile.Read(ref _errorCount);
 
-        public Task HandleResponse(
-            string clientIdentifier,
-            OcppCallResult result,
-            ICommandExecutionService executionService)
+        public Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)
         {
             Interlocked.Increment(ref _responseCount);
-            return Task.CompletedTask;
-        }
-
-        public Task HandleError(
-            string clientIdentifier,
-            OcppCallError error,
-            ICommandExecutionService executionService)
-        {
-            Interlocked.Increment(ref _errorCount);
-            return Task.CompletedTask;
+            return Task.FromResult(new ExecutionOutcome(false, null));
         }
     }
 
