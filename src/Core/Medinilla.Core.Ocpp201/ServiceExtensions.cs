@@ -6,7 +6,6 @@ using Medinilla.Core.Ocpp201.Commands.Ocpp201;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Interfaces;
-using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
 using Medinilla.Core.Ocpp201.Logic.Authorization.Algorithms;
@@ -100,9 +99,7 @@ public static class ServiceExtensions
         services.AddScoped<StatusNotificationEventMapper>();
         services.AddScoped<TransactionLifecycleEventMapper>();
         services.AddScoped<ChargerRegistrationCompletedEventMapper>();
-        services.AddSingleton<IOcppCallSequencer, OcppCallSequencer>();
         services.AddKeyedScoped<IOcppCallRouter, OcppCallRouter>(OcppProtocols.Ocpp201);
-        services.AddScoped<IOcppCallTimeoutSweeper, OcppCallTimeoutSweeper>();
         services.AddScoped<AuthorizationAlgorithmFactory>();
 
         return services;

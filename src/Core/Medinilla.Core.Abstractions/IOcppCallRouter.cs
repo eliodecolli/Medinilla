@@ -13,6 +13,4 @@ public interface IOcppCallRouter
 
     // Throws ChargerNotConnectedException when the charger has no location.
     Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default);
-
-    Task DispatchReadyAsync(string chargerId, CancellationToken ct = default);
 }

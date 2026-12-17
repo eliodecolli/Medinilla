@@ -34,25 +34,26 @@ Uses the producer connection multiplexer.
 | Constant | Value |
 | --- | --- |
 | Key format | `routing:out:{messageId}` |
-| TTL | 100 seconds |
+| TTL | 1 hour (`OcppSequencing.RoutingEntryTtl`) |
 
 ## Redis commands
 
 | Method | Command |
 | --- | --- |
-| `Add` | `SET routing:out:{messageId} action EX 100` |
+| `Add` | `SET routing:out:{messageId} action` with a 1-hour expiry (`OcppSequencing.RoutingEntryTtl`) |
 | `Remove` | `DEL routing:out:{messageId}` |
 | `TryGetValue` | `GET routing:out:{messageId}` |
 
 ## Behaviour
 
-- `OcppCallRouter.DispatchReadyAsync` calls `Add(messageId, action)` before sending an outbound CALL.
-- On a reply, `OcppCallRouter.HandleOutboundReplyAsync` first checks that the active outbound call matches the message id and connection id. `DispatchCommandReplyAsync` then looks up the action, removes the entry, runs the matching `IOcppChargerCommand.HandleResponse` for a CALLRESULT, and writes the audit row. A CALLERROR is audited without a command.
-- A dispatch failure, outbound timeout (`OcppCallTimeoutSweeper.SweepAsync`), disconnect or replaced connection removes the entry.
+- `OcppCallRouter.SubmitCallAsync` calls `Add(messageId, action)` before sending an outbound CALL through `IChargerTransport`.
+- On a reply, `OcppCallRouter.HandleOutboundReplyAsync` looks up the action, removes the entry, runs the matching `IOcppChargerCommand.HandleResponse` for a CALLRESULT, and writes the audit row. A CALLERROR is audited without a command. An unknown message id is logged and dropped. Replies never touch the location store.
+- `Medinilla.Sequencing` drops replies on the wire that do not match the connection's in-flight id before they reach Core.
+- A routing-table add or send failure in `SubmitCallAsync` removes the entry. Synthetic CALLERRORs from the gateway for timeouts (`"Timed out"`) and disconnects (`"Error contacting charging station"`) carry the original message id, so they arrive as normal replies, close the audit row and remove the entry.
 - `TryGetValue` returns `null` when the key is absent or expired.
-- This table is not used for socket addressing. Outbound addressing comes from `IChargerLocationStore`, and replies to inbound frames are sent using `IngressFrame.RoutingKey`.
+- This table is not used for socket addressing. Outbound addressing and reply routing both come from `IChargerLocationStore`; only when the location store has no entry do inbound replies fall back to the frame's routing key and connection id.
 
-`Medinilla.Transport.InProcess` provides `InMemoryRoutingTable`, which stores message-id-to-action entries in memory and expires them after `OcppSequencing.ActiveKeyTtl` (100 seconds, matching the Redis TTL).
+`Medinilla.Transport.InProcess` provides `InMemoryRoutingTable`, which stores message-id-to-action entries in memory and expires them after `OcppSequencing.RoutingEntryTtl` (1 hour, matching the Redis TTL).
 
 ## Registration
 

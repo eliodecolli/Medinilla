@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions.Transport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -20,7 +21,10 @@ internal static class CompositionTestHelpers
             .Build();
     }
 
-    public static IServiceCollection CreateServices() => new ServiceCollection().AddLogging();
+    public static IServiceCollection CreateServices() =>
+        new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(Configuration());
 
     public static ServiceProvider BuildProvider(this IServiceCollection services) =>
         services.BuildServiceProvider(new ServiceProviderOptions
@@ -49,5 +53,16 @@ internal static class CompositionTestHelpers
 
         Assert.Equal(expected.Length, actual.Length);
         Assert.Equal(expected.OrderBy(name => name, StringComparer.Ordinal).ToArray(), actual);
+    }
+
+    public static void AssertSequencingDecorators(IServiceProvider provider)
+    {
+        using var scope = provider.CreateScope();
+        Assert.Equal(
+            "Medinilla.Sequencing.SequencingChargerIngress",
+            scope.ServiceProvider.GetRequiredService<IChargerIngress>().GetType().FullName);
+        Assert.Equal(
+            "Medinilla.Sequencing.SequencingChargerConnections",
+            scope.ServiceProvider.GetRequiredService<IChargerConnections>().GetType().FullName);
     }
 }

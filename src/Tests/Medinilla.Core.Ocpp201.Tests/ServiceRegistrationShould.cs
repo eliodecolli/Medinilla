@@ -1,7 +1,8 @@
 using Medinilla.Core.Ocpp201;
 using Medinilla.Core.Ocpp201.Actions;
-using Medinilla.Core.Abstractions.Sequencing;
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.v1;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
 using Medinilla.Core.Abstractions.WAMP;
@@ -37,17 +38,18 @@ public class ServiceRegistrationShould
     }
 
     [Fact]
-    public void RegisterOcppCallTimeoutSweeperAsScoped()
+    public void RegisterTheCallRouterKeyedScoped()
     {
         var services = new ServiceCollection();
 
         services.AddOcpp201();
 
-        var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(IOcppCallTimeoutSweeper));
+        var router = services.Single(d =>
+            d.ServiceType == typeof(IOcppCallRouter) &&
+            Equals(d.ServiceKey, OcppProtocols.Ocpp201));
 
-        Assert.NotNull(descriptor);
-        Assert.Equal(ServiceLifetime.Scoped, descriptor!.Lifetime);
-        Assert.Equal(typeof(OcppCallTimeoutSweeper), descriptor.ImplementationType);
+        Assert.Equal(ServiceLifetime.Scoped, router.Lifetime);
+        Assert.Equal(typeof(OcppCallRouter), router.KeyedImplementationType);
     }
 
     private sealed class NoOpEventPublisher : IChargerEventPublisher

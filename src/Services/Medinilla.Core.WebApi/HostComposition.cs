@@ -1,4 +1,5 @@
 using Medinilla.Gateway;
+using Medinilla.Sequencing;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Gateway;
 using Microsoft.Extensions.Configuration;
@@ -14,8 +15,9 @@ public static class HostComposition
         services.AddRedisTransport(o =>
         {
             o.Uri = configuration["Redis:Uri"] ?? o.Uri;
-            o.IngressChannel = configuration["Comms:RequestQueue"] ?? o.IngressChannel;
+            o.WorkQueue = configuration["Comms:RequestQueue"] ?? o.WorkQueue;
         }).ForGateway();
         services.AddRedisDeliveryWorker();
+        services.AddOcppJSequencing();
     }
 }

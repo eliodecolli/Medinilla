@@ -12,7 +12,7 @@ namespace Medinilla.Transport.Redis.Tests.Gateway;
 public class RedisChargerIngressShould
 {
     private const string CLIENT_ID = "TEST-CHARGER-001";
-    private const string INGRESS_CHANNEL = "test-ingress-channel";
+    private const string WORK_QUEUE = "test-work-queue";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
     private const string PROTOCOL = "ocpp2.0.1";
     private const long CONNECTED_AT = 1730000000123L;
@@ -39,13 +39,13 @@ public class RedisChargerIngressShould
     private RedisChargerIngress CreateIngress() =>
         new(_publisherMock.Object,
             _instanceMock.Object,
-            new RedisTransportOptions { IngressChannel = INGRESS_CHANNEL },
+            new RedisTransportOptions { WorkQueue = WORK_QUEUE },
             NullLogger<RedisChargerIngress>.Instance);
 
     private void AssertEnvelope(CommsMessageType expectedType, byte[] expectedPayload)
     {
         var (channel, raw) = Assert.Single(_published);
-        Assert.Equal(INGRESS_CHANNEL, channel);
+        Assert.Equal(WORK_QUEUE, channel);
 
         var envelope = QueuedMessageRequest.Parser.ParseFrom(raw);
         Assert.Equal(CLIENT_ID, envelope.ClientIdentifier);

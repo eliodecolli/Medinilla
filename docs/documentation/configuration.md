@@ -12,6 +12,13 @@ sidebar_position: 11
 
 ```json
 {
+  "Ocpp": {
+    "Sequencing": {
+      "InboundQueueLimit": 3,
+      "CallTimeout": "00:01:30",
+      "SweepInterval": "00:00:05"
+    }
+  },
   "Comms": {
     "RequestQueue": "medinilla.core.request"
   }
@@ -20,7 +27,8 @@ sidebar_position: 11
 
 | Key | Read by | Missing |
 | --- | --- | --- |
-| `Comms:RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.IngressChannel` | Falls back to the option default (`medinilla.core.request`) |
+| `Ocpp:Sequencing` | `AddOcppJSequencing()` → `OcppJSequencingOptions` | Falls back to the option defaults (`3`, `00:01:30`, `00:00:05`) |
+| `Comms:RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.WorkQueue` | Falls back to the option default (`medinilla.core.request`) |
 | `Redis:Uri` | `HostComposition.Configure` → `RedisTransportOptions.Uri` | Falls back to `localhost:6379` |
 
 `Program.cs` listens on port 5033 with HTTP/1. `GatewayOptions.Protocols` is configured in code through `AddOcppWebSocketGateway(o => ...)` and defaults to `["ocpp2.0.1"]`. `IChargerAuthenticator` defaults to allow-all; register another implementation to replace it.
@@ -41,12 +49,12 @@ sidebar_position: 11
 | Key | Read by | Missing |
 | --- | --- | --- |
 | `ConnectionStrings:MedinillaCore` | `HostComposition.Configure` → `Ocpp201Options.ConnectionString` | Passed as `null`; Npgsql fails when the context is used |
-| `RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.IngressChannel` | Falls back to the option default |
+| `RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.WorkQueue` | Falls back to the option default |
 | `Webhooks:EventsStream` | `HostComposition.Configure` → `RedisTransportOptions.Events.Stream` | Falls back to `medinilla:{webhooks}:events` |
 | `Webhooks:PayloadField` | `HostComposition.Configure` → `RedisTransportOptions.Events.PayloadField` | Falls back to `payload` |
 | `Redis:Uri` | `HostComposition.Configure` → `RedisTransportOptions.Uri` | Falls back to `localhost:6379` |
 
-`appsettings.json` also holds Serilog settings, the `Webhooks:EventsStream` and `Webhooks:PayloadField` values, and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2).
+`appsettings.json` also holds Serilog settings, the `Webhooks:EventsStream` and `Webhooks:PayloadField` values, and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2). It has no `Ocpp:Sequencing` section: the core host has no sockets and does not register sequencing.
 
 `Ocpp201Options` (`src/Core/Medinilla.Core.Ocpp201/Ocpp201Options.cs`) is passed to `AddOcpp201`:
 
@@ -58,7 +66,31 @@ public sealed class Ocpp201Options
 }
 ```
 
-`AddOcpp201` registers the `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Core.Ocpp201`), actions, commands, services, keyed `IOcppCallRouter`, sequencer and sweeper. `ICommandExecutionService` (the command audit service) is registered by `AddOcpp201()` as a scoped dependency. It depends on the transient `CommandExecutionUnitOfWork`, which uses `MedinillaOcppDbContext` and a `GenericRepository<CommandExecution>` (`IRepository<CommandExecution>`). The `CommandExecution` entity is mapped to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`. Without `AddOcpp201()` the audit pipeline will fail at runtime.
+`AddOcpp201` registers the `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Core.Ocpp201`), actions, commands, services, and the keyed `IOcppCallRouter` (`OcppCallRouter`) for `ocpp2.0.1`. `ICommandExecutionService` (the command audit service) is registered by `AddOcpp201()` as a scoped dependency. It depends on the transient `CommandExecutionUnitOfWork`, which uses `MedinillaOcppDbContext` and a `GenericRepository<CommandExecution>` (`IRepository<CommandExecution>`). The `CommandExecution` entity is mapped to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`. Without `AddOcpp201()` the audit pipeline will fail at runtime.
+
+### Call sequencing options
+
+`OcppJSequencingOptions` (`src/Core/Medinilla.Sequencing/OcppJSequencingOptions.cs`) is bound from `Ocpp:Sequencing` by `AddOcppJSequencing()` when an `IConfiguration` is available. It is used in the gateway hosts (`Medinilla.Core.WebApi` and `Medinilla.Monolith`).
+
+```json
+{
+  "Ocpp": {
+    "Sequencing": {
+      "InboundQueueLimit": 3,
+      "CallTimeout": "00:01:30",
+      "SweepInterval": "00:00:05"
+    }
+  }
+}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `InboundQueueLimit` | 3 | Max queued inbound CALLs per connection, not counting the one in flight. When full, the gateway writes `CALLERROR` (`GenericError`, `"Inbound queue full."`) to the socket. |
+| `CallTimeout` | 90 seconds (`00:01:30`) | How long an inbound or outbound lane may stay busy before the sweeper clears it. |
+| `SweepInterval` | 5 seconds (`00:00:05`) | How often the sweeper checks for timed-out lanes. |
+
+The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla.Core.Abstractions/Sequencing/SequencingTypes.cs`): `LocationTtl` (5 minutes), `LocationRefreshInterval` (60 seconds) and `RoutingEntryTtl` (1 hour).
 
 ## Webhooks host (`Medinilla.Webhooks.Service`)
 
@@ -78,7 +110,7 @@ public sealed class Ocpp201Options
 
 ## Monolith host (`Medinilla.Monolith`)
 
-`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore` and the `Webhooks` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2).
+`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, and the `Webhooks` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2).
 
 ## Redis
 
@@ -87,7 +119,7 @@ public sealed class Ocpp201Options
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `Uri` | `localhost:6379` | Redis endpoint |
-| `IngressChannel` | `medinilla.core.request` | Ingress list consumed by the core |
+| `WorkQueue` | `medinilla.core.request` | Work queue list consumed by the core (renamed from the old ingress name; list name unchanged) |
 | `Events.Stream` | `medinilla:{webhooks}:events` | Event stream |
 | `Events.PayloadField` | `payload` | Stream entry payload field |
 | `Events.ConsumerGroup` | `medinilla.webhooks` | Event consumer group |
@@ -104,12 +136,13 @@ services.AddOcppWebSocketGateway();
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
-    o.IngressChannel = configuration["Comms:RequestQueue"] ?? o.IngressChannel;
+    o.WorkQueue = configuration["Comms:RequestQueue"] ?? o.WorkQueue;
 }).ForGateway();
 services.AddRedisDeliveryWorker();
+services.AddOcppJSequencing();
 ```
 
-`Program.cs` also calls `app.UseWebSockets()` and `app.MapOcppWebSocketGateway()`.
+`AddOcppJSequencing()` runs after the gateway and transport so both `IChargerIngress` and `IChargerConnections` are registered; it wraps them and adds the timeout sweeper. `Program.cs` also calls `app.UseWebSockets()` and `app.MapOcppWebSocketGateway()`.
 
 ## DI — Core host
 
@@ -120,13 +153,12 @@ services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString(
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
-    o.IngressChannel = configuration["RequestQueue"] ?? o.IngressChannel;
+    o.WorkQueue = configuration["RequestQueue"] ?? o.WorkQueue;
     o.Events.Stream = configuration["Webhooks:EventsStream"] ?? o.Events.Stream;
     o.Events.PayloadField = configuration["Webhooks:PayloadField"] ?? o.Events.PayloadField;
 }).ForCore().ForEventPublisher();
 services.AddGrpcAdapter();
-services.AddRedisIngressWorker();
-services.AddOcppCallTimeoutSweeperWorker();
+services.AddRedisWorkQueueWorker();
 ```
 
 `Program.cs` also calls `app.MapGrpcAdapter()`.
@@ -135,27 +167,28 @@ services.AddOcppCallTimeoutSweeperWorker();
 
 `src/Services/Medinilla.Webhooks.Service/HostComposition.cs` registers `AddWebhooks(...)`, `AddRedisTransport(...).ForEventConsumer()`, and `AddWebhookDeliveryWorker()`.
 
-`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddOcpp201(...)`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddInProcessReadyWorker()`, `AddOcppCallTimeoutSweeperWorker()`, and `AddWebhookDeliveryWorker()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter.
+`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddOcpp201(...)`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and `AddOcppJSequencing()` adds the timeout sweeper around the gateway seams.
 
 ## Extension methods
 
 | Component | Extensions |
 | --- | --- |
 | `Medinilla.Core.Abstractions` | `AddOcppJson()` (called by `AddOcpp201`) |
-| `Medinilla.Core.Ocpp201` | `AddOcpp201(Action<Ocpp201Options>?)`, `AddOcppCallTimeoutSweeperWorker()` |
+| `Medinilla.Core.Ocpp201` | `AddOcpp201(Action<Ocpp201Options>?)` |
 | `Medinilla.Gateway` | `AddOcppWebSocketGateway(Action<GatewayOptions>?)`, `MapOcppWebSocketGateway(pattern)` |
-| `Medinilla.Transport.Redis` | `AddRedisTransport(Action<RedisTransportOptions>?)` → `.ForGateway()` / `.ForCore()` / `.ForEventPublisher()` / `.ForEventConsumer()`, `AddRedisIngressWorker()`, `AddRedisDeliveryWorker()` |
-| `Medinilla.Transport.InProcess` | `AddInProcessTransport()`, `AddInProcessReadyWorker()` |
+| `Medinilla.Sequencing` | `AddOcppJSequencing(Action<OcppJSequencingOptions>?)` |
+| `Medinilla.Transport.Redis` | `AddRedisTransport(Action<RedisTransportOptions>?)` → `.ForGateway()` / `.ForCore()` / `.ForEventPublisher()` / `.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
+| `Medinilla.Transport.InProcess` | `AddInProcessTransport()` |
 | `Medinilla.Transport.Webhooks` | `AddWebhooks(Action<WebhookOptions>)`, `AddWebhookDeliveryWorker()` |
 | `Medinilla.Adapters.Grpc` | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
 
-Add-role methods only register services; they never start background work. See [Components](./components.md).
+Add-role methods only register services; they never start background work. `AddOcppJSequencing()` is the exception: it also registers the timeout sweeper hosted service. See [Components](./components.md).
 
 ## Scaling
 
 | Change | Effect |
 | --- | --- |
-| Add a WebApi replica | New instance ID and delivery channel, no config change; each replica runs its own delivery worker |
-| Add a Core.Service replica | Competes for the ingress and ready lists; each message goes to one consumer; Redis active keys and queues coordinate calls |
-| Restart a WebApi replica | New instance ID and delivery channel; old charger location entries expire after 5 minutes and active call keys after 100 seconds |
+| Add a WebApi replica | New instance ID and delivery channel, no config change; each replica runs its own delivery worker and sequences its own sockets in memory |
+| Add a Core.Service replica | Competes for the work queue; each message goes to one consumer; Redis location and routing state is shared |
+| Restart a WebApi replica | New instance ID and delivery channel; its in-memory sequencing state is lost with its sockets; stale charger location entries expire after 5 minutes and routing entries after 1 hour |
 | Scale the Monolith | It is single-replica with in-memory state; use the Redis transport for more than one replica |

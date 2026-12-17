@@ -1,7 +1,7 @@
 using Medinilla.Adapters.Grpc;
 using Medinilla.Core.Ocpp201;
-using Medinilla.Core.Ocpp201.Workers;
 using Medinilla.Gateway;
+using Medinilla.Sequencing;
 using Medinilla.Transport.InProcess;
 using Medinilla.Transport.Webhooks;
 using Medinilla.Transport.Webhooks.Configuration;
@@ -19,8 +19,7 @@ public static class HostComposition
         services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
         services.AddGrpcAdapter();
         services.AddInProcessTransport();
-        services.AddInProcessReadyWorker();
-        services.AddOcppCallTimeoutSweeperWorker();
         services.AddWebhookDeliveryWorker();
+        services.AddOcppJSequencing();
     }
 }

@@ -43,12 +43,12 @@ internal sealed class RedisChargerIngress(
             },
         };
 
-        await publisher.PublishAsync(options.IngressChannel, envelope.ToByteArray(), ct);
+        await publisher.PublishAsync(options.WorkQueue, envelope.ToByteArray(), ct);
 
         logger.LogInformation(
             "[{ClientId}] Comms: Sent {Type} to {Channel}",
             session.ChargerId,
             Enum.GetName(type),
-            options.IngressChannel);
+            options.WorkQueue);
     }
 }

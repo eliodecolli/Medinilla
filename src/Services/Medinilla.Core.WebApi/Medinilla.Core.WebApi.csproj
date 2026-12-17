@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Core\Medinilla.Gateway\Medinilla.Gateway.csproj" />
+    <ProjectReference Include="..\..\Core\Medinilla.Sequencing\Medinilla.Sequencing.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Transport.Redis\Medinilla.Transport.Redis.csproj" />
   </ItemGroup>
 
