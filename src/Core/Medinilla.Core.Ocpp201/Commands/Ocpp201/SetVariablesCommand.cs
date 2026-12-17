@@ -1,5 +1,4 @@
-﻿using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.DataTypes.Contracts;
+﻿using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
 using Medinilla.Core.Abstractions.WAMP;
@@ -12,25 +11,14 @@ internal sealed class SetVariablesCommand(ILogger<SetVariablesCommand> log) : IO
 {
     public string Action => OcppActionNames.SetVariables;
 
-    public async Task HandleError(string clientIdentifier, OcppCallError error, ICommandExecutionService executionService)
-    {
-        log.LogError("(SetVariables) {mi}: Errored: {err}, Error Details: {errd}, Error Code: {errc}",
-            error.MessageId, error.ErrorDescription, error.ErrorDetails ?? "None", error.ErrorCode);
-
-        await executionService.SetExecutionResult(clientIdentifier, new ExecutionResult(error.MessageId, Action, true, error.ErrorDescription));
-    }
-
-    public async Task HandleResponse(string clientIdentifier, OcppCallResult result, ICommandExecutionService executionService)
+    public Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)
     {
         var response = result.As<SetVariablesResponse>();
         if (response is null)
         {
             log.LogError("{mid} could not be deserialized.", result.MessageId);
 
-            await executionService.SetExecutionResult(clientIdentifier,
-                new ExecutionResult(result.MessageId, Action, true, "Incoming charger response could not be serialized."));
-            
-            return;
+            return Task.FromResult(ExecutionOutcome.Unreadable);
         }
 
         var accepted = 0;
@@ -90,9 +78,6 @@ internal sealed class SetVariablesCommand(ILogger<SetVariablesCommand> log) : IO
             }
         }
 
-        await executionService.SetExecutionResult(clientIdentifier,
-            new ExecutionResult(result.MessageId, Action, notAccepted > 0, sb.Length > 0 ? sb.ToString() : null));
-
         log.LogInformation(
             "(SetVariables) {mi}: {ok}/{total} accepted, {rr} reboot-required, {failed} not accepted",
             result.MessageId,
@@ -100,5 +85,9 @@ internal sealed class SetVariablesCommand(ILogger<SetVariablesCommand> log) : IO
             response.SetVariableResult.Count,
             rebootRequired,
             notAccepted);
+
+        return Task.FromResult(new ExecutionOutcome(
+            notAccepted > 0,
+            sb.Length > 0 ? sb.ToString() : null));
     }
 }

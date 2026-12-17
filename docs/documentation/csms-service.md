@@ -132,7 +132,7 @@ public interface ICommandExecutionService
 | Method | Caller | Effect |
 | --- | --- | --- |
 | `RegisterExecution` | `OcppCallRouter.SubmitCallAsync` | Inserts a `CommandExecution` row (`Completed = false`, `Error = false`, `StartTime = UtcNow`) |
-| `SetExecutionResult` | `OcppCallRouter` on enqueue/send failure, disconnect or replaced connection; `OcppCallTimeoutSweeper` on timeout; `IOcppChargerCommand.HandleResponse` / `HandleError` | Updates the row by `MessageId` (`Completed = true`, `Error`, `ErrorMessage`, `EndTime = UtcNow`) |
+| `SetExecutionResult` | `OcppCallRouter` on enqueue/send failure, disconnect or replaced connection; `OcppCallTimeoutSweeper` on timeout; `OcppCallRouter` on every reply (from the command's `ExecutionOutcome` for a CALLRESULT) | Updates the row by `MessageId` (`Completed = true`, `Error`, `ErrorMessage`, `EndTime = UtcNow`) |
 | `FetchExecutionsForCharger` | `MedinillaGrpc.FetchExecutedCommands` | Reads back the rows for a charger |
 
 The full state machine and per-handler rules live in [Message Flows → Command audit](./message-flows.md#command-audit).

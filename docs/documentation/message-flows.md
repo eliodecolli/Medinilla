@@ -94,13 +94,14 @@ CoreMessageDispatcher -> OcppCallRouter.HandleFrameAsync
      DispatchCommandReplyAsync:
        BaseOcppRoutingTable.TryGetValue(messageId) -> resolve command
        BaseOcppRoutingTable.Remove(messageId)
-       IOcppChargerCommand.HandleResponse / HandleError
-         ICommandExecutionService.SetExecutionResult(chargerId, ExecutionResult{...})
+       CALLRESULT: IOcppChargerCommand.HandleResponse -> ExecutionOutcome
+       CALLERROR: no command lookup
+       ICommandExecutionService.SetExecutionResult(chargerId, ExecutionResult{...})
    finally: sequencer.ReleaseAsync(outbound):
      clear active key; signal ready if outbound queue has more
 ```
 
-`SubmitCallAsync` opens the audit row; the matching `IOcppChargerCommand` handler closes it. See [Command audit](#command-audit) below.
+`SubmitCallAsync` opens the audit row; the router closes it when the reply arrives, using the command's `ExecutionOutcome` for a CALLRESULT. See [Command audit](#command-audit) below.
 
 ## Offline charger
 
@@ -124,16 +125,17 @@ Every CSMS → charger call is audited via `ICommandExecutionService`, keyed by 
 | Disconnect | `OcppCallRouter.HandleDisconnectAsync` → `ClearCallsAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Error contacting charging station"})` | `Completed = true`, `Error = true` |
 | Replaced | `OcppCallRouter.HandleConnectAsync` → `ClearCallsAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Connection replaced"})` | `Completed = true`, `Error = true` |
 | Timeout | `OcppCallTimeoutSweeper.SweepAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Timed out"})` | `Completed = true`, `Error = true` |
-| Reply (success) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=false, ErrorMessage=<status info or null>})` | `Completed = true`, `Error = false` |
-| Reply (failed / partial) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage=<status info or failed-item lines>})` | `Completed = true`, `Error = true` |
-| Reply (deserialize fail) | `IOcppChargerCommand.HandleResponse` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Incoming charger response could not be serialized."})` | `Completed = true`, `Error = true` |
-| OCPP error | `IOcppChargerCommand.HandleError` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage=error.ErrorDescription})` | `Completed = true`, `Error = true` |
+| Reply (success) | `DispatchCommandReplyAsync`, from `HandleResponse`'s outcome | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=false, ErrorMessage=<status info or null>})` | `Completed = true`, `Error = false` |
+| Reply (failed / partial) | `DispatchCommandReplyAsync`, from `HandleResponse`'s outcome | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage=<status info or failed-item lines>})` | `Completed = true`, `Error = true` |
+| Reply (deserialize fail) | `DispatchCommandReplyAsync`, from `ExecutionOutcome.Unreadable` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Incoming charger response could not be serialized."})` | `Completed = true`, `Error = true` |
+| Reply (no command registered) | `DispatchCommandReplyAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Action <action> is not implemented on our end."})` | `Completed = true`, `Error = true` |
+| Reply (command throws) | `DispatchCommandReplyAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage="Error while handling charger response."})` | `Completed = true`, `Error = true` |
+| OCPP error | `DispatchCommandReplyAsync` | `SetExecutionResult(chargerId, ExecutionResult{MessageId, ActionName, Error=true, ErrorMessage=error.ErrorDescription})` | `Completed = true`, `Error = true` |
 
-Audit rules the handler is responsible for:
+Rules for the `ExecutionOutcome` a command returns (`Failed` becomes `Error`, `Info` becomes `ErrorMessage`):
 
 - `Error = false` only when every status is accepted — `Accepted` for the single-status commands and `GetVariables`, or `Accepted`/`RebootRequired` for `SetVariables`. Any other status sets `Error = true` and contributes to `ErrorMessage`: one `[Component.Instance.Variable: Status]` line each for `SetVariables`/`GetVariables`, or the status text (`Status (ReasonCode: AdditionalInfo)` when `StatusInfo` is present) for the single-status commands. On success the single-status commands still store that status text as `ErrorMessage`; `SetVariables`/`GetVariables` store `null`. Unknown statuses are real problems from a CSMS perspective — asking the charger for something it does not know about is a configuration / support issue worth surfacing.
-- `HandleError` always sets `Error = true`; `ErrorMessage` is the OCPP error description.
-- If the handler does not call `SetExecutionResult`, the row stays open with `Completed = false`. Treat handlers as required, not optional.
+- A CALLERROR always sets `Error = true`; `ErrorMessage` is the OCPP error description. Commands don't handle CALLERRORs.
 
 ## Concurrent requests in one direction
 

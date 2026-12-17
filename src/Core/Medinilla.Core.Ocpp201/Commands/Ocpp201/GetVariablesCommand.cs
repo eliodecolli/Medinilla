@@ -1,4 +1,3 @@
-using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
@@ -13,25 +12,14 @@ internal sealed class GetVariablesCommand(ILogger<GetVariablesCommand> log) : IO
 {
     public string Action => OcppActionNames.GetVariables;
 
-    public async Task HandleError(string clientIdentifier, OcppCallError error, ICommandExecutionService executionService)
-    {
-        log.LogError("(GetVariables) {mi}: Errored: {err}, Error Details: {errd}, Error Code: {errc}",
-            error.MessageId, error.ErrorDescription, error.ErrorDetails ?? "None", error.ErrorCode);
-
-        await executionService.SetExecutionResult(clientIdentifier, new ExecutionResult(error.MessageId, Action, true, error.ErrorDescription));
-    }
-
-    public async Task HandleResponse(string clientIdentifier, OcppCallResult result, ICommandExecutionService executionService)
+    public Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)
     {
         var variables = result.As<GetVariablesResponse>();
         if (variables is null)
         {
             log.LogError("{mid} could not be deserialized.", result.MessageId);
 
-            await executionService.SetExecutionResult(clientIdentifier,
-                new ExecutionResult(result.MessageId, Action, true, "Incoming charger response could not be serialized."));
-
-            return;
+            return Task.FromResult(ExecutionOutcome.Unreadable);
         }
 
         var accepted = 0;
@@ -131,7 +119,8 @@ internal sealed class GetVariablesCommand(ILogger<GetVariablesCommand> log) : IO
                 result.Payload);
         }
 
-        await executionService.SetExecutionResult(clientIdentifier,
-            new ExecutionResult(result.MessageId, Action, rejected + unknown + unrecognized > 0, sb.Length > 0 ? sb.ToString() : null));
+        return Task.FromResult(new ExecutionOutcome(
+            rejected + unknown + unrecognized > 0,
+            sb.Length > 0 ? sb.ToString() : null));
     }
 }

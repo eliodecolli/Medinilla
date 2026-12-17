@@ -68,35 +68,73 @@ public class OcppCallRouter(
         }
     }
 
-    private async Task DispatchCommandReplyAsync<TMessage>(
-        string clientIdentifier,
-        TMessage message,
-        Func<IOcppChargerCommand, Task> dispatch)
-        where TMessage : BaseOcppMessage
+    private async Task DispatchCommandReplyAsync(string clientIdentifier, BaseOcppMessage message)
     {
-
         var pending = await outboundTable.TryGetValue(message.MessageId).ConfigureAwait(false);
-        if (pending is not null)
-        {
-            var command = commandFactory.GetCommand(pending);
-            if (command is null)
-            {
-                _logger.LogError("Message {mid} is marked as {cmd}, but {cmd} is not implemented in our end.", message.MessageId, pending, pending);
-                return;
-            }
-
-            await outboundTable.Remove(message.MessageId);
-            await dispatch(command);
-
-            _logger.LogInformation("Response: action={action} msgId={msgId} ci={ci}",
-                pending,
-                message.MessageId,
-                clientIdentifier);
-        }
-        else
+        if (pending is null)
         {
             _logger.LogError("Received message reply, however in-flight message was not present in our table. Message ID: {msgId}, Client ID: {clientId}", message.MessageId, clientIdentifier);
+            return;
         }
+
+        await outboundTable.Remove(message.MessageId);
+
+        switch (message)
+        {
+            case OcppCallResult result:
+                await HandleCallResultReplyAsync(clientIdentifier, pending, result).ConfigureAwait(false);
+                break;
+
+            case OcppCallError error:
+                await HandleCallErrorReplyAsync(clientIdentifier, pending, error).ConfigureAwait(false);
+                break;
+        }
+
+        _logger.LogInformation("Response: action={action} msgId={msgId} ci={ci}",
+            pending,
+            message.MessageId,
+            clientIdentifier);
+    }
+
+    private async Task HandleCallResultReplyAsync(string clientIdentifier, string action, OcppCallResult result)
+    {
+        var command = commandFactory.GetCommand(action);
+        if (command is null)
+        {
+            _logger.LogError("Message {mid} is marked as {cmd}, but {cmd} is not implemented in our end.", result.MessageId, action, action);
+            await executionService.SetExecutionResult(
+                clientIdentifier,
+                new ExecutionResult(result.MessageId, action, true, $"Action {action} is not implemented on our end.")).ConfigureAwait(false);
+            return;
+        }
+
+        ExecutionOutcome outcome;
+        try
+        {
+            outcome = await command.HandleResponse(clientIdentifier, result).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error while handling charger response for {MessageId} ({Action}).", result.MessageId, action);
+            await executionService.SetExecutionResult(
+                clientIdentifier,
+                new ExecutionResult(result.MessageId, action, true, "Error while handling charger response.")).ConfigureAwait(false);
+            return;
+        }
+
+        await executionService.SetExecutionResult(
+            clientIdentifier,
+            new ExecutionResult(result.MessageId, action, outcome.Failed, outcome.Info)).ConfigureAwait(false);
+    }
+
+    private async Task HandleCallErrorReplyAsync(string clientIdentifier, string action, OcppCallError error)
+    {
+        _logger.LogError("({Action}) {mi}: Errored: {err}, Error Details: {errd}, Error Code: {errc}",
+            action, error.MessageId, error.ErrorDescription, error.ErrorDetails ?? "None", error.ErrorCode);
+
+        await executionService.SetExecutionResult(
+            clientIdentifier,
+            new ExecutionResult(error.MessageId, action, true, error.ErrorDescription)).ConfigureAwait(false);
     }
     
     public async Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default)
@@ -135,22 +173,14 @@ public class OcppCallRouter(
             case OcppJMessageType.CALL_RESULT:
             {
                 var result = parser.ParseResult();
-                await HandleOutboundReplyAsync(
-                    frame,
-                    result,
-                    cmd => cmd.HandleResponse(frame.ChargerId, result, executionService),
-                    ct).ConfigureAwait(false);
+                await HandleOutboundReplyAsync(frame, result, ct).ConfigureAwait(false);
                 return;
             }
 
             case OcppJMessageType.CALL_ERROR:
             {
                 var error = parser.ParseError();
-                await HandleOutboundReplyAsync(
-                    frame,
-                    error,
-                    cmd => cmd.HandleError(frame.ChargerId, error, executionService),
-                    ct).ConfigureAwait(false);
+                await HandleOutboundReplyAsync(frame, error, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -213,12 +243,10 @@ public class OcppCallRouter(
         await sequencer.ReleaseAsync(CallDirection.Inbound, frame.ChargerId, active, ct).ConfigureAwait(false);
     }
 
-    private async Task HandleOutboundReplyAsync<TMessage>(
+    private async Task HandleOutboundReplyAsync(
         IngressFrame frame,
-        TMessage message,
-        Func<IOcppChargerCommand, Task> dispatch,
+        BaseOcppMessage message,
         CancellationToken ct)
-        where TMessage : BaseOcppMessage
     {
         var active = await sequencer.GetActiveAsync(CallDirection.Outbound, frame.ChargerId, ct).ConfigureAwait(false);
 
@@ -236,7 +264,7 @@ public class OcppCallRouter(
 
         try
         {
-            await DispatchCommandReplyAsync(frame.ChargerId, message, dispatch).ConfigureAwait(false);
+            await DispatchCommandReplyAsync(frame.ChargerId, message).ConfigureAwait(false);
         }
         finally
         {

@@ -28,8 +28,8 @@ Do not explore other already-implemented actions unless you are told the scaffol
 | `IOcppChargerCommand` (`src/Core/Medinilla.Core.Ocpp201/Commands/`) | `IOcppAction` (`src/Core/Medinilla.Core.Ocpp201/Actions/`) |
 | gRPC service method in `MedinillaGrpc.cs` | **None** — the charger drives the call |
 | `MedinillaMapping.Map<NewAction>` gRPC -> OCPP | **None** — `call.As<TRequest>()` does it |
-| `HandleResponse` / `HandleError` close an audit row | **None** — no `ICommandExecutionService` |
-| `RpcResult` returned to the router? No — `HandleResponse` writes to the audit row directly. | **Yes** — `Execute` returns `Task<RpcResult>` containing the response to send back to the charger |
+| `HandleResponse` returns an `ExecutionOutcome`; the router closes the audit row | **None** — no `ICommandExecutionService` |
+| `RpcResult` returned to the router? No — `HandleResponse` returns an `ExecutionOutcome` the router writes to the audit row. | **Yes** — `Execute` returns `Task<RpcResult>` containing the response to send back to the charger |
 
 ## What goes where
 
