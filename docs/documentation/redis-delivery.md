@@ -8,7 +8,7 @@ sidebar_position: 7
 
 Project: `Medinilla.Transport.Redis` (`Gateway/`)
 
-One worker per gateway host instance. Each instance consumes only its own delivery channel (`IInstanceIdentifier.RoutingKey`, `medinilla.ws.{instanceId}.response`) and forwards each parsed frame to `IChargerConnections` (the gateway's `ConnectionRegistry`), which matches the charger and connection id before writing to a socket.
+One worker per gateway host instance. Each instance consumes only its own delivery channel (`IInstanceIdentifier.RoutingKey`, `medinilla.ws.{instanceId}.response`) and forwards each parsed frame to `IChargerConnections` (the gateway's `ConnectionRegistry`, wrapped by `SequencingChargerConnections` in hosts), which matches the charger and connection id before writing to a socket. Outbound CALLs pass through the sequencing outbound lane before reaching the socket.
 
 ## `RedisDeliveryReader`
 
@@ -66,13 +66,14 @@ The worker logs its `instance.RoutingKey`, creates one scope, resolves `RedisDel
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
-    o.IngressChannel = configuration["Comms:RequestQueue"] ?? o.IngressChannel;
+    o.WorkQueue = configuration["Comms:RequestQueue"] ?? o.WorkQueue;
 }).ForGateway();
 services.AddRedisDeliveryWorker();
+services.AddOcppJSequencing();
 ```
 
-Requires an `IChargerConnections` implementation, provided by `AddOcppWebSocketGateway()`.
+Requires an `IChargerConnections` implementation, provided by `AddOcppWebSocketGateway()`. `AddOcppJSequencing()` runs after the gateway and transport and wraps both seams.
 
 ## Not used by the CSMS
 
-The core host consumes the shared ingress list plus the ready queue through `RedisIngressWorker` and `RedisCoreMessageSource`. The delivery reader is a gateway-role component only; the core host never registers `AddRedisDeliveryWorker()`.
+The core host consumes the shared work queue (`medinilla.core.request`) through `RedisWorkQueueWorker` and `RedisCoreMessageSource`. The delivery reader is a gateway-role component only; the core host never registers `AddRedisDeliveryWorker()`.

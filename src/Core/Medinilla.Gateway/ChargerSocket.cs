@@ -200,8 +200,8 @@ internal sealed class ChargerSocket : IAsyncDisposable
         _registry.Register(session.ChargerId, session.ConnectionId, this);
         _registered = true;
 
-        // Tell Core only after the connection is registered, so a queued
-        // outbound CALL dispatched on connect can be delivered to this socket.
+        // Tell Core only after the connection is registered, so anything Core
+        // sends once it knows about the connection can be delivered to this socket.
         await _ingress.ConnectAsync(session);
 
         while (!_cts.Token.IsCancellationRequested && IsConnectionOpen())

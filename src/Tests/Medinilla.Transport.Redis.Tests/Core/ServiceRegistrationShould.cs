@@ -31,8 +31,6 @@ public class ServiceRegistrationShould
 
         Assert.NotNull(resolved.GetRequiredService<IMessagePublisher>());
         Assert.NotNull(resolved.GetRequiredService<IReceiver>());
-        Assert.NotNull(resolved.GetRequiredService<ICallStateStore>());
-        Assert.NotNull(resolved.GetRequiredService<IOutboundCallQueue>());
         Assert.NotNull(resolved.GetRequiredService<ICoreMessageSource>());
         Assert.NotNull(resolved.GetRequiredService<IChargerLocationStore>());
         Assert.IsType<RedisRoutingTable>(resolved.GetRequiredService<BaseOcppRoutingTable>());
@@ -44,7 +42,7 @@ public class ServiceRegistrationShould
     }
 
     [Fact]
-    public void AddRedisIngressWorkerRegistersExactlyOneHostedService()
+    public void AddRedisWorkQueueWorkerRegistersExactlyOneHostedService()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -52,9 +50,9 @@ public class ServiceRegistrationShould
             .ForCore()
             .ForEventPublisher()
             .ForEventConsumer();
-        services.AddRedisIngressWorker();
+        services.AddRedisWorkQueueWorker();
 
         var hosted = Assert.Single(services, d => d.ServiceType == typeof(IHostedService));
-        Assert.Equal(typeof(RedisIngressWorker), hosted.ImplementationType);
+        Assert.Equal(typeof(RedisWorkQueueWorker), hosted.ImplementationType);
     }
 }

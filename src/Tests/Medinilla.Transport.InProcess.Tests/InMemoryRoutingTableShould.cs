@@ -32,12 +32,12 @@ public class InMemoryRoutingTableShould
     }
 
     [Fact]
-    public async Task AddExpiresAfterActiveKeyTtl()
+    public async Task AddExpiresAfterRoutingEntryTtl()
     {
         var table = CreateTable();
         await table.Add("m-1", "reply-1");
 
-        _timeProvider.Advance(OcppSequencing.ActiveKeyTtl - TimeSpan.FromSeconds(1));
+        _timeProvider.Advance(OcppSequencing.RoutingEntryTtl - TimeSpan.FromSeconds(1));
         Assert.Equal("reply-1", await table.TryGetValue("m-1"));
 
         _timeProvider.Advance(TimeSpan.FromSeconds(2));
@@ -50,13 +50,13 @@ public class InMemoryRoutingTableShould
         var table = CreateTable();
         await table.Add("m-1", "old");
 
-        _timeProvider.Advance(OcppSequencing.ActiveKeyTtl - TimeSpan.FromSeconds(10));
+        _timeProvider.Advance(OcppSequencing.RoutingEntryTtl - TimeSpan.FromSeconds(10));
         await table.Add("m-1", "new");
 
         _timeProvider.Advance(TimeSpan.FromSeconds(20));
         Assert.Equal("new", await table.TryGetValue("m-1"));
 
-        _timeProvider.Advance(OcppSequencing.ActiveKeyTtl);
+        _timeProvider.Advance(OcppSequencing.RoutingEntryTtl);
         Assert.Null(await table.TryGetValue("m-1"));
     }
 

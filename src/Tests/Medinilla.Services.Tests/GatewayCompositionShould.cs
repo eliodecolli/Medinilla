@@ -12,10 +12,13 @@ public class GatewayCompositionShould
     private static IConfiguration Config(string redisUri = "localhost:6379") =>
         CompositionTestHelpers.Configuration(
             ("Redis:Uri", redisUri),
-            ("Comms:RequestQueue", "medinilla.core.request"));
+            ("Comms:RequestQueue", "medinilla.core.request"),
+            ("Ocpp:Sequencing:InboundQueueLimit", "3"),
+            ("Ocpp:Sequencing:CallTimeout", "00:01:30"),
+            ("Ocpp:Sequencing:SweepInterval", "00:00:05"));
 
     [Fact]
-    public void RegisterEveryPortExactlyOnceAndOnlyTheDeliveryWorker()
+    public void RegisterEveryPortExactlyOnceAndTheDeliveryAndSequencingWorkers()
     {
         var services = CompositionTestHelpers.CreateServices();
         HostComposition.Configure(services, Config());
@@ -25,7 +28,7 @@ public class GatewayCompositionShould
         services.AssertSingle<IChargerIngress>();
         services.AssertSingle<IChargerConnections>();
         services.AssertSingle<IChargerAuthenticator>();
-        services.AssertHostedServices("RedisDeliveryWorker");
+        services.AssertHostedServices("RedisDeliveryWorker", "SequencingTimeoutSweeper");
     }
 
     [Fact]
@@ -43,8 +46,7 @@ public class GatewayCompositionShould
         using var provider = services.BuildProvider();
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetRequiredService<IChargerIngress>();
-        scope.ServiceProvider.GetRequiredService<IChargerConnections>();
+        CompositionTestHelpers.AssertSequencingDecorators(provider);
         scope.ServiceProvider.GetRequiredService<IChargerAuthenticator>();
     }
 }

@@ -24,16 +24,11 @@ public interface IMessagePublisher : IDisposable
 `Messaging/Redis/RedisReceiverPrimitives.cs`
 
 ```csharp
-public sealed record ReceivedMessage(string Queue, byte[] Payload);
-
 public interface IReceiver : IDisposable
 {
     Task<byte[]?> ReceiveAsync(string queue, CancellationToken ct = default);
-    Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default);
 }
 ```
-
-`ReceiveAnyAsync` issues one `BLPOP` over all queues and returns which queue the item came from.
 
 ## Redis implementations
 
@@ -44,7 +39,7 @@ public interface IReceiver : IDisposable
 | `RedisSender` | `RPUSH` | Implements `IMessagePublisher`; appends to the tail |
 | `RedisReceiver` | `BLPOP` | 3-second block per call, retried until cancelled |
 
-`ReceiveAsync` and `ReceiveAnyAsync` return `null` only when the cancellation token fires. `RedisTimeoutException` is swallowed and the block is reissued. Other errors are logged and retried with exponential backoff from 100 ms up to 5 seconds.
+`ReceiveAsync` returns `null` only when the cancellation token fires. `RedisTimeoutException` is swallowed and the block is reissued. Other errors are logged and retried with exponential backoff from 100 ms up to 5 seconds.
 
 ## Connection multiplexers
 
@@ -52,7 +47,7 @@ Registered as keyed singletons by `AddRedisMessaging` in `Messaging/Redis/RedisS
 
 | Key constant | Value | Used by |
 | --- | --- | --- |
-| `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisCallStateStore`, `RedisOutboundCallQueue`, `RedisChargerLocationStore`, `RedisChargerEventPublisher` |
+| `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisChargerLocationStore`, `RedisChargerEventPublisher` |
 | `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (scoped `IReceiver`), `RedisChargerEventFeed` |
 | `RedisUtils.SubscriptionConnectionMultiplexer` | `medinilla.subscription` | Registered lazily; no current consumer (the delivery reader uses `IReceiver`, which uses the consumer multiplexer) |
 
@@ -66,8 +61,11 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 | `IReceiver` | Scoped |
 | `IInstanceIdentifier` | Singleton |
 | `RedisDeliveryReader` | Scoped |
-| `IChargerIngress` (`RedisChargerIngress`) | Scoped |
+| `IChargerIngress` (`RedisChargerIngress`) | Scoped (wrapped by `SequencingChargerIngress` in hosts) |
+| `IChargerConnections` (`ConnectionRegistry`) | Singleton (wrapped by `SequencingChargerConnections` in hosts) |
+| `IChargerLocationStore` (`RedisChargerLocationStore`) | Singleton (Redis) or Singleton (InProcess) |
 | `BaseOcppRoutingTable` | Scoped (Redis) or Singleton (InProcess) |
+| `CoreMessageDispatcher` | Singleton |
 | `IChargerEventFeed` | Singleton |
 | `IChargerEventPublisher` | Scoped |
 | `ConnectionMultiplexer` (all keys) | Singleton |

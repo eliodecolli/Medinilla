@@ -18,16 +18,8 @@ public sealed class CoreMessageDispatcher(
 
             switch (message)
             {
-                case ChargerReadyMessage ready:
-                {
-                    var router = scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
-                    logger.LogInformation("[ready]: charger {charger}", ready.ChargerId);
-                    await router.DispatchReadyAsync(ready.ChargerId);
-                    break;
-                }
-
-                case IngressMessage ingress:
-                    await DispatchIngressAsync(scope.ServiceProvider, ingress.Envelope);
+                case WorkQueueMessage work:
+                    await DispatchWorkQueueAsync(scope.ServiceProvider, work.Envelope);
                     break;
 
                 default:
@@ -43,9 +35,9 @@ public sealed class CoreMessageDispatcher(
         }
     }
 
-    private async Task DispatchIngressAsync(IServiceProvider scopedProvider, byte[] envelope)
+    private async Task DispatchWorkQueueAsync(IServiceProvider scopedProvider, byte[] envelope)
     {
-        logger.LogInformation("[ingress]: {len} bytes", envelope.Length);
+        logger.LogInformation("[work-queue]: {len} bytes", envelope.Length);
         var request = QueuedMessageRequest.Parser.ParseFrom(envelope);
         var comms = request.Payload;
 

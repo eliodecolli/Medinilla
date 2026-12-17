@@ -8,7 +8,7 @@ sidebar_position: 8
 
 Project: `Medinilla.Gateway` (`src/Core/Medinilla.Gateway`)
 
-Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side.
+Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side. Hosts wrap `IChargerIngress` and `IChargerConnections` with `Medinilla.Sequencing` so calls are sequenced per connection at the gateway.
 
 ## Entry points
 
@@ -69,9 +69,9 @@ Each socket gets a new connection id (a `Guid`). `Consume(WebSocket webSocket, s
 4. Enters the receive loop until the socket closes or the token cancels.
 5. Cancels its token and calls `EndAsync`.
 
-**Register before connect:** the socket is registered in `ConnectionRegistry` before `ConnectAsync` tells Core about the connection. A queued outbound CALL dispatched on connect can therefore be delivered to this socket immediately.
+**Register before connect:** the socket is registered in `ConnectionRegistry` before `ConnectAsync` tells Core about the connection. A queued outbound CALL sent after the connect is processed can therefore be delivered to this socket immediately.
 
-Received messages are forwarded with `await ingress.FrameAsync(session, frame)`. A forwarding error is logged and that frame is dropped; the loop continues. Outbound writes go through `WriteAsync`, which returns `false` when the socket is not open and otherwise serialises text-frame writes under `_sendLock`.
+Received messages are forwarded with `await ingress.FrameAsync(session, frame)`. In hosts this is `SequencingChargerIngress`, which applies the per-connection inbound lane rules before forwarding to the inner ingress. A forwarding error is logged and that frame is dropped; the loop continues. Outbound writes go through `WriteAsync`, which returns `false` when the socket is not open and otherwise serialises text-frame writes under `_sendLock`.
 
 `EndAsync` is idempotent: it removes this connection from the registry and publishes `DisconnectAsync(session)` through the ingress. `DisposeAsync` cancels the token, awaits `EndAsync`, closes an open socket with `NormalClosure` (`Service disposing`), and disposes the socket, send lock and token source.
 
@@ -83,15 +83,17 @@ Received messages are forwarded with `await ingress.FrameAsync(session, frame)`.
 | --- | --- |
 | `Register(chargerId, connectionId, socket)` | Last registration wins: a reconnecting charger replaces its stale socket. |
 | `Remove(chargerId, connectionId)` | Removes the entry only when its stored connection id matches; a stale connection's teardown cannot remove its successor. |
-| `SendAsync(chargerId, connectionId, frame, ct)` | Drops and returns `false` when there is no entry or the stored connection id differs. Otherwise writes to the owning socket and returns its result. Deliveries for another connection id are dropped. |
+| `SendAsync(chargerId, connectionId, frame, ct)` | Drops and returns `false` when there is no entry or the stored connection id differs. Otherwise writes to the owning socket and returns its result. Deliveries for another connection id are dropped. In hosts, `SequencingChargerConnections` wraps this seam and applies the outbound lane rules before calling it. |
 
 ## Registration
 
 ```csharp
 services.AddOcppWebSocketGateway();
+// ... transport registration ...
+services.AddOcppJSequencing();
 // ...
 app.UseWebSockets();
 app.MapOcppWebSocketGateway();
 ```
 
-Register an `IChargerAuthenticator` to replace the allow-all default. The gateway host (`Medinilla.Core.WebApi`) and `Medinilla.Monolith` compose it this way.
+Register an `IChargerAuthenticator` to replace the allow-all default. The gateway host (`Medinilla.Core.WebApi`) and `Medinilla.Monolith` compose it this way. `AddOcppJSequencing()` must run after both `IChargerIngress` and `IChargerConnections` are registered; it decorates both seams and registers the timeout sweeper. See [Sequencing](./sequencing.md).

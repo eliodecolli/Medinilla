@@ -1,7 +1,6 @@
 ﻿using Grpc.Core;
 using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Service;
-using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
@@ -361,7 +360,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
     {
         await router.SubmitCallAsync(clientIdentifier, request);
     }
-    
+
     private async Task SubmitAsync(string clientIdentifier, OcppCallRequest request)
     {
         using var scope = serviceProvider.CreateScope();
