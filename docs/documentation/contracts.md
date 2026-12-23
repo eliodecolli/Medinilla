@@ -18,7 +18,7 @@ enum CommsMessageType {
     OcppResponse     = 1;   // legacy
     ClientDisconnect = 2;
     OcppFrame        = 3;   // CALL, CALLRESULT or CALLERROR
-    ClientConnect    = 4;
+    ClientConnect    = 4;   // unused; accepted from old gateways and ignored by Core
 }
 
 message Comms {
@@ -26,18 +26,18 @@ message Comms {
     string           ClientIdentifier     = 2;
     bytes            Payload              = 3;
     string           ConnectionIdentifier = 4;
-    int64            ConnectedAtUnixMs    = 5;
+    reserved 5;
     string           Protocol             = 6;
 }
 ```
 
 `Comms.Payload` is the raw OCPP-J array as UTF-8 bytes for `OcppFrame`; it has no proto schema.
 `Comms.ConnectionIdentifier` is the WebApi socket's Guid, always set on charger envelopes and
-delivery; WebApi drops a delivery whose value is not its own socket's. `ConnectedAtUnixMs` is fixed
-for the life of the socket. `Protocol` carries the negotiated subprotocol; `CoreMessageDispatcher`
-treats an empty value as `ocpp2.0.1`. `OcppRequest`, `OcppResponse` and `ClientDisconnect` keep
-their existing numbers and meaning. New code uses `OcppFrame` and `ClientConnect`; the legacy
-values stay until the old hosts are retired.
+delivery; WebApi drops a delivery whose value is not its own socket's. Field 5 is reserved.
+`Protocol` carries the negotiated subprotocol; `CoreMessageDispatcher` treats an empty value as
+`ocpp2.0.1`. `OcppRequest`, `OcppResponse` and `ClientDisconnect` keep their existing numbers and
+meaning. New code uses `OcppFrame`; `ClientConnect` is unused (the gateway no longer sends it and
+Core ignores it from old gateways), and the legacy values stay until the old hosts are retired.
 
 ## `comms/QueuedMessage.proto`
 
@@ -67,39 +67,47 @@ message QueuedMessageResponse {
 The work queue was renamed from the old ingress name; the list name `medinilla.core.request` is
 unchanged. Outbound CSMS calls do not travel on the work queue: `SubmitCallAsync` sends them
 directly through `IChargerTransport` to the delivery list. Queued outbound calls are held per
-connection in gateway memory by `Medinilla.Sequencing`.
+socket in gateway memory by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
 
 ## Sequencing flow
 
-- Per-connection sequencing lives at the gateway in `Medinilla.Sequencing`. `AddOcppJSequencing()`
-  decorates `IChargerIngress` and `IChargerConnections` and keeps one in-memory lane per direction
-  per `(chargerId, connectionId)`: one CALL in flight in each direction, FIFOs with hand-over in
-  the same locked step, and no distributed state. Extra inbound CALLs queue up to
-  `InboundQueueLimit`; when the inbound queue is full the gateway writes an OCPP `CALLERROR`
-  (`GenericError`, `"Inbound queue full."`) straight to the socket and drops the frame. Outbound
-  CALLs from Core queue without a length limit.
-- The gateway sequencer matches inbound CALLRESULT/CALLERROR replies to the in-flight outbound id
-  and outbound replies to the in-flight inbound id. Replies that do not match are logged and
-  dropped. A hosted sweeper clears lanes older than `CallTimeout`; an outbound timeout forwards a
-  synthetic `[4,id,"GenericError","Timed out",{}]` to Core, and a disconnect forwards the same
-  error with `"Error contacting charging station"` for the in-flight and queued outbound CALLs,
-  then drops queued inbound CALLs and forwards the disconnect.
-- Core handles traffic statelessly through the keyed `IOcppCallRouter` with four methods:
-  `HandleFrameAsync`, `HandleConnectAsync`, `HandleDisconnectAsync`, `SubmitCallAsync`. On a CALL
-  frame the router observes the charger location before handling the request. Replies, including
-  the synthetic CALLERRORs, never touch the location store.
-- `SubmitCallAsync` checks the location store (`ChargerNotConnectedException` when absent), opens
+- Per-socket sequencing lives at the gateway in `Medinilla.Sequencing`. `AddOcppJSequencing()`
+  registers a transient `IOcppMessageQueue` (`OcppJMessageQueue`), and each `ChargerSocket` owns one
+  queue during its lifetime: charger frames go through `FromCharger`, deliveries from Core through
+  `FromCore`, a timer calls `Sweep`, and `Close` runs before the disconnect is sent to Core. The
+  queue returns `OcppQueueActions` (`ToCore` frames to send through the ingress, `ToCharger` frames
+  to write to the socket); it performs no I/O. Each queue keeps one in-memory lane per direction:
+  one CALL in flight in each direction and FIFOs with hand-over in the same locked step, with no
+  distributed state. Extra inbound CALLs queue up to `InboundQueueLimit`; when full the queue
+  returns an OCPP `CALLERROR` (`GenericError`, `"Inbound queue full."`) in `ToCharger` for the
+  socket to write and drops the frame. Outbound CALLs from Core queue without a length limit.
+- The queue matches inbound CALLRESULT/CALLERROR replies to the in-flight outbound id and
+  outbound replies to the in-flight inbound id. Replies that do not match are logged and dropped.
+  A timed-out inbound lane hands over the next buffered inbound CALL to Core. A timed-out outbound
+  lane returns a synthetic `[4,id,"GenericError","Timed out",{}]` in `ToCore` and the next buffered
+  outbound CALL in `ToCharger`. `Close` returns `[4,id,"GenericError","Error contacting charging
+  station",{}]` in `ToCore` for the in-flight and queued outbound CALLs and drops the in-flight
+  and queued inbound CALLs.
+- Core handles traffic statelessly through the keyed `IOcppCallRouter` with three methods:
+  `HandleFrameAsync`, `HandleDisconnectAsync`, `SubmitCallAsync`. On a CALL frame the router
+  validates, executes the action and sends the reply using the route table, falling back to the
+  frame's routing key and connection id. Replies, including the synthetic CALLERRORs, never write
+  the route table. `HandleDisconnectAsync` marks the charger offline only when the route is gone or
+  still belongs to the disconnecting connection.
+- `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent), opens
   the command audit row, adds the routing-table entry, and sends the CALL through
   `IChargerTransport`. A failure records `"Error contacting charging station"`, removes the
   routing entry and rethrows. The routing table maps `messageId → action` with a 1-hour TTL
   (`OcppSequencing.RoutingEntryTtl`) and is cleaned on reply or failure.
-- Replies use the location store's current connection for the charger. Only when the location store
-  has no entry do inbound replies fall back to the frame's routing key and connection id.
+- The gateway owns the route key `medinilla.ocpp.route.{chargerId}` (`routingKey|connectionId`,
+  90-second TTL, refreshed every 30 seconds) and Core only reads it. Replies use the route table's
+  current route for the charger; only when the table has no entry do replies to inbound CALLs fall
+  back to the frame's routing key and connection id.
 
 ## Field notes
 
 - `ClientIdentifier` appears on both the envelope and the inner `Comms`. The envelope copy is the routing key; consumers read that one.
-- `RoutingKey` exists only on `QueuedMessageRequest`. It tells the CSMS where the reply may go; the location store takes precedence and `RoutingKey` is only a fallback.
+- `RoutingKey` exists only on `QueuedMessageRequest`. It tells the CSMS where the reply may go; the route table takes precedence and `RoutingKey` is only a fallback.
 - There is no correlation-id or lane field on the envelope. OCPP frames correlate by the OCPP message ID inside `Comms.Payload` and the connection id on `Comms`; the outbound routing table maps the message id to its command action.
 
 ## Wire compatibility
@@ -107,8 +115,9 @@ connection in gateway memory by `Medinilla.Sequencing`.
 `QueuedMessageRequest` and `QueuedMessageResponse` are not interchangeable. Field 2 is a `string` in one and a `Comms` in the other; both are wire type 2 (length-delimited), so the wire gives no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for example invalid UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type matching the queue.
 
 `OcppFrame`, `ClientConnect` and the extra `Comms` fields are additive and safe for old readers,
-but old workers only understand the legacy types. A cut-over needs a coordinated migration and
-reconnect that is not implemented here.
+and the removed field 5 is reserved so old payloads still parse, but old workers only understand
+the legacy types. A cut-over needs a coordinated migration and reconnect that is not implemented
+here.
 
 The work queue is consumed with a destructive `BLPOP`, so a raw frame popped but not yet handled is
 unrecoverable. Delivery is at-most-once: delivery items are popped with `BLPOP` before the socket

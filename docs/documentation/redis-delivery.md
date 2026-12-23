@@ -8,7 +8,7 @@ sidebar_position: 7
 
 Project: `Medinilla.Transport.Redis` (`Gateway/`)
 
-One worker per gateway host instance. Each instance consumes only its own delivery channel (`IInstanceIdentifier.RoutingKey`, `medinilla.ws.{instanceId}.response`) and forwards each parsed frame to `IChargerConnections` (the gateway's `ConnectionRegistry`, wrapped by `SequencingChargerConnections` in hosts), which matches the charger and connection id before writing to a socket. Outbound CALLs pass through the sequencing outbound lane before reaching the socket.
+One worker per gateway host instance. Each instance consumes only its own delivery channel (`IInstanceIdentifier.RoutingKey`, `medinilla.ws.{instanceId}.response`) and forwards each parsed frame to `IChargerConnections` (the gateway's `ConnectionRegistry`), which matches the charger and connection id and calls `ChargerSocket.WriteAsync`. The socket's per-socket `IOcppMessageQueue.FromCore` applies the outbound sequencing rules and returns the frames the socket writes.
 
 ## `RedisDeliveryReader`
 
@@ -60,7 +60,7 @@ The worker logs its `instance.RoutingKey`, creates one scope, resolves `RedisDel
 
 ## Lifecycle and registration
 
-`ForGateway()` registers `IInstanceIdentifier`, `RedisChargerIngress` and `RedisDeliveryReader`; it does not start background work. The host opts in:
+`ForGateway()` registers `IInstanceIdentifier`, `RedisChargerIngress`, `RedisDeliveryReader`, the Redis `IChargerRouteTable` (`RedisChargerRouteTable`), and the hosted `GatewayRouteKeeper` route refresher. The delivery worker is opt-in:
 
 ```csharp
 services.AddRedisTransport(o =>
@@ -72,7 +72,7 @@ services.AddRedisDeliveryWorker();
 services.AddOcppJSequencing();
 ```
 
-Requires an `IChargerConnections` implementation, provided by `AddOcppWebSocketGateway()`. `AddOcppJSequencing()` runs after the gateway and transport and wraps both seams.
+Requires an `IChargerConnections` implementation, provided by `AddOcppWebSocketGateway()`. `AddOcppJSequencing()` registers the transient `IOcppMessageQueue` each `ChargerSocket` resolves; without it the socket cannot be resolved.
 
 ## Not used by the CSMS
 

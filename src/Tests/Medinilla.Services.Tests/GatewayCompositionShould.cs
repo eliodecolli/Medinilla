@@ -1,9 +1,12 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Gateway;
 using Medinilla.Services.Gateway;
 using Medinilla.Services.Tests.Integration;
+using Medinilla.Transport.Redis.Gateway;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Medinilla.Services.Tests;
 
@@ -27,8 +30,16 @@ public class GatewayCompositionShould
 
         services.AssertSingle<IChargerIngress>();
         services.AssertSingle<IChargerConnections>();
+        services.AssertSingle<IChargerRouteTable>();
         services.AssertSingle<IChargerAuthenticator>();
-        services.AssertHostedServices("RedisDeliveryWorker", "SequencingTimeoutSweeper");
+        services.AssertSingle<IOcppMessageQueue>();
+        Assert.Equal(2, services.Count(d => d.ServiceType == typeof(IHostedService)));
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(IHostedService) &&
+            d.ImplementationType == typeof(RedisDeliveryWorker));
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(GatewayRouteKeeper) &&
+            d.Lifetime == ServiceLifetime.Singleton);
     }
 
     [Fact]
@@ -46,7 +57,9 @@ public class GatewayCompositionShould
         using var provider = services.BuildProvider();
         using var scope = provider.CreateScope();
 
-        CompositionTestHelpers.AssertSequencingDecorators(provider);
+        CompositionTestHelpers.AssertSequencingRegistered(provider);
         scope.ServiceProvider.GetRequiredService<IChargerAuthenticator>();
+        scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
+        scope.ServiceProvider.GetRequiredService<GatewayRouteKeeper>();
     }
 }

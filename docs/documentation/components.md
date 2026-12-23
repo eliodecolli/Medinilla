@@ -12,12 +12,12 @@ Libraries live under `src/Core/`, thin hosts under `src/Services/`, and tests un
 
 | Component (`src/Core/...`) | What it is | Public entry points |
 | --- | --- | --- |
-| `Medinilla.Core.Abstractions` | Kernel: ports (`IOcppCallRouter`, `OcppProtocols`, `Sequencing/*` location store, routing table, transport and constants, `Transport/IChargerIngress`, `IChargerConnections`, `ChargerSession`, `Events/IChargerEventPublisher`, `IChargerEventFeed`), OCPP-J framing (`WAMP/`, `Tokenizer/`, parser/writer, `OcppPayloadSerializer`), event protos (`Protos/events`) | `AddOcppJson()` |
+| `Medinilla.Core.Abstractions` | Kernel: ports (`IOcppCallRouter`, `OcppProtocols`, `Sequencing/*` route table, routing table, transport and constants, `Transport/IChargerIngress`, `IChargerConnections`, `IOcppMessageQueue`/`OcppQueueActions`, `ChargerSession`, `Events/IChargerEventPublisher`, `IChargerEventFeed`), OCPP-J framing (`WAMP/`, `Tokenizer/`, parser/writer, `OcppPayloadSerializer`), event protos (`Protos/events`) | `AddOcppJson()` |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 business logic. Actions in `Actions/`, commands in `Commands/`, stateless call router in `v1/`, data access in `DataAccess/`, DTOs in `DataTypes/`, EF migrations in `DataAccess/Migrations` | `AddOcpp201(o => o.ConnectionString = …)` |
-| `Medinilla.Gateway` | WebSocket gateway: `ChargerSocket`, `ConnectionRegistry : IChargerConnections`, minimal-API endpoint `/ws/{clientIdentifier}`, `GatewayOptions.Protocols`, `IChargerAuthenticator` (allow-all default) | `AddOcppWebSocketGateway(o?)`, `MapOcppWebSocketGateway()` |
-| `Medinilla.Sequencing` | Per-connection OCPP-J call sequencing at the gateway. Decorates `IChargerIngress` (`SequencingChargerIngress`) and `IChargerConnections` (`SequencingChargerConnections`) with one shared `ConnectionSequencer` holding in-memory inbound and outbound lanes, FIFOs, hand-over, queue limits and timeouts; hosted `SequencingTimeoutSweeper` clears timed-out lanes and sends synthetic CALLERRORs | `AddOcppJSequencing(o?)` |
-| `Medinilla.Transport.Redis` | Redis transport. `RedisTransportOptions { Uri, WorkQueue, Events { Stream, PayloadField, ConsumerGroup, ConsumerName } }`. Roles: `Gateway/` (`RedisChargerIngress`, `InstanceIdentifier`, `RedisDeliveryReader` + worker), `Core/` (`CoreMessageDispatcher`, `RedisCoreMessageSource`, `ChargerTransport`, `RedisRoutingTable`, `RedisChargerLocationStore`, work-queue worker), `Events/` (`RedisChargerEventPublisher`, `RedisChargerEventFeed`). `Messaging/` holds the old RealTime primitives (their namespace is still `Medinilla.RealTime`). Wire protos in `Protos/comms` (C# namespace `Medinilla.Transport.Redis.Comms`) | `AddRedisTransport(o).ForGateway()/.ForCore()/.ForEventPublisher()/.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
-| `Medinilla.Transport.InProcess` | One process, one replica, in-memory state, no Redis. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly; `InProcessChargerTransport` sends through `IChargerConnections`; `InMemoryChargerLocationStore` and `InMemoryRoutingTable` keep state in memory; no work queue. | `AddInProcessTransport()` |
+| `Medinilla.Gateway` | WebSocket gateway: `ChargerSocket` (owns one `IOcppMessageQueue` and does all socket I/O), `ConnectionRegistry : IChargerConnections`, minimal-API endpoint `/ws/{clientIdentifier}`, `GatewayOptions.Protocols`, `IChargerAuthenticator` (allow-all default) | `AddOcppWebSocketGateway(o?)`, `MapOcppWebSocketGateway()` |
+| `Medinilla.Sequencing` | Per-socket OCPP-J call sequencing at the gateway. `OcppJMessageQueue : IOcppMessageQueue` holds in-memory inbound and outbound lanes per socket with FIFOs, hand-over, inbound queue limit and timeouts; it returns `OcppQueueActions` (frames for Core, frames for the charger) and performs no I/O. `ChargerSocket` drives it, including the sweep timer. Registers a transient `IOcppMessageQueue` | `AddOcppJSequencing(o?)` |
+| `Medinilla.Transport.Redis` | Redis transport. `RedisTransportOptions { Uri, WorkQueue, Events { Stream, PayloadField, ConsumerGroup, ConsumerName } }`. Roles: `Gateway/` (`RedisChargerIngress`, `GatewayRouteKeeper`, `InstanceIdentifier`, `RedisDeliveryReader` + worker), `Core/` (`CoreMessageDispatcher`, `RedisCoreMessageSource`, `ChargerTransport`, `RedisRoutingTable`, `RedisChargerRouteTable`, work-queue worker), `Events/` (`RedisChargerEventPublisher`, `RedisChargerEventFeed`). `Messaging/` holds the old RealTime primitives (their namespace is still `Medinilla.RealTime`). Wire protos in `Protos/comms` (C# namespace `Medinilla.Transport.Redis.Comms`) | `AddRedisTransport(o).ForGateway()/.ForCore()/.ForEventPublisher()/.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
+| `Medinilla.Transport.InProcess` | One process, one replica, in-memory state, no Redis. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly; `InProcessChargerTransport` sends through `IChargerConnections`; `InMemoryChargerRouteTable` and `InMemoryRoutingTable` keep state in memory; no work queue. | `AddInProcessTransport()` |
 | `Medinilla.Transport.Webhooks` | Webhook delivery: `WebhookDeliveryProcessor`, dispatcher, signer, subscriptions; reads `IChargerEventFeed`, knows nothing about Redis | `AddWebhooks(o => …)`, `AddWebhookDeliveryWorker()` |
 | `Medinilla.Adapters.Grpc` | gRPC services `MedinillaGrpc` and `MedinillaQueryGrpc` (in `Services/`) and the gRPC-to-OCPP/query mappings (`Mapping/ocpp`, `Mapping/query`) | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
 | `Medinilla.Adapters.Grpc.Contracts` | gRPC protos; C# namespaces `Medinilla.Adapters.Grpc.Contracts[.Service/.Query]` | none |
@@ -51,16 +51,16 @@ Hosts              ◄── whatever they compose
 
 ## Background work
 
-Components usually register their services through `Add…()` and export an opt-in `Add…Worker()` extension; only the host calls it. This keeps registration side-effect free so a loop a host did not ask for can never pop messages, and lets each host decide concurrency, timing, and which replica runs a worker. `AddOcppJSequencing()` is the exception: it also registers the `SequencingTimeoutSweeper` hosted service, which only touches in-memory per-connection state inside the gateway process.
+Components usually register their services through `Add…()` and export an opt-in `Add…Worker()` extension; only the host calls it. This keeps registration side-effect free so a loop a host did not ask for can never pop messages, and lets each host decide concurrency, timing, and which replica runs a worker. `AddOcppJSequencing()` registers only the transient `IOcppMessageQueue`; each `ChargerSocket` runs its own sweep timer against its queue.
 
 | Worker entry point | Component | Unit of work it drives |
 | --- | --- | --- |
-| `AddOcppJSequencing()` (registers `SequencingTimeoutSweeper`) | `Sequencing` | `ConnectionSequencer.SweepAsync` every `Ocpp:Sequencing:SweepInterval` |
+| `ForGateway()` (registers `GatewayRouteKeeper` as hosted service) | `Transport.Redis` | `GatewayRouteKeeper.RefreshTrackedRoutesAsync` every `OcppSequencing.RouteRefreshInterval` (30 seconds) |
 | `AddRedisWorkQueueWorker()` | `Transport.Redis` | `ICoreMessageSource.ReceiveAsync` → `CoreMessageDispatcher.DispatchAsync` |
 | `AddRedisDeliveryWorker()` | `Transport.Redis` | `RedisDeliveryReader.ReadOnceAsync` → `IChargerConnections.SendAsync` |
 | `AddWebhookDeliveryWorker()` | `Transport.Webhooks` | `IChargerEventFeed.ReadAsync` → `WebhookDeliveryProcessor.ProcessAsync` |
 
-The in-process transport starts no worker. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly; in the monolith `AddOcppJSequencing()` adds the timeout sweeper.
+The in-process transport starts no worker. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly; in the monolith each `ChargerSocket` owns its queue and sweep timer.
 
 Endpoints are different: they are driven by incoming traffic, so the component owns them through `Map…()`.
 
@@ -135,9 +135,9 @@ public static void Configure(IServiceCollection services, IConfiguration configu
 
 ## InProcess or Redis
 
-Use `Medinilla.Transport.InProcess` for one replica running in a single process with all state in memory and no Redis (the monolith). Use `Medinilla.Transport.Redis` when there are several replicas or separate hosts, so location, routing and events live on Redis. In both cases `AddOcppJSequencing()` wraps the gateway seams and keeps per-connection sequencing lanes in memory.
+Use `Medinilla.Transport.InProcess` for one replica running in a single process with all state in memory and no Redis (the monolith). Use `Medinilla.Transport.Redis` when there are several replicas or separate hosts, so charger routes, routing and events live on Redis. In both cases `AddOcppJSequencing()` registers the transient `IOcppMessageQueue`, and each `ChargerSocket` owns one queue and keeps its sequencing lanes in memory.
 
-The in-process transport has no work queue and no work-queue worker. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly and `InProcessChargerTransport` calls `IChargerConnections` directly. `InMemoryChargerLocationStore` and `InMemoryRoutingTable` hold location and routing entries in memory; routing entries expire after `OcppSequencing.RoutingEntryTtl` (1 hour). `AddOcppJSequencing()` still adds the timeout sweeper for the per-connection lanes.
+The in-process transport has no work queue and no work-queue worker. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly and `InProcessChargerTransport` calls `IChargerConnections` directly. `InMemoryChargerRouteTable` and `InMemoryRoutingTable` hold route and routing entries in memory; routing entries expire after `OcppSequencing.RoutingEntryTtl` (1 hour). Each socket's queue has its own sweep timer started by `ChargerSocket`.
 
 ## Composition tests
 

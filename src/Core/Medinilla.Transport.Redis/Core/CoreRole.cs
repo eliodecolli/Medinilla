@@ -1,6 +1,7 @@
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.RealTime.Redis;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
 
 namespace Medinilla.Transport.Redis.Core;
@@ -14,7 +15,7 @@ internal static class CoreRole
         services.AddSingleton<ICoreMessageSource>(sp =>
             ActivatorUtilities.CreateInstance<RedisCoreMessageSource>(sp));
 
-        services.AddSingleton<IChargerLocationStore>(sp => new RedisChargerLocationStore(
+        services.TryAddSingleton<IChargerRouteTable>(sp => new RedisChargerRouteTable(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux)));
 
         services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();

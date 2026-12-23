@@ -12,7 +12,7 @@ public static class InProcessTransportExtensions
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
 
-        services.AddSingleton<IChargerLocationStore, InMemoryChargerLocationStore>();
+        services.AddSingleton<IChargerRouteTable, InMemoryChargerRouteTable>();
         services.AddSingleton<InMemoryRoutingTableStore>();
         services.AddSingleton(sp => new InMemoryRoutingTable(sp.GetRequiredService<InMemoryRoutingTableStore>()));
         services.AddSingleton<BaseOcppRoutingTable>(sp => sp.GetRequiredService<InMemoryRoutingTable>());

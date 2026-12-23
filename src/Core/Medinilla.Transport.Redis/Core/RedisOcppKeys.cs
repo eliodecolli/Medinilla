@@ -2,5 +2,5 @@ namespace Medinilla.Transport.Redis.Core;
 
 internal static class RedisOcppKeys
 {
-    public static string Location(string chargerId) => $"medinilla.ocpp.location.{chargerId}";
+    public static string Route(string chargerId) => $"medinilla.ocpp.route.{chargerId}";
 }

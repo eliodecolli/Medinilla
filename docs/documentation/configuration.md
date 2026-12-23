@@ -86,11 +86,11 @@ public sealed class Ocpp201Options
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `InboundQueueLimit` | 3 | Max queued inbound CALLs per connection, not counting the one in flight. When full, the gateway writes `CALLERROR` (`GenericError`, `"Inbound queue full."`) to the socket. |
-| `CallTimeout` | 90 seconds (`00:01:30`) | How long an inbound or outbound lane may stay busy before the sweeper clears it. |
-| `SweepInterval` | 5 seconds (`00:00:05`) | How often the sweeper checks for timed-out lanes. |
+| `InboundQueueLimit` | 3 | Max queued inbound CALLs per socket, not counting the one in flight. When full, the socket's queue returns `CALLERROR` (`GenericError`, `"Inbound queue full."`) for the socket to write. |
+| `CallTimeout` | 90 seconds (`00:01:30`) | How long an inbound or outbound lane may stay busy before `Sweep` clears it. |
+| `SweepInterval` | 5 seconds (`00:00:05`) | How often each socket's sweep timer calls `Sweep`. |
 
-The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla.Core.Abstractions/Sequencing/SequencingTypes.cs`): `LocationTtl` (5 minutes), `LocationRefreshInterval` (60 seconds) and `RoutingEntryTtl` (1 hour).
+The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla.Core.Abstractions/Sequencing/SequencingTypes.cs`): `RoutingEntryTtl` (1 hour), `RouteTtl` (90 seconds) and `RouteRefreshInterval` (30 seconds).
 
 ## Webhooks host (`Medinilla.Webhooks.Service`)
 
@@ -142,7 +142,7 @@ services.AddRedisDeliveryWorker();
 services.AddOcppJSequencing();
 ```
 
-`AddOcppJSequencing()` runs after the gateway and transport so both `IChargerIngress` and `IChargerConnections` are registered; it wraps them and adds the timeout sweeper. `Program.cs` also calls `app.UseWebSockets()` and `app.MapOcppWebSocketGateway()`.
+`AddOcppJSequencing()` registers the transient `IOcppMessageQueue` (`OcppJMessageQueue`) used by `ChargerSocket` and binds `Ocpp:Sequencing`; a gateway host without it fails at startup because `ChargerSocket` cannot be resolved. `Program.cs` also calls `app.UseWebSockets()` and `app.MapOcppWebSocketGateway()`.
 
 ## DI — Core host
 
@@ -167,7 +167,7 @@ services.AddRedisWorkQueueWorker();
 
 `src/Services/Medinilla.Webhooks.Service/HostComposition.cs` registers `AddWebhooks(...)`, `AddRedisTransport(...).ForEventConsumer()`, and `AddWebhookDeliveryWorker()`.
 
-`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddOcpp201(...)`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and `AddOcppJSequencing()` adds the timeout sweeper around the gateway seams.
+`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddOcpp201(...)`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
 
 ## Extension methods
 
@@ -182,13 +182,13 @@ services.AddRedisWorkQueueWorker();
 | `Medinilla.Transport.Webhooks` | `AddWebhooks(Action<WebhookOptions>)`, `AddWebhookDeliveryWorker()` |
 | `Medinilla.Adapters.Grpc` | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
 
-Add-role methods only register services; they never start background work. `AddOcppJSequencing()` is the exception: it also registers the timeout sweeper hosted service. See [Components](./components.md).
+Add-role methods register services and do not start background work themselves. `ForGateway()` registers the `GatewayRouteKeeper` hosted service (started by host startup), and each `ChargerSocket` runs its queue sweep timer. `AddOcppJSequencing()` registers only the transient `IOcppMessageQueue`. See [Components](./components.md).
 
 ## Scaling
 
 | Change | Effect |
 | --- | --- |
-| Add a WebApi replica | New instance ID and delivery channel, no config change; each replica runs its own delivery worker and sequences its own sockets in memory |
-| Add a Core.Service replica | Competes for the work queue; each message goes to one consumer; Redis location and routing state is shared |
-| Restart a WebApi replica | New instance ID and delivery channel; its in-memory sequencing state is lost with its sockets; stale charger location entries expire after 5 minutes and routing entries after 1 hour |
+| Add a WebApi replica | New instance ID and delivery channel, no config change; each replica runs its own delivery worker, owns the routes for its sockets, and keeps one sequencing queue per socket in memory |
+| Add a Core.Service replica | Competes for the work queue; each message goes to one consumer; Redis route and routing state is shared |
+| Restart a WebApi replica | New instance ID and delivery channel; its in-memory per-socket queues and route keeper state are lost with its sockets; stale charger route entries expire after 90 seconds and routing entries after 1 hour |
 | Scale the Monolith | It is single-replica with in-memory state; use the Redis transport for more than one replica |

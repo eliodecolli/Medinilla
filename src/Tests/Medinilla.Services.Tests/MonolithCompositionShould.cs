@@ -35,16 +35,15 @@ public class MonolithCompositionShould
         services.AssertSingle<IChargerIngress>();
         services.AssertSingle<IChargerConnections>();
         services.AssertSingle<IChargerAuthenticator>();
+        services.AssertSingle<IOcppMessageQueue>();
         services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp201);
         services.AssertNoUnkeyed<IOcppCallRouter>();
         services.AssertSingle<IChargerTransport>();
-        services.AssertSingle<IChargerLocationStore>();
+        services.AssertSingle<IChargerRouteTable>();
         services.AssertSingle<BaseOcppRoutingTable>();
         services.AssertSingle<IChargerEventPublisher>();
         services.AssertSingle<IChargerEventFeed>();
-        services.AssertHostedServices(
-            "SequencingTimeoutSweeper",
-            "WebhookDeliveryWorker");
+        services.AssertHostedServices("WebhookDeliveryWorker");
 
         var redisAssembly = typeof(RedisTransportOptions).Assembly;
         Assert.DoesNotContain(services, d =>
@@ -61,11 +60,11 @@ public class MonolithCompositionShould
         using var provider = services.BuildProvider();
         using var scope = provider.CreateScope();
 
-        CompositionTestHelpers.AssertSequencingDecorators(provider);
+        CompositionTestHelpers.AssertSequencingRegistered(provider);
         scope.ServiceProvider.GetRequiredService<IChargerAuthenticator>();
         scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
         scope.ServiceProvider.GetRequiredService<IChargerTransport>();
-        scope.ServiceProvider.GetRequiredService<IChargerLocationStore>();
+        scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
         scope.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>();
         scope.ServiceProvider.GetRequiredService<IChargerEventPublisher>();
         scope.ServiceProvider.GetRequiredService<IChargerEventFeed>();

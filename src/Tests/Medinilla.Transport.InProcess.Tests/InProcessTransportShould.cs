@@ -12,9 +12,8 @@ public class InProcessTransportShould
     private const string CHARGER = "CHARGER-A";
     private const string CONNECTION = "conn-1";
     private const string PROTOCOL = OcppProtocols.Ocpp201;
-    private const long CONNECTED_AT = 1_730_000_000_000L;
 
-    private static readonly ChargerSession Session = new(CHARGER, CONNECTION, PROTOCOL, CONNECTED_AT);
+    private static readonly ChargerSession Session = new(CHARGER, CONNECTION, PROTOCOL);
 
     private static (ServiceProvider Provider, FakeCallRouter Router, FakeConnections Connections) BuildServices()
     {
@@ -29,18 +28,17 @@ public class InProcessTransportShould
     }
 
     [Fact]
-    public async Task ConnectCallsHandleConnectWithTheInProcessRoutingKey()
+    public async Task ConnectRegistersTheInProcessRouteWithoutCallingTheRouter()
     {
         var (provider, router, _) = BuildServices();
         await using var _provider = provider;
 
         await provider.GetRequiredService<IChargerIngress>().ConnectAsync(Session);
 
-        var connected = Assert.Single(router.Connects);
-        Assert.Equal(CHARGER, connected.ChargerId);
-        Assert.Equal(InProcessTransport.RoutingKey, connected.Connection.RoutingKey);
-        Assert.Equal(CONNECTION, connected.Connection.ConnectionId);
-        Assert.Equal(CONNECTED_AT, connected.Connection.ConnectedAtUnixMs);
+        var route = await provider.GetRequiredService<IChargerRouteTable>().GetAsync(CHARGER);
+        Assert.Equal(new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION), route);
+        Assert.Empty(router.Frames);
+        Assert.Empty(router.Disconnects);
     }
 
     [Fact]
@@ -56,18 +54,26 @@ public class InProcessTransportShould
         Assert.Equal(CHARGER, ingressFrame.ChargerId);
         Assert.Equal(CONNECTION, ingressFrame.ConnectionId);
         Assert.Equal(InProcessTransport.RoutingKey, ingressFrame.RoutingKey);
-        Assert.Equal(CONNECTED_AT, ingressFrame.ConnectedAtUnixMs);
         Assert.Equal(frame, ingressFrame.Payload);
     }
 
     [Fact]
-    public async Task DisconnectCallsHandleDisconnect()
+    public async Task DisconnectUnregistersTheRouteThenCallsHandleDisconnect()
     {
         var (provider, router, _) = BuildServices();
         await using var _provider = provider;
+        var table = provider.GetRequiredService<IChargerRouteTable>();
+        var ingress = provider.GetRequiredService<IChargerIngress>();
+        await ingress.ConnectAsync(Session);
+        Assert.NotNull(await table.GetAsync(CHARGER));
 
-        await provider.GetRequiredService<IChargerIngress>().DisconnectAsync(Session);
+        ChargerRoute? routeAtDisconnect = null;
+        router.OnDisconnect = async (charger, _) => routeAtDisconnect = await table.GetAsync(charger);
 
+        await ingress.DisconnectAsync(Session);
+
+        Assert.Null(routeAtDisconnect);
+        Assert.Null(await table.GetAsync(CHARGER));
         var disconnected = Assert.Single(router.Disconnects);
         Assert.Equal(CHARGER, disconnected.ChargerId);
         Assert.Equal(CONNECTION, disconnected.ConnectionId);
@@ -79,7 +85,7 @@ public class InProcessTransportShould
         var (provider, _, connections) = BuildServices();
         await using var _provider = provider;
         var frame = new byte[] { 5, 6, 7, 8 };
-        var to = new ChargerConnection(InProcessTransport.RoutingKey, CONNECTION, CONNECTED_AT);
+        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION);
 
         await provider.GetRequiredService<IChargerTransport>().SendAsync(CHARGER, to, frame);
 
@@ -95,7 +101,7 @@ public class InProcessTransportShould
         var (provider, _, connections) = BuildServices();
         await using var _provider = provider;
         connections.Result = false;
-        var to = new ChargerConnection(InProcessTransport.RoutingKey, CONNECTION, CONNECTED_AT);
+        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION);
 
         await provider.GetRequiredService<IChargerTransport>().SendAsync(CHARGER, to, [1]);
     }
@@ -121,9 +127,11 @@ public class InProcessTransportShould
         using var first = provider.CreateScope();
         using var second = provider.CreateScope();
 
+        Assert.IsType<InMemoryChargerRouteTable>(
+            first.ServiceProvider.GetRequiredService<IChargerRouteTable>());
         Assert.Same(
-            first.ServiceProvider.GetRequiredService<IChargerLocationStore>(),
-            second.ServiceProvider.GetRequiredService<IChargerLocationStore>());
+            first.ServiceProvider.GetRequiredService<IChargerRouteTable>(),
+            second.ServiceProvider.GetRequiredService<IChargerRouteTable>());
         Assert.IsType<InMemoryRoutingTable>(
             first.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>());
         Assert.Same(

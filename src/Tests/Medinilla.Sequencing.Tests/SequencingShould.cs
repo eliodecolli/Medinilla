@@ -1,360 +1,322 @@
 using Medinilla.Core.Abstractions.Transport;
+using System.Text;
 using System.Threading.Channels;
 
 namespace Medinilla.Sequencing.Tests;
 
 public class SequencingShould
 {
-    private static byte[] Call(string id, string action = "Action") => TestFrames.Call(id, action);
-    private static byte[] Result(string id) => TestFrames.Result(id);
-    private static byte[] Error(string id) => TestFrames.Error(id);
-    private static string CallText(string id) => TestFrames.CallText(id);
-    private static string ResultText(string id) => TestFrames.ResultText(id);
-    private static string ErrorText(string id) => TestFrames.ErrorText(id);
-    private static ChargerSession Session(string chargerId = "charger-1", string connectionId = "conn-1")
-        => SequencerHarness.Session(chargerId, connectionId);
+    private static OcppJMessageQueue CreateQueue(
+        OcppJSequencingOptions? options = null,
+        FakeTimeProvider? time = null)
+        => new(options ?? new OcppJSequencingOptions(), time ?? new FakeTimeProvider());
 
-    [Fact]
-    public async Task Hold_second_inbound_call_until_core_reply_is_sent_then_forward_in_order()
+    private static void AssertNone(OcppQueueActions actions)
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        Assert.Empty(actions.ToCore);
+        Assert.Empty(actions.ToCharger);
+    }
 
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
-        await harness.Sequencer.FrameAsync(session, Call("in2"));
-
-        var replyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        harness.Connections.OnSendAsync = async (_, _, frame) =>
-        {
-            if (TestFrames.MessageType(frame) == 3 && TestFrames.MessageId(frame) == "in1")
-            {
-                replyEntered.TrySetResult();
-                await releaseReply.Task;
-            }
-
-            return true;
-        };
-
-        var replyTask = harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Result("in1"));
-        await replyEntered.Task;
-
-        Assert.Equal(new[] { CallText("in1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-
-        releaseReply.SetResult();
-        Assert.True(await replyTask);
-        Assert.Equal(
-            new[] { CallText("in1"), CallText("in2") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-
-        harness.Connections.OnSendAsync = null;
-
-        await harness.Sequencer.FrameAsync(session, Call("in3"));
-        await harness.Sequencer.FrameAsync(session, Call("in4"));
-
-        await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Result("in2"));
-        Assert.Equal(
-            new[] { CallText("in1"), CallText("in2"), CallText("in3") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-
-        await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Result("in3"));
-        Assert.Equal(
-            new[] { CallText("in1"), CallText("in2"), CallText("in3"), CallText("in4") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+    private static void AssertFrames(OcppQueueActions actions, string[] toCore, string[] toCharger)
+    {
+        Assert.Equal(toCore, actions.ToCore.Select(TestFrames.Text).ToArray());
+        Assert.Equal(toCharger, actions.ToCharger.Select(TestFrames.Text).ToArray());
     }
 
     [Fact]
-    public async Task Write_generic_error_to_socket_when_inbound_queue_is_full()
+    public void Hold_inbound_calls_until_core_reply_then_hand_over_in_order()
     {
-        var harness = new SequencerHarness(new OcppJSequencingOptions { InboundQueueLimit = 2 });
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var queue = CreateQueue(new OcppJSequencingOptions { InboundQueueLimit = 2 });
 
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
-        await harness.Sequencer.FrameAsync(session, Call("in2"));
-        await harness.Sequencer.FrameAsync(session, Call("in3"));
-        await harness.Sequencer.FrameAsync(session, Call("in4"));
+        AssertFrames(
+            queue.FromCharger(TestFrames.Call("in1")),
+            [TestFrames.Text(TestFrames.Call("in1"))],
+            []);
+        AssertNone(queue.FromCharger(TestFrames.Call("in2")));
+        AssertNone(queue.FromCharger(TestFrames.Call("in3")));
 
-        Assert.Equal(new[] { CallText("in1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        AssertFrames(
+            queue.FromCore(TestFrames.Result("in1")),
+            [TestFrames.Text(TestFrames.Call("in2"))],
+            [TestFrames.Text(TestFrames.Result("in1"))]);
+
+        AssertFrames(
+            queue.FromCore(TestFrames.Error("in2")),
+            [TestFrames.Text(TestFrames.Call("in3"))],
+            [TestFrames.Text(TestFrames.Error("in2"))]);
+
+        AssertFrames(
+            queue.FromCore(TestFrames.Result("in3")),
+            [],
+            [TestFrames.Text(TestFrames.Result("in3"))]);
+    }
+
+    [Fact]
+    public void Return_generic_error_when_inbound_queue_is_full()
+    {
+        var queue = CreateQueue(new OcppJSequencingOptions { InboundQueueLimit = 2 });
+
+        queue.FromCharger(TestFrames.Call("in1"));
+        queue.FromCharger(TestFrames.Call("in2"));
+        queue.FromCharger(TestFrames.Call("in3"));
+
+        var actions = queue.FromCharger(TestFrames.Call("in4"));
+
+        Assert.Empty(actions.ToCore);
         Assert.Equal(
             new[] { TestFrames.ExpectedError("in4", "Inbound queue full.") },
-            harness.Connections.Sends.Select(s => s.Frame).ToArray());
+            actions.ToCharger.Select(TestFrames.Text).ToArray());
     }
 
     [Fact]
-    public async Task Send_outbound_calls_one_at_a_time_in_submit_order()
+    public void Hold_outbound_calls_until_charger_reply_then_hand_over_in_order()
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var queue = CreateQueue();
 
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out1")));
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out2")));
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out3")));
+        AssertFrames(
+            queue.FromCore(TestFrames.Call("out1")),
+            [],
+            [TestFrames.Text(TestFrames.Call("out1"))]);
+        AssertNone(queue.FromCore(TestFrames.Call("out2")));
+        AssertNone(queue.FromCore(TestFrames.Call("out3")));
+        AssertNone(queue.FromCore(TestFrames.Call("out4")));
 
-        Assert.Equal(new[] { CallText("out1") }, harness.Connections.Sends.Select(s => s.Frame).ToArray());
-        Assert.Empty(harness.Ingress.Frames);
+        AssertFrames(
+            queue.FromCharger(TestFrames.Result("out1")),
+            [TestFrames.Text(TestFrames.Result("out1"))],
+            [TestFrames.Text(TestFrames.Call("out2"))]);
 
-        await harness.Sequencer.FrameAsync(session, Result("out1"));
-        Assert.Equal(
-            new[] { CallText("out1"), CallText("out2") },
-            harness.Connections.Sends.Select(s => s.Frame).ToArray());
-        Assert.Equal(new[] { ResultText("out1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        AssertFrames(
+            queue.FromCharger(TestFrames.Error("out2")),
+            [TestFrames.Text(TestFrames.Error("out2"))],
+            [TestFrames.Text(TestFrames.Call("out3"))]);
 
-        await harness.Sequencer.FrameAsync(session, Result("out2"));
-        Assert.Equal(
-            new[] { CallText("out1"), CallText("out2"), CallText("out3") },
-            harness.Connections.Sends.Select(s => s.Frame).ToArray());
-        Assert.Equal(
-            new[] { ResultText("out1"), ResultText("out2") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        AssertFrames(
+            queue.FromCharger(TestFrames.Result("out3")),
+            [TestFrames.Text(TestFrames.Result("out3"))],
+            [TestFrames.Text(TestFrames.Call("out4"))]);
+
+        AssertFrames(
+            queue.FromCharger(TestFrames.Result("out4")),
+            [TestFrames.Text(TestFrames.Result("out4"))],
+            []);
     }
 
     [Fact]
-    public async Task Drop_mismatched_replies_from_charger_to_outbound_call()
+    public void Drop_unmatched_replies_in_both_directions_without_freeing_the_lane()
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var queue = CreateQueue();
 
-        await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out1"));
-        await harness.Sequencer.FrameAsync(session, Result("wrong"));
+        queue.FromCore(TestFrames.Call("out1"));
+        queue.FromCharger(TestFrames.Call("in1"));
 
-        Assert.Empty(harness.Ingress.Frames);
-        Assert.Equal(new[] { CallText("out1") }, harness.Connections.Sends.Select(s => s.Frame).ToArray());
+        AssertNone(queue.FromCharger(TestFrames.Result("wrong-out")));
+        AssertFrames(
+            queue.FromCharger(TestFrames.Result("out1")),
+            [TestFrames.Text(TestFrames.Result("out1"))],
+            []);
 
-        await harness.Sequencer.FrameAsync(session, Result("out1"));
-        Assert.Equal(new[] { ResultText("out1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        AssertNone(queue.FromCore(TestFrames.Error("wrong-in")));
+        AssertFrames(
+            queue.FromCore(TestFrames.Result("in1")),
+            [],
+            [TestFrames.Text(TestFrames.Result("in1"))]);
     }
 
     [Fact]
-    public async Task Drop_mismatched_replies_from_core_to_inbound_call()
+    public void Keep_inbound_and_outbound_lanes_independent()
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var queue = CreateQueue();
 
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
-        Assert.False(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Result("wrong")));
+        AssertFrames(
+            queue.FromCore(TestFrames.Call("out1")),
+            [],
+            [TestFrames.Text(TestFrames.Call("out1"))]);
+        AssertFrames(
+            queue.FromCharger(TestFrames.Call("in1")),
+            [TestFrames.Text(TestFrames.Call("in1"))],
+            []);
 
-        Assert.Empty(harness.Connections.Sends);
-        Assert.Equal(new[] { CallText("in1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Result("in1")));
-        Assert.Equal(new[] { ResultText("in1") }, harness.Connections.Sends.Select(s => s.Frame).ToArray());
+        AssertFrames(
+            queue.FromCore(TestFrames.Result("in1")),
+            [],
+            [TestFrames.Text(TestFrames.Result("in1"))]);
+        AssertFrames(
+            queue.FromCharger(TestFrames.Result("out1")),
+            [TestFrames.Text(TestFrames.Result("out1"))],
+            []);
     }
 
     [Fact]
-    public async Task Keep_inbound_and_outbound_lanes_independent()
+    public void Timeout_inbound_call_after_timeout_and_hand_over_to_next_buffered_call()
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var time = new FakeTimeProvider();
+        var options = new OcppJSequencingOptions
+        {
+            CallTimeout = TimeSpan.FromSeconds(90),
+            SweepInterval = TimeSpan.FromSeconds(5),
+        };
+        var queue = CreateQueue(options, time);
 
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out1")));
+        queue.FromCharger(TestFrames.Call("in1"));
+        queue.FromCharger(TestFrames.Call("in2"));
 
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
-        Assert.Equal(new[] { CallText("in1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        time.Advance(options.CallTimeout - TimeSpan.FromSeconds(1));
+        AssertNone(queue.Sweep());
 
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Result("in1")));
-        Assert.Equal(
-            new[] { CallText("out1"), ResultText("in1") },
-            harness.Connections.Sends.Select(s => s.Frame).ToArray());
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertFrames(
+            queue.Sweep(),
+            [TestFrames.Text(TestFrames.Call("in2"))],
+            []);
 
-        await harness.Sequencer.FrameAsync(session, Result("out1"));
-        Assert.Equal(
-            new[] { CallText("in1"), ResultText("out1") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        time.Advance(options.CallTimeout - TimeSpan.FromSeconds(1));
+        AssertNone(queue.Sweep());
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertFrames(queue.Sweep(), [], []);
     }
 
     [Fact]
-    public async Task Clear_inbound_lane_and_hand_over_after_inbound_timeout()
+    public void Timeout_outbound_call_emits_timed_out_error_to_core_and_sends_next()
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var time = new FakeTimeProvider();
+        var options = new OcppJSequencingOptions { CallTimeout = TimeSpan.FromSeconds(90) };
+        var queue = CreateQueue(options, time);
 
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
-        await harness.Sequencer.FrameAsync(session, Call("in2"));
+        queue.FromCore(TestFrames.Call("out1"));
+        queue.FromCore(TestFrames.Call("out2"));
 
-        harness.Time.Advance(harness.Options.CallTimeout - TimeSpan.FromSeconds(1));
-        await harness.Sequencer.SweepAsync();
-        Assert.Equal(new[] { CallText("in1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
+        time.Advance(options.CallTimeout - TimeSpan.FromSeconds(1));
+        AssertNone(queue.Sweep());
 
-        harness.Time.Advance(TimeSpan.FromSeconds(1));
-        await harness.Sequencer.SweepAsync();
-        Assert.Equal(
-            new[] { CallText("in1"), CallText("in2") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-        Assert.Empty(harness.Connections.Sends);
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertFrames(
+            queue.Sweep(),
+            [TestFrames.ExpectedError("out1", "Timed out")],
+            [TestFrames.Text(TestFrames.Call("out2"))]);
+
+        time.Advance(options.CallTimeout - TimeSpan.FromSeconds(1));
+        AssertNone(queue.Sweep());
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertFrames(
+            queue.Sweep(),
+            [TestFrames.ExpectedError("out2", "Timed out")],
+            []);
     }
 
     [Fact]
-    public async Task Forward_timed_out_error_then_hand_over_after_outbound_timeout()
+    public void Close_errors_outbound_in_flight_and_buffered_calls_then_ignores_later_calls()
     {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
+        var queue = CreateQueue();
 
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out1")));
-        Assert.True(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out2")));
+        queue.FromCore(TestFrames.Call("out1"));
+        queue.FromCore(TestFrames.Call("out2"));
+        queue.FromCore(TestFrames.Call("out3"));
+        queue.FromCharger(TestFrames.Call("in1"));
+        queue.FromCharger(TestFrames.Call("in2"));
 
-        harness.Time.Advance(harness.Options.CallTimeout);
-        await harness.Sequencer.SweepAsync();
+        var actions = queue.Close();
 
-        Assert.Equal(
-            new[] { TestFrames.ExpectedError("out1", "Timed out") },
-            harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-        Assert.Equal(
-            new[] { CallText("out1"), CallText("out2") },
-            harness.Connections.Sends.Select(s => s.Frame).ToArray());
-
-        var events = harness.Log.Events.ToList();
-        var syntheticIndex = events.IndexOf($"ingress.frame:{TestFrames.ExpectedError("out1", "Timed out")}");
-        var nextSendIndex = events.IndexOf($"connections.send:{CallText("out2")}");
-        Assert.True(syntheticIndex >= 0);
-        Assert.True(nextSendIndex > syntheticIndex);
-    }
-
-    [Fact]
-    public async Task Disconnect_errors_outbound_calls_drops_queued_inbound_then_forwards_disconnect()
-    {
-        var harness = new SequencerHarness();
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
-
-        await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out1"));
-        await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out2"));
-        await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out3"));
-
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
-        await harness.Sequencer.FrameAsync(session, Call("in2"));
-        await harness.Sequencer.FrameAsync(session, Call("in3"));
-
-        await harness.Sequencer.DisconnectAsync(session);
-
-        var ingressFrames = harness.Ingress.Frames.Select(f => f.Frame).ToArray();
+        Assert.Empty(actions.ToCharger);
         Assert.Equal(
             new[]
             {
-                CallText("in1"),
                 TestFrames.ExpectedError("out1", "Error contacting charging station"),
                 TestFrames.ExpectedError("out2", "Error contacting charging station"),
                 TestFrames.ExpectedError("out3", "Error contacting charging station"),
             },
-            ingressFrames);
-        Assert.DoesNotContain(ingressFrames, frame => frame.Contains("in2") || frame.Contains("in3"));
-        Assert.Equal(new[] { CallText("out1") }, harness.Connections.Sends.Select(s => s.Frame).ToArray());
-        Assert.Single(harness.Ingress.Disconnects);
+            actions.ToCore.Select(TestFrames.Text).ToArray());
 
-        var events = harness.Log.Events.ToList();
-        var lastErrorIndex = events.IndexOf(
-            $"ingress.frame:{TestFrames.ExpectedError("out3", "Error contacting charging station")}");
-        var disconnectIndex = events.IndexOf($"ingress.disconnect:{session.ChargerId}/{session.ConnectionId}");
-        Assert.True(lastErrorIndex >= 0);
-        Assert.True(disconnectIndex > lastErrorIndex);
+        AssertNone(queue.FromCharger(TestFrames.Call("in3")));
+        AssertNone(queue.FromCore(TestFrames.Call("out4")));
+        AssertNone(queue.FromCharger(Encoding.UTF8.GetBytes("not-a-frame")));
+        AssertNone(queue.Sweep());
+        AssertNone(queue.Close());
     }
 
     [Fact]
-    public async Task Pass_through_frames_for_unknown_connection()
+    public void Pass_through_unreadable_frames_in_their_direction()
     {
-        var harness = new SequencerHarness();
-        var session = Session("unknown", "conn-x");
-        harness.Connections.Result = false;
+        var queue = CreateQueue();
+        var badForCore = Encoding.UTF8.GetBytes("not-a-frame");
+        var badForCharger = Encoding.UTF8.GetBytes("[1,\"id\"]");
 
-        await harness.Sequencer.FrameAsync(session, Call("in1"));
+        var fromCharger = queue.FromCharger(badForCore);
+        Assert.Equal(badForCore, Assert.Single(fromCharger.ToCore));
+        Assert.Empty(fromCharger.ToCharger);
 
-        Assert.Equal(new[] { CallText("in1") }, harness.Ingress.Frames.Select(f => f.Frame).ToArray());
-        Assert.False(await harness.Sequencer.SendAsync(session.ChargerId, session.ConnectionId, Call("out1")));
-        Assert.Equal(new[] { CallText("out1") }, harness.Connections.Sends.Select(s => s.Frame).ToArray());
-
-        await harness.Sequencer.DisconnectAsync(session);
-        Assert.Single(harness.Ingress.Disconnects);
+        var fromCore = queue.FromCore(badForCharger);
+        Assert.Empty(fromCore.ToCore);
+        Assert.Equal(badForCharger, Assert.Single(fromCore.ToCharger));
     }
 
     [Fact]
-    public async Task Never_put_two_calls_in_flight_per_direction_under_concurrency()
+    public async Task Never_put_two_calls_in_flight_per_lane_under_concurrency()
     {
         const int count = 40;
-        var harness = new SequencerHarness(new OcppJSequencingOptions { InboundQueueLimit = count });
-        var session = Session();
-        await harness.Sequencer.ConnectAsync(session);
-
-        var inboundIds = Channel.CreateUnbounded<string>();
-        var outboundIds = Channel.CreateUnbounded<string>();
-        var trackerLock = new object();
+        var queue = CreateQueue(new OcppJSequencingOptions { InboundQueueLimit = count });
+        var inboundForwards = Channel.CreateUnbounded<string>();
+        var outboundForwards = Channel.CreateUnbounded<string>();
+        var tracker = new object();
         var activeInbound = 0;
         var activeOutbound = 0;
         var maxInbound = 0;
         var maxOutbound = 0;
+        var forwardedInbound = 0;
+        var forwardedOutbound = 0;
 
-        void UpdateMaxLocked(int value, ref int max)
+        void Track(OcppQueueActions actions)
         {
-            if (value > max)
+            lock (tracker)
             {
-                max = value;
+                foreach (var frame in actions.ToCore)
+                {
+                    if (TestFrames.MessageType(frame) is 3 or 4)
+                    {
+                        activeOutbound--;
+                    }
+                }
+
+                foreach (var frame in actions.ToCharger)
+                {
+                    if (TestFrames.MessageType(frame) is 3 or 4)
+                    {
+                        activeInbound--;
+                    }
+                }
+
+                foreach (var frame in actions.ToCore)
+                {
+                    if (TestFrames.MessageType(frame) == 2)
+                    {
+                        activeInbound++;
+                        maxInbound = Math.Max(maxInbound, activeInbound);
+                        forwardedInbound++;
+                        inboundForwards.Writer.TryWrite(TestFrames.MessageId(frame));
+                    }
+                }
+
+                foreach (var frame in actions.ToCharger)
+                {
+                    if (TestFrames.MessageType(frame) == 2)
+                    {
+                        activeOutbound++;
+                        maxOutbound = Math.Max(maxOutbound, activeOutbound);
+                        forwardedOutbound++;
+                        outboundForwards.Writer.TryWrite(TestFrames.MessageId(frame));
+                    }
+                }
             }
         }
-
-        harness.Ingress.OnFrameAsync = (_, frame) =>
-        {
-            var type = TestFrames.MessageType(frame);
-            if (type == 2)
-            {
-                lock (trackerLock)
-                {
-                    activeInbound++;
-                    UpdateMaxLocked(activeInbound, ref maxInbound);
-                }
-
-                inboundIds.Writer.TryWrite(TestFrames.MessageId(frame));
-            }
-            else if (type is 3 or 4)
-            {
-                lock (trackerLock)
-                {
-                    activeOutbound--;
-                }
-            }
-
-            return Task.CompletedTask;
-        };
-
-        harness.Connections.OnSendAsync = (_, _, frame) =>
-        {
-            var type = TestFrames.MessageType(frame);
-            if (type == 2)
-            {
-                lock (trackerLock)
-                {
-                    activeOutbound++;
-                    UpdateMaxLocked(activeOutbound, ref maxOutbound);
-                }
-
-                outboundIds.Writer.TryWrite(TestFrames.MessageId(frame));
-            }
-            else if (type is 3 or 4)
-            {
-                lock (trackerLock)
-                {
-                    activeInbound--;
-                }
-            }
-
-            return Task.FromResult(true);
-        };
 
         var respondInbound = Task.Run(async () =>
         {
             for (var i = 0; i < count; i++)
             {
-                var id = await inboundIds.Reader.ReadAsync();
-                Assert.True(await harness.Sequencer.SendAsync(
-                    session.ChargerId,
-                    session.ConnectionId,
-                    Result(id)));
+                var id = await inboundForwards.Reader.ReadAsync();
+                Track(queue.FromCore(TestFrames.Result(id)));
             }
         });
 
@@ -362,8 +324,8 @@ public class SequencingShould
         {
             for (var i = 0; i < count; i++)
             {
-                var id = await outboundIds.Reader.ReadAsync();
-                await harness.Sequencer.FrameAsync(session, Result(id));
+                var id = await outboundForwards.Reader.ReadAsync();
+                Track(queue.FromCharger(TestFrames.Result(id)));
             }
         });
 
@@ -372,17 +334,18 @@ public class SequencingShould
         {
             var inboundId = $"in{i}";
             var outboundId = $"out{i}";
-            callers.Add(Task.Run(() => harness.Sequencer.FrameAsync(session, Call(inboundId))));
-            callers.Add(Task.Run(() => harness.Sequencer.SendAsync(
-                session.ChargerId,
-                session.ConnectionId,
-                Call(outboundId))));
+            callers.Add(Task.Run(() => Track(queue.FromCharger(TestFrames.Call(inboundId)))));
+            callers.Add(Task.Run(() => Track(queue.FromCore(TestFrames.Call(outboundId)))));
         }
 
         await Task.WhenAll(callers);
         await Task.WhenAll(respondInbound, respondOutbound);
 
+        Assert.Equal(count, forwardedInbound);
+        Assert.Equal(count, forwardedOutbound);
         Assert.Equal(1, maxInbound);
         Assert.Equal(1, maxOutbound);
+        Assert.Equal(0, activeInbound);
+        Assert.Equal(0, activeOutbound);
     }
 }

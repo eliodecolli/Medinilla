@@ -9,8 +9,9 @@ public sealed class FakeCallRouter : IOcppCallRouter
     private readonly object _lock = new();
     private readonly List<IngressFrame> _frames = [];
     private readonly List<(string ChargerId, OcppCallRequest Request)> _submittedCalls = [];
-    private readonly List<(string ChargerId, ChargerConnection Connection)> _connects = [];
     private readonly List<(string ChargerId, string ConnectionId)> _disconnects = [];
+
+    public Func<string, string, Task>? OnDisconnect { get; set; }
 
     public IReadOnlyList<IngressFrame> Frames
     {
@@ -20,11 +21,6 @@ public sealed class FakeCallRouter : IOcppCallRouter
     public IReadOnlyList<(string ChargerId, OcppCallRequest Request)> SubmittedCalls
     {
         get { lock (_lock) return _submittedCalls.ToList(); }
-    }
-
-    public IReadOnlyList<(string ChargerId, ChargerConnection Connection)> Connects
-    {
-        get { lock (_lock) return _connects.ToList(); }
     }
 
     public IReadOnlyList<(string ChargerId, string ConnectionId)> Disconnects
@@ -42,24 +38,17 @@ public sealed class FakeCallRouter : IOcppCallRouter
         return Task.CompletedTask;
     }
 
-    public Task HandleConnectAsync(string chargerId, ChargerConnection connection, CancellationToken ct = default)
+    public async Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
     {
-        lock (_lock)
+        if (OnDisconnect is not null)
         {
-            _connects.Add((chargerId, connection));
+            await OnDisconnect(chargerId, connectionId);
         }
 
-        return Task.CompletedTask;
-    }
-
-    public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
-    {
         lock (_lock)
         {
             _disconnects.Add((chargerId, connectionId));
         }
-
-        return Task.CompletedTask;
     }
 
     public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)

@@ -1,6 +1,6 @@
 ---
 title: Sequencing
-description: Per-connection OCPP-J call sequencing at the gateway.
+description: Per-socket OCPP-J call sequencing at the gateway.
 sidebar_position: 8
 ---
 
@@ -8,7 +8,7 @@ sidebar_position: 8
 
 Project: `Medinilla.Sequencing` (`src/Core/Medinilla.Sequencing`)
 
-Sequencing is a per-connection rule: one CALL in flight per direction on each socket. Its state lives in the gateway process with the socket owner, in memory. Core is stateless about sequencing.
+Sequencing is a per-socket rule: one CALL in flight per direction on each socket. Each gateway `ChargerSocket` owns one `IOcppMessageQueue` instance (`OcppJMessageQueue`) and its state lives in memory with the socket. The queue only returns what to send to Core and what to write to the charger (`OcppQueueActions`); the socket performs all I/O. Core is stateless about sequencing.
 
 OCPP-J framing (`[2,id,action,payload]`, `[3,id,payload]`, `[4,id,code,desc,details]`) and the one-in-flight rule are the same in OCPP 1.6J and 2.0.1. The library only reads the message type and message id, so it is protocol-version agnostic.
 
@@ -22,16 +22,9 @@ public static IServiceCollection AddOcppJSequencing(
     Action<OcppJSequencingOptions>? configure = null)
 ```
 
-`AddOcppJSequencing()` decorates the two gateway seams:
+`AddOcppJSequencing()` registers a transient `IOcppMessageQueue` mapped to `OcppJMessageQueue`, so each gateway `ChargerSocket` gets its own queue. It also registers `TimeProvider.System` when no `TimeProvider` is registered, binds `Ocpp:Sequencing` to `OcppJSequencingOptions` when an `IConfiguration` is available, and applies the optional `configure` delegate after configuration binding. It does nothing else: it does not replace other registrations, register a hosted service, or check for other registrations.
 
-- `IChargerIngress` (socket -> Core), wrapped by `SequencingChargerIngress`.
-- `IChargerConnections` (Core -> socket), wrapped by `SequencingChargerConnections`.
-
-Both decorators share one singleton `ConnectionSequencer` that holds the per-connection state. Call `AddOcppJSequencing()` after both seams are registered, after `AddOcppWebSocketGateway()` and the transport. It replaces each existing registration with a decorator that wraps the original and preserves the original lifetime. If either seam is missing it throws an `InvalidOperationException`.
-
-A scoped or transient original ingress or connections is resolved from a fresh DI scope for each call through `IServiceScopeFactory`, so the singleton sequencer never captures a scoped dependency. A singleton original is created once from the root provider and reused, so it keeps its own state.
-
-The method also registers the hosted `SequencingTimeoutSweeper`.
+A gateway host without `AddOcppJSequencing()` fails at startup because `ChargerSocket` depends on `IOcppMessageQueue` and cannot be resolved.
 
 ## Options
 
@@ -51,58 +44,61 @@ The method also registers the hosted `SequencingTimeoutSweeper`.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `InboundQueueLimit` | 3 | Max queued inbound CALLs per connection, not counting the one in flight. |
-| `CallTimeout` | 90 seconds (`00:01:30`) | How long an inbound or outbound lane may stay busy before the sweeper clears it. |
-| `SweepInterval` | 5 seconds (`00:00:05`) | How often the sweeper checks for timed-out lanes. |
+| `InboundQueueLimit` | 3 | Max queued inbound CALLs per socket, not counting the one in flight. |
+| `CallTimeout` | 90 seconds (`00:01:30`) | How long an inbound or outbound lane may stay busy before `Sweep` clears it. |
+| `SweepInterval` | 5 seconds (`00:00:05`) | How often the socket's sweep timer calls `Sweep`. A non-positive value disables the timer. |
 
-## Per-connection state
+## Per-socket state
 
-State is keyed by `(ChargerId, ConnectionId)`. It is created on `ConnectAsync` and removed on `DisconnectAsync`. Under one lock it holds:
+State lives inside each socket's `OcppJMessageQueue` instance. Under one lock it holds:
 
 - inbound id and when it was set; inbound FIFO of raw frames
 - outbound id and when it was set; outbound FIFO of raw frames
+- a closed flag
 
-Decisions are made under the lock; I/O runs outside it. When a lane frees and its queue is not empty, the head is popped and the lane's id is set to it in the same locked step (hand-over). The frame is then forwarded outside the lock. A lane is never free while its queue has items, so nothing can overtake a queued call.
+Decisions are made under the lock; I/O is performed by the socket outside the queue. When a lane frees and its queue is not empty, the head is popped and the lane's id is set to it in the same locked step (hand-over). The frame is returned in `OcppQueueActions` for the socket to send. A lane is never free while its queue has items, so nothing can overtake a queued call.
 
 ## Flows
 
-### Frames from the charger (`SequencingChargerIngress.FrameAsync`)
+`OcppQueueActions` carries two lists: `ToCore` frames the socket forwards through `IChargerIngress.FrameAsync`, and `ToCharger` frames the socket writes to the WebSocket.
+
+### Frames from the charger (`IOcppMessageQueue.FromCharger`)
 
 | Frame | Behaviour |
 | --- | --- |
-| CALL | Inbound lane free: take it and forward to the inner ingress. Busy: queue it. If the queue is already at `InboundQueueLimit`, write `[4,id,"GenericError","Inbound queue full.",{}]` straight back to the socket through the inner `IChargerConnections` and drop it. |
-| CALLRESULT / CALLERROR | Matches the outbound id: clear the lane, forward the reply to the inner ingress, then hand the outbound lane to the next queued CALL and send it to the socket through the inner connections. No match: log and drop. |
-| Unparseable or unknown type | Forward unchanged to the inner ingress. |
+| CALL | Inbound lane free: take it and return it in `ToCore`. Busy: queue it. If the queue is already at `InboundQueueLimit`, return `[4,id,"GenericError","Inbound queue full.",{}]` in `ToCharger` and drop it. |
+| CALLRESULT / CALLERROR | Matches the outbound id: clear the lane, return the reply in `ToCore`, then hand the outbound lane to the next queued CALL and return that CALL in `ToCharger`. No match: log a warning and drop. |
+| Unparseable or unknown type | Return unchanged in `ToCore`. |
 
-Queue-full errors bypass the inner ingress and never reach Core.
+Queue-full errors are returned in `ToCharger` and never reach Core.
 
-### Frames to the charger (`SequencingChargerConnections.SendAsync`)
+### Frames to the charger (`IOcppMessageQueue.FromCore`)
 
 | Frame | Behaviour |
 | --- | --- |
-| CALL (from Core) | Outbound lane free: take it and send through the inner connections. Busy: queue it and return `true` (accepted). There is no outbound queue limit. |
-| CALLRESULT / CALLERROR (Core reply to an inbound CALL) | Matches the inbound id: clear the lane, send the reply through the inner connections, then hand the inbound lane to the next queued CALL and forward it to the inner ingress. No match: log and drop (for example a late reply after a timeout). |
-| Unknown connection (no state) | Pass through to the inner connections unchanged. |
+| CALL (from Core) | Outbound lane free: take it and return it in `ToCharger`. Busy: queue it and return no action for this frame. There is no outbound queue limit. |
+| CALLRESULT / CALLERROR (Core reply to an inbound CALL) | Matches the inbound id: clear the lane, return the reply in `ToCharger`, then hand the inbound lane to the next queued CALL and return that CALL in `ToCore`. No match: log a warning and drop (for example a late reply after a timeout). |
+| Unparseable or unknown type | Return unchanged in `ToCharger`. |
 
-A frame with an unknown layout is also passed through unchanged.
+Once closed, `FromCharger`, `FromCore` and `Sweep` return `OcppQueueActions.None`.
 
 ## Timeouts
 
-`SequencingTimeoutSweeper` is a hosted `BackgroundService` ticking every `SweepInterval`. `ConnectionSequencer.SweepAsync` checks each connection:
+Timeouts are driven per socket. After `ConnectAsync`, `ChargerSocket` starts a `PeriodicTimer` for `SweepInterval` (when positive) and calls `Apply(session, queue.Sweep())` on each tick. `Sweep` checks both lanes:
 
-- Inbound lane busy longer than `CallTimeout` (Core never answered): clear it and hand the lane to the next queued inbound CALL through the inner ingress.
-- Outbound lane busy longer than `CallTimeout` (charger never answered): clear it, forward a synthetic `[4,id,"GenericError","Timed out",{}]` to the inner ingress so Core records the failure through its normal CALLERROR path, then hand the lane to the next queued outbound CALL through the inner connections.
+- Inbound lane busy longer than `CallTimeout` (Core never answered): clear it and hand the lane to the next queued inbound CALL, returned in `ToCore` (no error is sent to Core for the timed-out inbound CALL).
+- Outbound lane busy longer than `CallTimeout` (charger never answered): clear it, return a synthetic `[4,id,"GenericError","Timed out",{}]` in `ToCore` so Core records the failure through its normal CALLERROR path, then hand the lane to the next queued outbound CALL, returned in `ToCharger`.
 
 A late reply for a timed-out call no longer matches the lane id and is logged and dropped.
 
 ## Disconnect
 
-`DisconnectAsync` marks and removes the connection state, then:
+`ChargerSocket.EndAsync` calls `queue.Close()` and applies the returned actions before sending the disconnect to Core through `IChargerIngress.DisconnectAsync`. `Close` marks the queue closed, then:
 
-1. For the in-flight outbound CALL and every queued outbound CALL, forward a synthetic `[4,id,"GenericError","Error contacting charging station",{}]` to the inner ingress.
-2. Forward the disconnect itself to the inner ingress.
+1. Returns a synthetic `[4,id,"GenericError","Error contacting charging station",{}]` in `ToCore` for the in-flight outbound CALL and every queued outbound CALL.
+2. Drops the in-flight and queued inbound CALLs.
 
-Queued inbound CALLs are dropped; the charger will retry them. The synthetic errors are how Core closes command audit rows. Core keeps no lane state of its own.
+The socket forwards the synthetic errors to Core before the disconnect, and the synthetic errors are how Core closes command audit rows. Core keeps no lane state of its own.
 
 ## Wiring
 

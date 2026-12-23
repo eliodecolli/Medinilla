@@ -14,7 +14,7 @@ enum CommsMessageType {
     // One envelope for every OCPP-J frame: CALL, CALLRESULT or CALLERROR.
     OcppFrame        = 3;
 
-    // Sent by WebApi after it registers a charger's route.
+    // Unused; accepted from old gateways and ignored by Core.
     ClientConnect    = 4;
 }
 
@@ -27,8 +27,7 @@ message Comms {
     // WebApi drops a delivery whose value is not its own socket's.
     string           ConnectionIdentifier = 4;
 
-    // Wall-clock time when the WebApi accepted the socket, fixed for its life.
-    int64            ConnectedAtUnixMs    = 5;
+    reserved 5;
 
     string           Protocol              = 6;
 }

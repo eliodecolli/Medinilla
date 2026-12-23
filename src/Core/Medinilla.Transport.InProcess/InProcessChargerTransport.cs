@@ -8,7 +8,7 @@ internal sealed class InProcessChargerTransport(
     IChargerConnections connections,
     ILogger<InProcessChargerTransport> logger) : IChargerTransport
 {
-    public async Task SendAsync(string chargerId, ChargerConnection to, byte[] ocppFrame, CancellationToken ct = default)
+    public async Task SendAsync(string chargerId, ChargerRoute to, byte[] ocppFrame, CancellationToken ct = default)
     {
         var sent = await connections.SendAsync(chargerId, to.ConnectionId, ocppFrame, ct);
         if (!sent)

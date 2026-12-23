@@ -1,4 +1,6 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
+using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Gateway;
 using Medinilla.Transport.Redis.Tests.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,21 +26,25 @@ public class GatewayRegistrationShould
         await using var scope = provider.CreateAsyncScope();
         var resolved = scope.ServiceProvider;
 
+        Assert.IsType<RedisChargerRouteTable>(resolved.GetRequiredService<IChargerRouteTable>());
+        Assert.NotNull(resolved.GetRequiredService<GatewayRouteKeeper>());
         Assert.IsType<RedisChargerIngress>(resolved.GetRequiredService<IChargerIngress>());
         Assert.IsType<InstanceIdentifier>(resolved.GetRequiredService<IInstanceIdentifier>());
         Assert.NotNull(resolved.GetRequiredService<RedisDeliveryReader>());
-        Assert.DoesNotContain(services, d => d.ServiceType == typeof(IHostedService));
+        Assert.Contains(provider.GetServices<IHostedService>(), s => s is GatewayRouteKeeper);
     }
 
     [Fact]
-    public void AddRedisDeliveryWorkerRegistersExactlyOneHostedService()
+    public void AddRedisDeliveryWorkerRegistersTheKeeperAndTheDeliveryWorker()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddRedisTransport().ForGateway();
         services.AddRedisDeliveryWorker();
 
-        var hosted = Assert.Single(services, d => d.ServiceType == typeof(IHostedService));
-        Assert.Equal(typeof(RedisDeliveryWorker), hosted.ImplementationType);
+        Assert.Equal(2, services.Count(d => d.ServiceType == typeof(IHostedService)));
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(IHostedService) &&
+            d.ImplementationType == typeof(RedisDeliveryWorker));
     }
 }

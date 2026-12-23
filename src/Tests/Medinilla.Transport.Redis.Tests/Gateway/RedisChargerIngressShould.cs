@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.RealTime;
 using Medinilla.Transport.Redis.Gateway;
@@ -15,16 +16,17 @@ public class RedisChargerIngressShould
     private const string WORK_QUEUE = "test-work-queue";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
     private const string PROTOCOL = "ocpp2.0.1";
-    private const long CONNECTED_AT = 1730000000123L;
     private static readonly ChargerSession Session = new(
         CLIENT_ID,
         "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11",
-        PROTOCOL,
-        CONNECTED_AT);
+        PROTOCOL);
+    private static readonly ChargerRoute Route = new(ROUTING_KEY, Session.ConnectionId);
 
     private readonly Mock<IMessagePublisher> _publisherMock = new();
     private readonly Mock<IInstanceIdentifier> _instanceMock = new();
+    private readonly Mock<IChargerRouteTable> _routeTableMock = new();
     private readonly List<(string Channel, byte[] Payload)> _published = [];
+    private readonly List<string> _events = [];
 
     public RedisChargerIngressShould()
     {
@@ -32,13 +34,29 @@ public class RedisChargerIngressShould
         _publisherMock
             .Setup(p => p.PublishAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .Callback<string, byte[], CancellationToken>((channel, payload, _) =>
-                _published.Add((channel, payload)))
+            {
+                _events.Add("publish");
+                _published.Add((channel, payload));
+            })
+            .Returns(Task.CompletedTask);
+        _routeTableMock
+            .Setup(t => t.RegisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()))
+            .Callback<string, ChargerRoute, CancellationToken>((_, _, _) => _events.Add("register"))
+            .Returns(Task.CompletedTask);
+        _routeTableMock
+            .Setup(t => t.UnregisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()))
+            .Callback<string, ChargerRoute, CancellationToken>((_, _, _) => _events.Add("unregister"))
             .Returns(Task.CompletedTask);
     }
 
     private RedisChargerIngress CreateIngress() =>
         new(_publisherMock.Object,
             _instanceMock.Object,
+            _routeTableMock.Object,
+            new GatewayRouteKeeper(
+                _routeTableMock.Object,
+                TimeProvider.System,
+                NullLogger<GatewayRouteKeeper>.Instance),
             new RedisTransportOptions { WorkQueue = WORK_QUEUE },
             NullLogger<RedisChargerIngress>.Instance);
 
@@ -53,17 +71,19 @@ public class RedisChargerIngressShould
         Assert.Equal(CLIENT_ID, envelope.Payload.ClientIdentifier);
         Assert.Equal(expectedType, envelope.Payload.MessageType);
         Assert.Equal(Session.ConnectionId, envelope.Payload.ConnectionIdentifier);
-        Assert.Equal(CONNECTED_AT, envelope.Payload.ConnectedAtUnixMs);
         Assert.Equal(PROTOCOL, envelope.Payload.Protocol);
         Assert.Equal(expectedPayload, envelope.Payload.Payload.ToByteArray());
     }
 
     [Fact]
-    public async Task PublishClientConnectWithEmptyPayload()
+    public async Task ConnectRegistersTheRouteAndPublishesNothing()
     {
         await CreateIngress().ConnectAsync(Session);
 
-        AssertEnvelope(CommsMessageType.ClientConnect, []);
+        _routeTableMock.Verify(
+            t => t.RegisterAsync(CLIENT_ID, Route, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Empty(_published);
+        Assert.Equal(["register"], _events);
     }
 
     [Fact]
@@ -77,10 +97,25 @@ public class RedisChargerIngressShould
     }
 
     [Fact]
-    public async Task PublishClientDisconnectWithEmptyPayload()
+    public async Task PublishClientDisconnectEvenWhenUnregisterFails()
+    {
+        _routeTableMock
+            .Setup(t => t.UnregisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("redis down"));
+
+        await CreateIngress().DisconnectAsync(Session);
+
+        AssertEnvelope(CommsMessageType.ClientDisconnect, []);
+    }
+
+    [Fact]
+    public async Task DisconnectUnregistersBeforePublishingClientDisconnect()
     {
         await CreateIngress().DisconnectAsync(Session);
 
         AssertEnvelope(CommsMessageType.ClientDisconnect, []);
+        _routeTableMock.Verify(
+            t => t.UnregisterAsync(CLIENT_ID, Route, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(["unregister", "publish"], _events);
     }
 }

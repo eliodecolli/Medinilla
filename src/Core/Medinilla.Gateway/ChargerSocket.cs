@@ -9,12 +9,13 @@ internal sealed class ChargerSocket : IAsyncDisposable
     private readonly ILogger<ChargerSocket> _logger;
     private readonly IChargerIngress _ingress;
     private readonly ConnectionRegistry _registry;
-    private readonly TimeProvider _timeProvider;
+    private readonly IOcppMessageQueue _queue;
     private readonly CancellationTokenSource _cts;
 
     private WebSocket? _webSocket;
     private string? _clientIdentifier;
     private ChargerSession? _session;
+    private Task? _sweepTask;
 
     // Identifies this socket among successive connections of the same charger.
     private readonly Guid _connectionId = Guid.NewGuid();
@@ -30,12 +31,12 @@ internal sealed class ChargerSocket : IAsyncDisposable
         ILogger<ChargerSocket> logger,
         IChargerIngress ingress,
         ConnectionRegistry registry,
-        TimeProvider timeProvider)
+        IOcppMessageQueue queue)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _ingress = ingress ?? throw new ArgumentNullException(nameof(ingress));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _queue = queue ?? throw new ArgumentNullException(nameof(queue));
 
         _cts = new CancellationTokenSource();
         _sendLock = new SemaphoreSlim(1, 1);
@@ -48,6 +49,17 @@ internal sealed class ChargerSocket : IAsyncDisposable
 
     internal async Task<bool> WriteAsync(byte[] frame)
     {
+        var session = _session;
+        if (session is null || !IsConnectionOpen())
+        {
+            return false;
+        }
+
+        return await Apply(session, _queue.FromCore(frame));
+    }
+
+    private async Task<bool> WriteRawAsync(byte[] frame)
+    {
         if (!IsConnectionOpen())
         {
             return false;
@@ -56,12 +68,81 @@ internal sealed class ChargerSocket : IAsyncDisposable
         await _sendLock.WaitAsync();
         try
         {
+            if (!IsConnectionOpen())
+            {
+                return false;
+            }
+
             await _webSocket!.SendAsync(frame, WebSocketMessageType.Text, true, _cts.Token);
             return true;
         }
         finally
         {
             _sendLock.Release();
+        }
+    }
+
+    private async Task<bool> Apply(ChargerSession session, OcppQueueActions actions)
+    {
+        foreach (var frame in actions.ToCore)
+        {
+            await _ingress.FrameAsync(session, frame);
+        }
+
+        var delivered = true;
+        foreach (var frame in actions.ToCharger)
+        {
+            delivered &= await WriteRawAsync(frame);
+        }
+
+        return delivered;
+    }
+
+    private async Task SweepLoopAsync(ChargerSession session)
+    {
+        if (_queue.SweepInterval <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        using var timer = new PeriodicTimer(_queue.SweepInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                try
+                {
+                    await Apply(session, _queue.Sweep());
+                }
+                catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "[{ClientId}] Failed to apply OCPP-J sweep", _clientIdentifier);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task StopSweepAsync()
+    {
+        var sweepTask = _sweepTask;
+        if (sweepTask is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await sweepTask;
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -127,6 +208,15 @@ internal sealed class ChargerSocket : IAsyncDisposable
 
         try
         {
+            await Apply(session, _queue.Close());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[{ClientId}] Failed to publish queued call errors", _clientIdentifier);
+        }
+
+        try
+        {
             await _ingress.DisconnectAsync(session);
         }
         catch (Exception ex)
@@ -151,6 +241,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
                 _cts.Cancel();
             }
 
+            await StopSweepAsync();
             await EndAsync();
 
             if (_webSocket != null)
@@ -193,8 +284,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
         var session = new ChargerSession(
             clientIdentifier,
             _connectionId.ToString(),
-            protocol,
-            _timeProvider.GetUtcNow().ToUnixTimeMilliseconds());
+            protocol);
         _session = session;
 
         _registry.Register(session.ChargerId, session.ConnectionId, this);
@@ -203,6 +293,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
         // Tell Core only after the connection is registered, so anything Core
         // sends once it knows about the connection can be delivered to this socket.
         await _ingress.ConnectAsync(session);
+        _sweepTask = SweepLoopAsync(session);
 
         while (!_cts.Token.IsCancellationRequested && IsConnectionOpen())
         {
@@ -224,7 +315,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
 
                 try
                 {
-                    await _ingress.FrameAsync(session, received);
+                    await Apply(session, _queue.FromCharger(received));
                 }
                 catch (Exception ex)
                 {
@@ -234,6 +325,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
         }
 
         await _cts.CancelAsync();
+        await StopSweepAsync();
         await EndAsync();
     }
 }

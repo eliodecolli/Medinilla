@@ -55,14 +55,13 @@ internal static class CompositionTestHelpers
         Assert.Equal(expected.OrderBy(name => name, StringComparer.Ordinal).ToArray(), actual);
     }
 
-    public static void AssertSequencingDecorators(IServiceProvider provider)
+    public static void AssertSequencingRegistered(IServiceProvider provider)
     {
         using var scope = provider.CreateScope();
-        Assert.Equal(
-            "Medinilla.Sequencing.SequencingChargerIngress",
-            scope.ServiceProvider.GetRequiredService<IChargerIngress>().GetType().FullName);
-        Assert.Equal(
-            "Medinilla.Sequencing.SequencingChargerConnections",
-            scope.ServiceProvider.GetRequiredService<IChargerConnections>().GetType().FullName);
+        var first = scope.ServiceProvider.GetRequiredService<IOcppMessageQueue>();
+        var second = scope.ServiceProvider.GetRequiredService<IOcppMessageQueue>();
+
+        Assert.Equal("Medinilla.Sequencing.OcppJMessageQueue", first.GetType().FullName);
+        Assert.NotSame(first, second);
     }
 }

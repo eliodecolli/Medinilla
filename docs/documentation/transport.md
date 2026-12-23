@@ -47,7 +47,7 @@ Registered as keyed singletons by `AddRedisMessaging` in `Messaging/Redis/RedisS
 
 | Key constant | Value | Used by |
 | --- | --- | --- |
-| `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisChargerLocationStore`, `RedisChargerEventPublisher` |
+| `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisChargerRouteTable`, `RedisChargerEventPublisher` |
 | `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (scoped `IReceiver`), `RedisChargerEventFeed` |
 | `RedisUtils.SubscriptionConnectionMultiplexer` | `medinilla.subscription` | Registered lazily; no current consumer (the delivery reader uses `IReceiver`, which uses the consumer multiplexer) |
 
@@ -61,9 +61,11 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 | `IReceiver` | Scoped |
 | `IInstanceIdentifier` | Singleton |
 | `RedisDeliveryReader` | Scoped |
-| `IChargerIngress` (`RedisChargerIngress`) | Scoped (wrapped by `SequencingChargerIngress` in hosts) |
-| `IChargerConnections` (`ConnectionRegistry`) | Singleton (wrapped by `SequencingChargerConnections` in hosts) |
-| `IChargerLocationStore` (`RedisChargerLocationStore`) | Singleton (Redis) or Singleton (InProcess) |
+| `IChargerIngress` (`RedisChargerIngress`) | Scoped |
+| `IChargerConnections` (`ConnectionRegistry`) | Singleton |
+| `IChargerRouteTable` (`RedisChargerRouteTable`) | Singleton (Redis) or Singleton (InProcess) |
+| `GatewayRouteKeeper` | Singleton, also registered as a hosted service in the gateway role |
+| `IOcppMessageQueue` (`OcppJMessageQueue`) | Transient (one per `ChargerSocket`, registered by `AddOcppJSequencing()`) |
 | `BaseOcppRoutingTable` | Scoped (Redis) or Singleton (InProcess) |
 | `CoreMessageDispatcher` | Singleton |
 | `IChargerEventFeed` | Singleton |

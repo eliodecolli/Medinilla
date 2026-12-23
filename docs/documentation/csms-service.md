@@ -45,8 +45,8 @@ Reads only `options.WorkQueue` (`medinilla.core.request`) through `IReceiver` an
 
 | `CommsMessageType` | Router call |
 | --- | --- |
-| `OcppFrame` | `HandleFrameAsync(new IngressFrame(request.ClientIdentifier, comms.ConnectionIdentifier, request.RoutingKey, comms.ConnectedAtUnixMs, comms.Payload.ToByteArray()))` |
-| `ClientConnect` | `HandleConnectAsync(request.ClientIdentifier, new ChargerConnection(request.RoutingKey, comms.ConnectionIdentifier, comms.ConnectedAtUnixMs))` |
+| `OcppFrame` | `HandleFrameAsync(new IngressFrame(request.ClientIdentifier, comms.ConnectionIdentifier, request.RoutingKey, comms.Payload.ToByteArray()))` |
+| `ClientConnect` | Logged at debug and ignored (legacy gateways may still send it) |
 | `ClientDisconnect` | `HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier)` |
 | Anything else | Logged and dropped |
 
@@ -60,59 +60,57 @@ An envelope without `Payload` is logged and dropped. Exceptions are caught and l
 
 | Method | Behaviour |
 | --- | --- |
-| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: observes the charger location from the frame, then validates, executes the action and sends the reply. CALLRESULT/CALLERROR: routes the outbound reply, without touching the location store. Other message types get a `MessageTypeNotSupported` CALLERROR. |
-| `HandleConnectAsync(chargerId, connection)` | `IChargerLocationStore.ObserveAsync(chargerId, connection, ct, bypassRefreshThrottle: true)`. No lane work. |
-| `HandleDisconnectAsync(chargerId, connectionId)` | Removes the location only if it still belongs to this connection; un-boots the charger when the removed connection was the live one or no location remains. No lane work. |
-| `SubmitCallAsync(chargerId, request)` | Checks the charger location exists, registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
+| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR. |
+| `HandleDisconnectAsync(chargerId, connectionId)` | Reads the route; un-boots the charger (`DisconnectClient` sets `Booted = false`) only when the route is gone or still belongs to this connection. Does not remove the route; no lane work. |
+| `SubmitCallAsync(chargerId, request)` | Reads the route (`ChargerNotConnectedException` when absent), registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
 
-The router records the charger location only for CALL frames and connect operations. Replies (CALLRESULT/CALLERROR), including the synthetic CALLERRORs produced by the gateway sequencer, never touch the location store.
+The router only reads the route table (`IChargerRouteTable.GetAsync`). Replies (CALLRESULT/CALLERROR), including the synthetic CALLERRORs produced by the socket's queue, never write the route table.
 
-### Location store behaviour
+### Charger route table
 
-`IChargerLocationStore` (`Medinilla.Core.Abstractions/Sequencing/IChargerLocationStore.cs`) has `GetAsync`, `ObserveAsync` and `TryRemoveAsync`.
+`IChargerRouteTable` (`Medinilla.Core.Abstractions/Sequencing/IChargerRouteTable.cs`) has `GetAsync`, `RegisterAsync`, `RefreshAsync` and `UnregisterAsync`, using `ChargerRoute(RoutingKey, ConnectionId)`.
 
-- `RedisChargerLocationStore` (`Transport.Redis/Core/RedisChargerLocationStore.cs`) stores `medinilla.ocpp.location.{chargerId}` as `routingKey|connectionId|connectedAtUnixMs` with a 5-minute TTL (`OcppSequencing.LocationTtl`). `ObserveAsync` applies a per-process refresh throttle (`OcppSequencing.LocationRefreshInterval`, 60 seconds) unless `bypassRefreshThrottle` is set; the newest `ConnectedAtUnixMs` wins and a stale connection is not written. `TryRemoveAsync` removes only when the stored connection id matches.
-- `InMemoryChargerLocationStore` (`Transport.InProcess/Sequencing/InMemoryChargerLocationStore.cs`) keeps the same newest-connection-wins and owner-only-remove rules in memory; it has no refresh throttle.
-- Connect calls `ObserveAsync` with the refresh throttle bypassed. A CALL frame calls `ObserveAsync` with the throttle; a stale connection is logged at debug and the frame is still handled. Replies never call it.
+- `RedisChargerRouteTable` (`Transport.Redis/Core/RedisChargerRouteTable.cs`) stores `medinilla.ocpp.route.{chargerId}` as `routingKey|connectionId` with a 90-second TTL (`OcppSequencing.RouteTtl`). `RegisterAsync` sets the value unconditionally. `RefreshAsync` extends the TTL only if the stored value is still equal to the route; if that condition fails, it re-creates the key only when it is missing. `UnregisterAsync` deletes the key only when the stored value matches the route. The gateway owns writes: `RedisChargerIngress` registers on connect and unregisters on disconnect, and `GatewayRouteKeeper` refreshes tracked routes every 30 seconds (`OcppSequencing.RouteRefreshInterval`). Core only calls `GetAsync`.
+- `InMemoryChargerRouteTable` (`Transport.InProcess/Sequencing/InMemoryChargerRouteTable.cs`) keeps the same rules in memory: unconditional register, refresh only re-creates a missing key (never overwrites a newer route), and unregister only removes a matching route. `InProcessChargerIngress` registers the route on connect and unregisters it on disconnect before calling the router. There is no keeper or expiry.
 
 ### Inbound call path
 
-An inbound CALL arrives through `HandleFrameAsync`. The router observes the location, parses the CALL, validates the action, runs it and sends the encoded `Result` or `Error` through `IChargerTransport`, using the location store's current connection. If the action is unknown or validation fails it returns the matching OCPP error; if the action throws it sends `InternalError`. A reply send failure is logged. The reply is sent directly and never goes through the work queue.
+An inbound CALL arrives through `HandleFrameAsync`. The router parses the CALL, validates the action, runs it and sends the encoded `Result` or `Error` through `IChargerTransport`, using the route table's current route or the frame's routing key and connection id when there is no route. If the action is unknown or validation fails it returns the matching OCPP error; if the action throws it sends `InternalError`. A reply send failure is logged. The reply is sent directly and never goes through the work queue.
 
-Per-connection ordering at the gateway keeps one inbound CALL in flight per socket. Core itself has no lane checks and no special handling for re-sent CALLs. The gateway queues extra inbound CALLs in memory and answers with `CALLERROR` (`GenericError`, `"Inbound queue full."`) when its queue limit is reached.
+Per-socket ordering at the gateway keeps one inbound CALL in flight per socket. Core itself has no lane checks and no special handling for re-sent CALLs. The socket's queue buffers extra inbound CALLs in memory and returns a `CALLERROR` (`GenericError`, `"Inbound queue full."`) for the socket to write when its queue limit is reached.
 
 ### Outbound call path
 
-`SubmitCallAsync` looks up `IChargerLocationStore.GetAsync(chargerId)`; a missing location throws `ChargerNotConnectedException`. It then calls `ICommandExecutionService.RegisterExecution(chargerId, messageId, action)`, adds `messageId → action` to the routing table (`OcppSequencing.RoutingEntryTtl`, 1 hour) and sends the payload to the location store's current connection through `IChargerTransport.SendAsync`. All of this happens in the caller's request path; there is no outbound work-queue envelope.
+`SubmitCallAsync` looks up `IChargerRouteTable.GetAsync(chargerId)`; a missing route throws `ChargerNotConnectedException`. It then calls `ICommandExecutionService.RegisterExecution(chargerId, messageId, action)`, adds `messageId → action` to the routing table (`OcppSequencing.RoutingEntryTtl`, 1 hour) and sends the payload to the route's connection through `IChargerTransport.SendAsync`. All of this happens in the caller's request path; there is no outbound work-queue envelope.
 
 If adding the routing entry or sending throws, the router logs it, calls `SetExecutionResult` with `Error = true` and `ErrorMessage = "Error contacting charging station"`, removes the routing entry and rethrows.
 
-Per-connection outbound ordering at the gateway sends one CALL at a time to each socket. Extra outbound CALLs are queued in gateway memory without a length limit.
+Per-socket outbound ordering at the gateway sends one CALL at a time to each socket. Extra outbound CALLs are queued in the socket's queue in gateway memory without a length limit.
 
 ### Outbound response path
 
-A charger CALLRESULT or CALLERROR is an outbound response. `HandleFrameAsync` does not observe the location store; it calls `HandleOutboundReplyAsync` directly.
+A charger CALLRESULT or CALLERROR is an outbound response. `HandleFrameAsync` does not read the route table; it calls `HandleOutboundReplyAsync` directly.
 
 `HandleOutboundReplyAsync` looks up the action in the routing table. If the entry is missing it logs an error and returns. Otherwise it removes the entry, then:
 
 - CALLRESULT: resolves the command with `IOcppChargerCommandFactory`, runs `HandleResponse`, and writes the audit result from its `ExecutionOutcome`. Missing commands, throwing commands and unreadable payloads close the audit row with an error.
 - CALLERROR: writes the audit result with `Error = true` and the OCPP error description.
 
-The gateway sequencer drops replies that do not match the in-flight id before they reach Core. Synthetic CALLERRORs for timeouts and disconnects carry the original message id, reach Core through the normal inbound path, and close the audit row with `"Timed out"` or `"Error contacting charging station"`.
+The socket's queue drops replies that do not match the in-flight id before they reach Core. Synthetic CALLERRORs for timeouts and disconnects carry the original message id, reach Core through the normal inbound path, and close the audit row with `"Timed out"` or `"Error contacting charging station"`.
 
 ### Timeouts and disconnect at the edge
 
-`Medinilla.Sequencing` owns lane state in the gateway process. `SequencingTimeoutSweeper` runs every `Ocpp:Sequencing:SweepInterval` and clears lanes that have stayed busy longer than `Ocpp:Sequencing:CallTimeout`:
+`Medinilla.Sequencing` owns lane state in each socket's `OcppJMessageQueue` in the gateway process. `ChargerSocket` runs a `PeriodicTimer` for `Ocpp:Sequencing:SweepInterval` (when positive) and applies `queue.Sweep()` on each tick; `Sweep` clears lanes that have stayed busy longer than `Ocpp:Sequencing:CallTimeout`:
 
-- Inbound timeout: clears the inbound lane and hands over to the next queued inbound CALL.
-- Outbound timeout: clears the outbound lane, sends a synthetic CALLERROR `GenericError` / `"Timed out"` to Core for the timed-out id, and hands over to the next queued outbound CALL.
-- Disconnect: sends a synthetic CALLERROR `GenericError` / `"Error contacting charging station"` to Core for the in-flight and queued outbound CALLs, drops queued inbound CALLs, then forwards the disconnect.
+- Inbound timeout: clears the inbound lane and returns the next queued inbound CALL to Core (no synthetic error for the timed-out inbound CALL).
+- Outbound timeout: clears the outbound lane, returns a synthetic CALLERROR `GenericError` / `"Timed out"` to Core for the timed-out id, and returns the next queued outbound CALL for the socket to write.
+- Disconnect: `ChargerSocket.EndAsync` applies `queue.Close()` before sending the disconnect to Core; `Close` returns a synthetic CALLERROR `GenericError` / `"Error contacting charging station"` to Core for the in-flight and queued outbound CALLs and drops the in-flight and queued inbound CALLs.
 
 Core never sweeps lanes. See [Sequencing](./sequencing.md).
 
 ### Reply addressing
 
-Replies and outbound calls always use the location store's current connection for the charger. Only when the store has no entry do inbound replies fall back to the frame's routing key and connection id. Outbound calls have no frame, so with no location they fail with `ChargerNotConnectedException` on submit. A reply to a queued CALL from a connection that has since been replaced goes to the new connection; that consequence is accepted.
+Replies and outbound calls use the route table's current route for the charger. Only when the table has no entry do replies to inbound CALLs fall back to the frame's routing key and connection id. Outbound calls have no frame, so with no route they fail with `ChargerNotConnectedException` on submit. A reply to a queued CALL from a connection that has since been replaced goes to the new connection; that consequence is accepted.
 
 ## Exception
 

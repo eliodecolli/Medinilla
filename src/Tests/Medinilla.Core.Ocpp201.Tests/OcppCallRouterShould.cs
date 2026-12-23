@@ -22,14 +22,15 @@ public class OcppCallRouterShould
     private readonly Mock<IChargingStationBootingService> _bootingServiceMock = new();
     private readonly Mock<ICommandExecutionService> _executionServiceMock = new();
     private readonly Mock<IChargerTransport> _transportMock = new();
-    private readonly Mock<IChargerLocationStore> _locationStoreMock = new();
+    private readonly Mock<IChargerRouteTable> _routeTableMock = new();
 
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "connection-1";
     private const string ROUTING_KEY = "reply-queue";
-    private const long CONNECTED_AT = 1730000000123L;
     private const string KNOWN_ACTION = "Heartbeat";
     private const string UNKNOWN_ACTION = "MysteryAction";
+
+    private static readonly ChargerRoute Route = new(ROUTING_KEY, CONNECTION_ID);
 
     public OcppCallRouterShould()
     {
@@ -41,20 +42,12 @@ public class OcppCallRouterShould
             .Setup(s => s.DisconnectClient(It.IsAny<string>()))
             .Returns(Task.CompletedTask);
 
-        _locationStoreMock
+        _routeTableMock
             .Setup(l => l.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT));
-
-        _locationStoreMock
-            .Setup(l => l.ObserveAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
-            .ReturnsAsync(LocationUpdate.Refreshed);
-
-        _locationStoreMock
-            .Setup(l => l.TryRemoveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .ReturnsAsync(Route);
 
         _transportMock
-            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
     }
 
@@ -70,7 +63,7 @@ public class OcppCallRouterShould
             table,
             _executionServiceMock.Object,
             _transportMock.Object,
-            _locationStoreMock.Object);
+            _routeTableMock.Object);
         return (router, table);
     }
 
@@ -101,28 +94,33 @@ public class OcppCallRouterShould
         _routerServicesMock.Verify(s => s.ValidateChargingStationAvailability(It.IsAny<string>()), Times.Never);
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
+            Route,
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "[3,\"msg-1\",{}]"),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task HandleFrameAsync_ObservesTheFrameLocation()
+    public async Task HandleFrameAsync_ForCall_OnlyReadsTheRouteForTheReply()
     {
-        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(new FakeAction { ActionName = KNOWN_ACTION });
+        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(new FakeAction
+        {
+            ActionName = KNOWN_ACTION,
+            ResultToReturn = new RpcResult { Result = new OcppCallResult("msg-1", "{}") },
+        });
 
         var (sut, _) = CreateSut();
         var frame = CreateFrame(BuildCall("msg-1", KNOWN_ACTION, "{}"));
 
         await sut.HandleFrameAsync(frame);
 
-        _locationStoreMock.Verify(
-            l => l.ObserveAsync(
-                CLIENT_ID,
-                new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
-                It.IsAny<CancellationToken>(),
-                false),
-            Times.Once);
+        _routeTableMock.Verify(
+            r => r.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()), Times.Once);
+        _routeTableMock.Verify(
+            r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()), Times.Never);
+        _routeTableMock.Verify(
+            r => r.RefreshAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()), Times.Never);
+        _routeTableMock.Verify(
+            r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -137,7 +135,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
+            Route,
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).Contains("msg-1") &&
                 Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.NotImplemented)),
@@ -159,7 +157,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
+            Route,
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.SecurityError)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -177,7 +175,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
+            Route,
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.InternalError)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -191,7 +189,7 @@ public class OcppCallRouterShould
             ResultToReturn = new RpcResult { Result = new OcppCallResult("msg-1", "{}") },
         });
         _transportMock
-            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("wire down"));
 
         var (sut, _) = CreateSut();
@@ -208,10 +206,10 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleFrameAsync_UsesTheCurrentLocationConnectionForReplies()
+    public async Task HandleFrameAsync_UsesTheCurrentRouteForReplies()
     {
-        var current = new ChargerConnection("current-routing", "current-connection", 999);
-        _locationStoreMock
+        var current = new ChargerRoute("current-routing", "current-connection");
+        _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
             .ReturnsAsync(current);
         _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(new FakeAction
@@ -233,11 +231,11 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleFrameAsync_FallsBackToTheFrameConnectionWhenLocationIsMissing()
+    public async Task HandleFrameAsync_FallsBackToTheFrameRouteWhenRouteIsMissing()
     {
-        _locationStoreMock
+        _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ChargerConnection?)null);
+            .ReturnsAsync((ChargerRoute?)null);
         _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(new FakeAction
         {
             ActionName = KNOWN_ACTION,
@@ -251,7 +249,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection("frame-routing", "frame-connection", CONNECTED_AT),
+            new ChargerRoute("frame-routing", "frame-connection"),
             It.IsAny<byte[]>(),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -266,7 +264,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
+            Route,
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).Contains("msg-1") &&
                 Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.MessageTypeNotSupported)),
@@ -385,24 +383,23 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleFrameAsync_ForCallErrorWithNoLocation_DoesNotObserveLocationAndClosesAuditRow()
+    public async Task HandleFrameAsync_ForCallErrorWithNoRoute_DoesNotWriteToRouteTableAndClosesAuditRow()
     {
-        _locationStoreMock
+        _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ChargerConnection?)null);
+            .ReturnsAsync((ChargerRoute?)null);
 
         var (sut, table) = CreateSut();
         await table.Add("Reset-no-location", "Reset");
 
         await sut.HandleFrameAsync(CreateFrame("[4,\"Reset-no-location\",\"GenericError\",\"disconnected\",{}]"));
 
-        _locationStoreMock.Verify(
-            l => l.ObserveAsync(
-                It.IsAny<string>(),
-                It.IsAny<ChargerConnection>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<bool>()),
-            Times.Never);
+        _routeTableMock.Verify(
+            r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()), Times.Never);
+        _routeTableMock.Verify(
+            r => r.RefreshAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()), Times.Never);
+        _routeTableMock.Verify(
+            r => r.UnregisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()), Times.Never);
         _executionServiceMock.Verify(s => s.SetExecutionResult(
             CLIENT_ID,
             new ExecutionResult("Reset-no-location", "Reset", true, "disconnected")), Times.Once);
@@ -441,7 +438,7 @@ public class OcppCallRouterShould
         Assert.Equal("Reset", await table.TryGetValue("Reset-1"));
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT),
+            Route,
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).StartsWith("[2,\"Reset-1\",\"Reset\",") &&
                 Encoding.UTF8.GetString(b).Contains("{\"type\":\"Full\",\"evseId\":1}")),
@@ -451,9 +448,9 @@ public class OcppCallRouterShould
     [Fact]
     public async Task SubmitCallAsync_WhenNotConnected_ThrowsAndDoesNotRegister()
     {
-        _locationStoreMock
+        _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ChargerConnection?)null);
+            .ReturnsAsync((ChargerRoute?)null);
 
         var (sut, _) = CreateSut();
 
@@ -469,7 +466,7 @@ public class OcppCallRouterShould
     public async Task SubmitCallAsync_WhenSendFails_SettlesFailureRemovesRouteAndRethrows()
     {
         _transportMock
-            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Setup(t => t.SendAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("wire down"));
         var request = new OcppCallRequest("Reset-1", "Reset", "{}");
 
@@ -505,28 +502,15 @@ public class OcppCallRouterShould
                 r.ErrorMessage == "Error contacting charging station")), Times.Once);
         Assert.False(await table.Contains("Reset-1"));
         _transportMock.Verify(t => t.SendAsync(
-            It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ----------------------------------------------------------------
-    // Connect / disconnect
+    // Disconnect
     // ----------------------------------------------------------------
 
     [Fact]
-    public async Task HandleConnectAsync_ObservesLocationBypassingRefreshThrottle()
-    {
-        var connection = new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT);
-        var (sut, _) = CreateSut();
-
-        await sut.HandleConnectAsync(CLIENT_ID, connection);
-
-        _locationStoreMock.Verify(
-            l => l.ObserveAsync(CLIENT_ID, connection, It.IsAny<CancellationToken>(), true),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task HandleDisconnectAsync_WhenRemoveSucceeds_Unboots()
+    public async Task HandleDisconnectAsync_WhenRouteMatchesConnection_DisconnectsClient()
     {
         var (sut, _) = CreateSut();
 
@@ -536,14 +520,11 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleDisconnectAsync_WhenRemoveFailsButNoRecordExists_Unboots()
+    public async Task HandleDisconnectAsync_WhenNoRouteExists_DisconnectsClient()
     {
-        _locationStoreMock
-            .Setup(l => l.TryRemoveAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-        _locationStoreMock
+        _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ChargerConnection?)null);
+            .ReturnsAsync((ChargerRoute?)null);
 
         var (sut, _) = CreateSut();
 
@@ -553,14 +534,11 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleDisconnectAsync_WhenRemoveFailsAndAnotherConnectionExists_DoesNotUnboot()
+    public async Task HandleDisconnectAsync_WhenRouteBelongsToAnotherConnection_DoesNotDisconnectClient()
     {
-        _locationStoreMock
-            .Setup(l => l.TryRemoveAsync(CLIENT_ID, CONNECTION_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-        _locationStoreMock
+        _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerConnection(ROUTING_KEY, "newer-connection", CONNECTED_AT));
+            .ReturnsAsync(new ChargerRoute(ROUTING_KEY, "newer-connection"));
 
         var (sut, _) = CreateSut();
 
@@ -577,7 +555,7 @@ public class OcppCallRouterShould
         string payload,
         string routingKey = ROUTING_KEY,
         string connectionId = CONNECTION_ID) =>
-        new(CLIENT_ID, connectionId, routingKey, CONNECTED_AT, Encoding.UTF8.GetBytes(payload));
+        new(CLIENT_ID, connectionId, routingKey, Encoding.UTF8.GetBytes(payload));
 
     private static string BuildCall(string messageId, string action, string payload) =>
         $"[2,\"{messageId}\",\"{action}\",{payload}]";

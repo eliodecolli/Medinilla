@@ -21,7 +21,7 @@ public class OcppCallRouter(
     BaseOcppRoutingTable outboundTable,
     ICommandExecutionService executionService,
     IChargerTransport transport,
-    IChargerLocationStore locationStore) : IOcppCallRouter
+    IChargerRouteTable routeTable) : IOcppCallRouter
 {
     public async Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default)
     {
@@ -42,18 +42,6 @@ public class OcppCallRouter(
             case OcppJMessageType.CALL:
             {
                 var call = parser.ParseCall();
-                var connection = new ChargerConnection(frame.RoutingKey, frame.ConnectionId, frame.ConnectedAtUnixMs);
-                var update = await locationStore
-                    .ObserveAsync(frame.ChargerId, connection, ct)
-                    .ConfigureAwait(false);
-                if (update == LocationUpdate.Stale)
-                {
-                    _logger.LogDebug(
-                        "Ignoring stale connection {ConnectionId} for {Charger}.",
-                        connection.ConnectionId,
-                        frame.ChargerId);
-                }
-
                 await HandleInboundCallAsync(frame, call, ct).ConfigureAwait(false);
                 return;
             }
@@ -81,13 +69,10 @@ public class OcppCallRouter(
         }
     }
 
-    public Task HandleConnectAsync(string chargerId, ChargerConnection connection, CancellationToken ct = default)
-        => locationStore.ObserveAsync(chargerId, connection, ct, bypassRefreshThrottle: true);
-
     public async Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
     {
-        var removed = await locationStore.TryRemoveAsync(chargerId, connectionId, ct).ConfigureAwait(false);
-        if (removed || await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false) is null)
+        var route = await routeTable.GetAsync(chargerId, ct).ConfigureAwait(false);
+        if (route is null || route.ConnectionId == connectionId)
         {
             await chargingStationBootingService.DisconnectClient(chargerId).ConfigureAwait(false);
         }
@@ -95,7 +80,7 @@ public class OcppCallRouter(
 
     public async Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
     {
-        var connection = await locationStore.GetAsync(chargerId, ct).ConfigureAwait(false)
+        var route = await routeTable.GetAsync(chargerId, ct).ConfigureAwait(false)
             ?? throw new ChargerNotConnectedException(chargerId);
 
         await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
@@ -104,7 +89,7 @@ public class OcppCallRouter(
         try
         {
             await outboundTable.Add(request.MessageId, request.Action).ConfigureAwait(false);
-            await transport.SendAsync(chargerId, connection, payload, ct).ConfigureAwait(false);
+            await transport.SendAsync(chargerId, route, payload, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -218,8 +203,8 @@ public class OcppCallRouter(
 
     private async Task SendReplyAsync(IngressFrame frame, byte[] payload, CancellationToken ct)
     {
-        var current = await locationStore.GetAsync(frame.ChargerId, ct).ConfigureAwait(false);
-        var target = current ?? new ChargerConnection(frame.RoutingKey, frame.ConnectionId, frame.ConnectedAtUnixMs);
+        var target = await routeTable.GetAsync(frame.ChargerId, ct).ConfigureAwait(false)
+            ?? new ChargerRoute(frame.RoutingKey, frame.ConnectionId);
 
         try
         {

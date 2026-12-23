@@ -30,7 +30,7 @@ public class CoreCompositionShould
         services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp201);
         services.AssertNoUnkeyed<IOcppCallRouter>();
         services.AssertSingle<IChargerTransport>();
-        services.AssertSingle<IChargerLocationStore>();
+        services.AssertSingle<IChargerRouteTable>();
         services.AssertSingle<BaseOcppRoutingTable>();
         services.AssertSingle<IChargerEventPublisher>();
         services.AssertHostedServices("RedisWorkQueueWorker");
@@ -56,7 +56,7 @@ public class CoreCompositionShould
 
         scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
         scope.ServiceProvider.GetRequiredService<IChargerTransport>();
-        scope.ServiceProvider.GetRequiredService<IChargerLocationStore>();
+        scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
         scope.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>();
         scope.ServiceProvider.GetRequiredService<IChargerEventPublisher>();
     }

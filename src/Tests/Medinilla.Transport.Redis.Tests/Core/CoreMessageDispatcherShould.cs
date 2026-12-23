@@ -15,7 +15,6 @@ public class CoreMessageDispatcherShould : IDisposable
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
-    private const long CONNECTED_AT = 1730000000123L;
 
     private readonly Mock<ICoreMessageSource> _messageSourceMock = new();
     private readonly Mock<ILogger<CoreMessageDispatcher>> _loggerMock = new();
@@ -45,7 +44,6 @@ public class CoreMessageDispatcherShould : IDisposable
         byte[] payload,
         string connectionId = CONNECTION_ID,
         string routingKey = ROUTING_KEY,
-        long connectedAtUnixMs = CONNECTED_AT,
         string protocol = "")
         => new(new QueuedMessageRequest
         {
@@ -56,7 +54,6 @@ public class CoreMessageDispatcherShould : IDisposable
                 MessageType = type,
                 ClientIdentifier = CLIENT_ID,
                 ConnectionIdentifier = connectionId,
-                ConnectedAtUnixMs = connectedAtUnixMs,
                 Payload = ByteString.CopyFrom(payload),
                 Protocol = protocol,
             },
@@ -83,26 +80,22 @@ public class CoreMessageDispatcherShould : IDisposable
         Assert.Equal(CLIENT_ID, handled!.ChargerId);
         Assert.Equal(CONNECTION_ID, handled.ConnectionId);
         Assert.Equal(customRoutingKey, handled.RoutingKey);
-        Assert.Equal(CONNECTED_AT, handled.ConnectedAtUnixMs);
         Assert.Equal(ocpp, handled.Payload);
     }
 
     [Fact]
-    public async Task DispatchClientConnectToTheRouter()
+    public async Task IgnoreClientConnect()
     {
-        (string ChargerId, ChargerConnection Connection)? connected = null;
-        _routerMock
-            .Setup(r => r.HandleConnectAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<CancellationToken>()))
-            .Callback<string, ChargerConnection, CancellationToken>((charger, connection, _) =>
-                connected = (charger, connection))
-            .Returns(Task.CompletedTask);
-
         await CreateDispatcher().DispatchAsync(
             Work(CommsMessageType.ClientConnect, []));
 
-        Assert.NotNull(connected);
-        Assert.Equal(CLIENT_ID, connected!.Value.ChargerId);
-        Assert.Equal(new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT), connected.Value.Connection);
+        _routerMock.VerifyNoOtherCalls();
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Debug,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 
     [Fact]

@@ -57,17 +57,14 @@ public sealed class CoreMessageDispatcher(
                     request.ClientIdentifier,
                     comms.ConnectionIdentifier,
                     request.RoutingKey,
-                    comms.ConnectedAtUnixMs,
                     comms.Payload.ToByteArray()));
                 break;
 
             case CommsMessageType.ClientConnect:
-                await router.HandleConnectAsync(
+                logger.LogDebug(
+                    "Ignoring legacy ClientConnect for {client} on {routingKey}",
                     request.ClientIdentifier,
-                    new ChargerConnection(
-                        request.RoutingKey,
-                        comms.ConnectionIdentifier,
-                        comms.ConnectedAtUnixMs));
+                    request.RoutingKey);
                 break;
 
             case CommsMessageType.ClientDisconnect:

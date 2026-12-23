@@ -10,19 +10,18 @@ public class ChargerSocketShould
 {
     private const string TEST_CLIENT_ID = "TEST-CHARGER-001";
     private const string TEST_PROTOCOL = "ocpp2.0.1";
-    private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeMilliseconds(1730000000123L);
 
     private readonly FakeChargerIngress _ingress = new();
+    private readonly FakeMessageQueue _queue = new();
     private readonly ConnectionRegistry _registry;
-    private readonly FakeTimeProvider _timeProvider = new(Now);
 
     public ChargerSocketShould()
     {
         _registry = new ConnectionRegistry(NullLogger<ConnectionRegistry>.Instance);
     }
 
-    private ChargerSocket CreateSocket() =>
-        new(NullLogger<ChargerSocket>.Instance, _ingress, _registry, _timeProvider);
+    private ChargerSocket CreateSocket(IOcppMessageQueue? queue = null) =>
+        new(NullLogger<ChargerSocket>.Instance, _ingress, _registry, queue ?? _queue);
 
     private sealed record StartedSocket(
         ChargerSocket Socket,
@@ -47,25 +46,25 @@ public class ChargerSocketShould
     public void ThrowOnNullLogger()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new ChargerSocket(null!, _ingress, _registry, _timeProvider));
+            new ChargerSocket(null!, _ingress, _registry, _queue));
     }
 
     [Fact]
     public void ThrowOnNullIngress()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new ChargerSocket(NullLogger<ChargerSocket>.Instance, null!, _registry, _timeProvider));
+            new ChargerSocket(NullLogger<ChargerSocket>.Instance, null!, _registry, _queue));
     }
 
     [Fact]
     public void ThrowOnNullRegistry()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new ChargerSocket(NullLogger<ChargerSocket>.Instance, _ingress, null!, _timeProvider));
+            new ChargerSocket(NullLogger<ChargerSocket>.Instance, _ingress, null!, _queue));
     }
 
     [Fact]
-    public void ThrowOnNullTimeProvider()
+    public void ThrowOnNullQueue()
     {
         Assert.Throws<ArgumentNullException>(() =>
             new ChargerSocket(NullLogger<ChargerSocket>.Instance, _ingress, _registry, null!));
@@ -253,29 +252,27 @@ public class ChargerSocketShould
     }
 
     [Fact]
-    public async Task ConnectedAtUnixMsStaysFixedForTheLifeOfTheSocket()
+    public async Task ConnectUsesTheSameSessionForTheLifeOfTheSocket()
     {
         var socket = CreateSocket();
         var (_, ws, consume, _) = await StartConsumeAsync(socket);
 
-        var connectedAt = Assert.Single(_ingress.Connects).ConnectedAtUnixMs;
-        Assert.Equal(Now.ToUnixTimeMilliseconds(), connectedAt);
-        Assert.Equal(TEST_PROTOCOL, Assert.Single(_ingress.Connects).Protocol);
+        var connect = Assert.Single(_ingress.Connects);
+        Assert.Equal(TEST_CLIENT_ID, connect.ChargerId);
+        Assert.Equal(TEST_PROTOCOL, connect.Protocol);
 
-        _timeProvider.UtcNow = Now.AddMinutes(5);
         ws.Push(Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"));
         await TestWebSocket.UntilAsync(() => _ingress.Frames.Count == 1, "first frame forwarded");
-        _timeProvider.UtcNow = Now.AddMinutes(10);
         ws.Push(Encoding.UTF8.GetBytes("[2,\"req-2\",\"BootNotification\",{}]"));
         await TestWebSocket.UntilAsync(() => _ingress.Frames.Count == 2, "second frame forwarded");
 
-        Assert.All(_ingress.Frames, frame => Assert.Equal(connectedAt, frame.Session.ConnectedAtUnixMs));
+        Assert.All(_ingress.Frames, frame => Assert.Equal(connect, frame.Session));
 
         ws.PushClose();
         await consume;
         await socket.DisposeAsync();
 
-        Assert.Equal(connectedAt, Assert.Single(_ingress.Disconnects).ConnectedAtUnixMs);
+        Assert.Equal(connect, Assert.Single(_ingress.Disconnects));
     }
 
     [Fact]
@@ -361,4 +358,135 @@ public class ChargerSocketShould
         ws.PushClose();
         await consume;
     }
+
+    [Fact]
+    public async Task RouteReceivedFrameThroughQueueAndApplyActions()
+    {
+        var toCore = Encoding.UTF8.GetBytes("to-core");
+        var toCharger = Encoding.UTF8.GetBytes("to-charger");
+        var queue = new FakeMessageQueue
+        {
+            OnFromCharger = _ => new OcppQueueActions([toCore], [toCharger]),
+        };
+        await using var socket = CreateSocket(queue);
+        var (_, ws, consume, sent) = await StartConsumeAsync(socket);
+        var incoming = Encoding.UTF8.GetBytes("incoming");
+
+        ws.Push(incoming);
+        await TestWebSocket.UntilAsync(
+            () => _ingress.Frames.Count == 1 && sent.Count == 1,
+            "queue actions applied");
+
+        Assert.Equal(incoming, Assert.Single(queue.FromChargerFrames));
+        Assert.Equal(toCore, Assert.Single(_ingress.Frames).Frame);
+        Assert.Equal(toCharger, Assert.Single(sent));
+
+        ws.PushClose();
+        await consume;
+    }
+
+    [Fact]
+    public async Task RouteDeliveryThroughQueueAndApplyActions()
+    {
+        var toCore = Encoding.UTF8.GetBytes("to-core");
+        var toCharger = Encoding.UTF8.GetBytes("to-charger");
+        var queue = new FakeMessageQueue
+        {
+            OnFromCore = _ => new OcppQueueActions([toCore], [toCharger]),
+        };
+        await using var socket = CreateSocket(queue);
+        var (_, ws, consume, sent) = await StartConsumeAsync(socket);
+        var delivery = Encoding.UTF8.GetBytes("delivery");
+
+        Assert.True(await socket.WriteAsync(delivery));
+
+        Assert.Equal(delivery, Assert.Single(queue.FromCoreFrames));
+        Assert.Equal(toCore, Assert.Single(_ingress.Frames).Frame);
+        Assert.Equal(toCharger, Assert.Single(sent));
+
+        ws.PushClose();
+        await consume;
+    }
+
+    [Fact]
+    public async Task ReturnTrueWhenDeliveryIsBuffered()
+    {
+        var queue = new FakeMessageQueue
+        {
+            OnFromCore = _ => OcppQueueActions.None,
+        };
+        await using var socket = CreateSocket(queue);
+        var (_, ws, consume, sent) = await StartConsumeAsync(socket);
+        var delivery = Encoding.UTF8.GetBytes("buffered");
+
+        Assert.True(await socket.WriteAsync(delivery));
+
+        Assert.Equal(delivery, Assert.Single(queue.FromCoreFrames));
+        Assert.Empty(_ingress.Frames);
+        Assert.Empty(sent);
+
+        ws.PushClose();
+        await consume;
+    }
+
+    [Fact]
+    public async Task ApplyCloseFramesBeforeDisconnect()
+    {
+        var closeFrame = Encoding.UTF8.GetBytes("close-error");
+        var queue = new FakeMessageQueue
+        {
+            OnClose = () => new OcppQueueActions([closeFrame], []),
+        };
+        var socket = CreateSocket(queue);
+        var (_, ws, consume, _) = await StartConsumeAsync(socket);
+
+        ws.PushClose();
+        await consume;
+        await socket.DisposeAsync();
+
+        Assert.Equal(1, queue.CloseCalls);
+        Assert.Equal(closeFrame, Assert.Single(_ingress.Frames).Frame);
+        Assert.Single(_ingress.Disconnects);
+        var events = _ingress.Events.ToList();
+        var frameIndex = events.IndexOf("frame");
+        var disconnectIndex = events.IndexOf("disconnect");
+        Assert.True(frameIndex >= 0);
+        Assert.True(disconnectIndex > frameIndex);
+    }
+
+    [Fact]
+    public async Task ApplySweepActionsWhileConsuming()
+    {
+        var sweepFrame = Encoding.UTF8.GetBytes("sweep-frame");
+        var gate = new object();
+        var swept = false;
+        var queue = new FakeMessageQueue
+        {
+            SweepInterval = TimeSpan.FromMilliseconds(20),
+            OnSweep = () =>
+            {
+                lock (gate)
+                {
+                    if (swept)
+                    {
+                        return OcppQueueActions.None;
+                    }
+
+                    swept = true;
+                    return new OcppQueueActions([sweepFrame], []);
+                }
+            },
+        };
+        await using var socket = CreateSocket(queue);
+        var (_, ws, consume, _) = await StartConsumeAsync(socket);
+
+        await TestWebSocket.UntilAsync(() => _ingress.Frames.Count == 1, "sweep action applied");
+
+        Assert.True(queue.SweepCalls >= 1);
+        Assert.Equal(sweepFrame, Assert.Single(_ingress.Frames).Frame);
+
+        ws.PushClose();
+        await consume;
+    }
 }
+

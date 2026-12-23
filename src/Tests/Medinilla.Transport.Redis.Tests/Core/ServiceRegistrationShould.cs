@@ -32,7 +32,7 @@ public class ServiceRegistrationShould
         Assert.NotNull(resolved.GetRequiredService<IMessagePublisher>());
         Assert.NotNull(resolved.GetRequiredService<IReceiver>());
         Assert.NotNull(resolved.GetRequiredService<ICoreMessageSource>());
-        Assert.NotNull(resolved.GetRequiredService<IChargerLocationStore>());
+        Assert.IsType<RedisChargerRouteTable>(resolved.GetRequiredService<IChargerRouteTable>());
         Assert.IsType<RedisRoutingTable>(resolved.GetRequiredService<BaseOcppRoutingTable>());
         Assert.IsType<ChargerTransport>(resolved.GetRequiredService<IChargerTransport>());
         Assert.IsType<RedisChargerEventPublisher>(resolved.GetRequiredService<IChargerEventPublisher>());
