@@ -8,8 +8,7 @@ namespace Medinilla.RealTime.Tests;
 
 public class RedisReceiverShould
 {
-    private const string QUEUE_A = "medinilla.core.request";
-    private const string QUEUE_B = "medinilla.ocpp.ready";
+    private const string QUEUE = "medinilla.core.request";
 
     private readonly Mock<IDatabase> _dbMock = new();
     private readonly Mock<ILogger<IReceiver>> _loggerMock = new();
@@ -17,7 +16,7 @@ public class RedisReceiverShould
     private RedisReceiver CreateReceiver() => new(_dbMock.Object, _loggerMock.Object);
 
     [Fact]
-    public async Task ReturnTheWinningQueueAndPayload()
+    public async Task ReturnThePayloadAndBlockOnTheQueue()
     {
         var payload = new byte[] { 1, 2, 3 };
         object[]? sent = null;
@@ -25,14 +24,12 @@ public class RedisReceiverShould
         _dbMock
             .Setup(db => db.ExecuteAsync("BLPOP", It.IsAny<object[]>()))
             .Callback<string, object[]>((_, args) => sent = args)
-            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE_B, payload }));
+            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE, payload }));
 
-        var message = await CreateReceiver().ReceiveAnyAsync([QUEUE_A, QUEUE_B]);
+        var received = await CreateReceiver().ReceiveAsync(QUEUE);
 
-        Assert.NotNull(message);
-        Assert.Equal(QUEUE_B, message!.Queue);
-        Assert.Equal(payload, message.Payload);
-        Assert.Equal(new object[] { QUEUE_A, QUEUE_B, "3" }, sent);
+        Assert.Equal(payload, received);
+        Assert.Equal(new object[] { QUEUE, "3" }, sent);
     }
 
     [Fact]
@@ -41,37 +38,20 @@ public class RedisReceiverShould
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        Assert.Null(await CreateReceiver().ReceiveAnyAsync([QUEUE_A], cts.Token));
+        Assert.Null(await CreateReceiver().ReceiveAsync(QUEUE, cts.Token));
     }
 
     [Fact]
-    public async Task RetryAfterAnErrorAndReturnTheMessage()
-    {
-        var payload = new byte[] { 1, 2, 3 };
-
-        _dbMock
-            .SetupSequence(db => db.ExecuteAsync("BLPOP", It.IsAny<object[]>()))
-            .ThrowsAsync(new InvalidOperationException("redis down"))
-            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE_B, payload }));
-
-        var message = await CreateReceiver().ReceiveAnyAsync([QUEUE_A, QUEUE_B]);
-
-        Assert.NotNull(message);
-        Assert.Equal(QUEUE_B, message!.Queue);
-        Assert.Equal(payload, message.Payload);
-    }
-
-    [Fact]
-    public async Task RetryAfterAnErrorAndReturnThePayloadOnASingleQueue()
+    public async Task RetryAfterAnErrorAndReturnThePayload()
     {
         var payload = new byte[] { 4, 5, 6 };
 
         _dbMock
             .SetupSequence(db => db.ExecuteAsync("BLPOP", It.IsAny<object[]>()))
             .ThrowsAsync(new InvalidOperationException("redis down"))
-            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE_A, payload }));
+            .ReturnsAsync(RedisResult.Create(new RedisValue[] { QUEUE, payload }));
 
-        var received = await CreateReceiver().ReceiveAsync(QUEUE_A);
+        var received = await CreateReceiver().ReceiveAsync(QUEUE);
 
         Assert.Equal(payload, received);
     }
@@ -86,10 +66,10 @@ public class RedisReceiverShould
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
         var stopwatch = Stopwatch.StartNew();
 
-        var message = await CreateReceiver().ReceiveAnyAsync([QUEUE_A], cts.Token);
+        var received = await CreateReceiver().ReceiveAsync(QUEUE, cts.Token);
 
         stopwatch.Stop();
-        Assert.Null(message);
+        Assert.Null(received);
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), $"Took {stopwatch.Elapsed}.");
     }
 }

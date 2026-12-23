@@ -3,10 +3,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Transport.Redis.Core;
 
-internal sealed class RedisIngressWorker(
+internal sealed class RedisWorkQueueWorker(
     ICoreMessageSource messageSource,
     CoreMessageDispatcher dispatcher,
-    ILogger<RedisIngressWorker> logger) : BackgroundService
+    ILogger<RedisWorkQueueWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

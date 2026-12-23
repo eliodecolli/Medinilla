@@ -8,7 +8,7 @@ namespace Medinilla.Transport.Redis.Core;
 
 internal sealed class ChargerTransport(IMessagePublisher publisher) : IChargerTransport
 {
-    public async Task SendAsync(string chargerId, ChargerConnection to, byte[] ocppFrame, CancellationToken ct = default)
+    public async Task SendAsync(string chargerId, ChargerRoute to, byte[] ocppFrame, CancellationToken ct = default)
     {
         var comms = new CommsMessage
         {

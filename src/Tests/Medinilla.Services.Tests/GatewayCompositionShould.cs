@@ -1,9 +1,12 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Gateway;
 using Medinilla.Services.Gateway;
 using Medinilla.Services.Tests.Integration;
+using Medinilla.Transport.Redis.Gateway;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Medinilla.Services.Tests;
 
@@ -12,10 +15,13 @@ public class GatewayCompositionShould
     private static IConfiguration Config(string redisUri = "localhost:6379") =>
         CompositionTestHelpers.Configuration(
             ("Redis:Uri", redisUri),
-            ("Comms:RequestQueue", "medinilla.core.request"));
+            ("Comms:RequestQueue", "medinilla.core.request"),
+            ("Ocpp:Sequencing:InboundQueueLimit", "3"),
+            ("Ocpp:Sequencing:CallTimeout", "00:01:30"),
+            ("Ocpp:Sequencing:SweepInterval", "00:00:05"));
 
     [Fact]
-    public void RegisterEveryPortExactlyOnceAndOnlyTheDeliveryWorker()
+    public void RegisterEveryPortExactlyOnceAndTheDeliveryAndSequencingWorkers()
     {
         var services = CompositionTestHelpers.CreateServices();
         HostComposition.Configure(services, Config());
@@ -24,8 +30,16 @@ public class GatewayCompositionShould
 
         services.AssertSingle<IChargerIngress>();
         services.AssertSingle<IChargerConnections>();
+        services.AssertSingle<IChargerRouteTable>();
         services.AssertSingle<IChargerAuthenticator>();
-        services.AssertHostedServices("RedisDeliveryWorker");
+        services.AssertSingle<IOcppMessageQueue>();
+        Assert.Equal(2, services.Count(d => d.ServiceType == typeof(IHostedService)));
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(IHostedService) &&
+            d.ImplementationType == typeof(RedisDeliveryWorker));
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(GatewayRouteKeeper) &&
+            d.Lifetime == ServiceLifetime.Singleton);
     }
 
     [Fact]
@@ -43,8 +57,9 @@ public class GatewayCompositionShould
         using var provider = services.BuildProvider();
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetRequiredService<IChargerIngress>();
-        scope.ServiceProvider.GetRequiredService<IChargerConnections>();
+        CompositionTestHelpers.AssertSequencingRegistered(provider);
         scope.ServiceProvider.GetRequiredService<IChargerAuthenticator>();
+        scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
+        scope.ServiceProvider.GetRequiredService<GatewayRouteKeeper>();
     }
 }

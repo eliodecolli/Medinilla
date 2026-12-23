@@ -4,7 +4,6 @@ using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using System.Text;
@@ -16,11 +15,10 @@ public class CoreMessageDispatcherShould : IDisposable
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
-    private const long CONNECTED_AT = 1730000000123L;
 
     private readonly Mock<ICoreMessageSource> _messageSourceMock = new();
     private readonly Mock<ILogger<CoreMessageDispatcher>> _loggerMock = new();
-    private readonly Mock<ILogger<RedisIngressWorker>> _workerLoggerMock = new();
+    private readonly Mock<ILogger<RedisWorkQueueWorker>> _workerLoggerMock = new();
     private readonly Mock<IOcppCallRouter> _routerMock = new();
 
     private readonly ServiceProvider _serviceProvider;
@@ -41,12 +39,11 @@ public class CoreMessageDispatcherShould : IDisposable
     private CoreMessageDispatcher CreateDispatcher()
         => new(_serviceProvider, _loggerMock.Object);
 
-    private static IngressMessage Ingress(
+    private static WorkQueueMessage Work(
         CommsMessageType type,
         byte[] payload,
         string connectionId = CONNECTION_ID,
         string routingKey = ROUTING_KEY,
-        long connectedAtUnixMs = CONNECTED_AT,
         string protocol = "")
         => new(new QueuedMessageRequest
         {
@@ -57,7 +54,6 @@ public class CoreMessageDispatcherShould : IDisposable
                 MessageType = type,
                 ClientIdentifier = CLIENT_ID,
                 ConnectionIdentifier = connectionId,
-                ConnectedAtUnixMs = connectedAtUnixMs,
                 Payload = ByteString.CopyFrom(payload),
                 Protocol = protocol,
             },
@@ -78,32 +74,28 @@ public class CoreMessageDispatcherShould : IDisposable
             .Returns(Task.CompletedTask);
 
         await CreateDispatcher().DispatchAsync(
-            Ingress(CommsMessageType.OcppFrame, ocpp, CONNECTION_ID, customRoutingKey));
+            Work(CommsMessageType.OcppFrame, ocpp, CONNECTION_ID, customRoutingKey));
 
         Assert.NotNull(handled);
         Assert.Equal(CLIENT_ID, handled!.ChargerId);
         Assert.Equal(CONNECTION_ID, handled.ConnectionId);
         Assert.Equal(customRoutingKey, handled.RoutingKey);
-        Assert.Equal(CONNECTED_AT, handled.ConnectedAtUnixMs);
         Assert.Equal(ocpp, handled.Payload);
     }
 
     [Fact]
-    public async Task DispatchClientConnectToTheRouter()
+    public async Task IgnoreClientConnect()
     {
-        (string ChargerId, ChargerConnection Connection)? connected = null;
-        _routerMock
-            .Setup(r => r.HandleConnectAsync(It.IsAny<string>(), It.IsAny<ChargerConnection>(), It.IsAny<CancellationToken>()))
-            .Callback<string, ChargerConnection, CancellationToken>((charger, connection, _) =>
-                connected = (charger, connection))
-            .Returns(Task.CompletedTask);
-
         await CreateDispatcher().DispatchAsync(
-            Ingress(CommsMessageType.ClientConnect, []));
+            Work(CommsMessageType.ClientConnect, []));
 
-        Assert.NotNull(connected);
-        Assert.Equal(CLIENT_ID, connected!.Value.ChargerId);
-        Assert.Equal(new ChargerConnection(ROUTING_KEY, CONNECTION_ID, CONNECTED_AT), connected.Value.Connection);
+        _routerMock.VerifyNoOtherCalls();
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Debug,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 
     [Fact]
@@ -117,7 +109,7 @@ public class CoreMessageDispatcherShould : IDisposable
             .Returns(Task.CompletedTask);
 
         await CreateDispatcher().DispatchAsync(
-            Ingress(CommsMessageType.ClientDisconnect, []));
+            Work(CommsMessageType.ClientDisconnect, []));
 
         Assert.NotNull(disconnected);
         Assert.Equal(CLIENT_ID, disconnected!.Value.ChargerId);
@@ -125,19 +117,24 @@ public class CoreMessageDispatcherShould : IDisposable
     }
 
     [Fact]
-    public async Task DispatchReadyChargerIdsToTheRouter()
+    public async Task ResolveTheRouterKeyedByTheEnvelopeProtocol()
     {
-        const string readyCharger = "charger-from-ready-list";
+        var otherRouterMock = new Mock<IOcppCallRouter>();
+        var services = new ServiceCollection();
+        services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp201, (_, _) => _routerMock.Object);
+        services.AddKeyedScoped<IOcppCallRouter>("ocpp1.6", (_, _) => otherRouterMock.Object);
+        using var provider = services.BuildServiceProvider();
+        var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
 
-        string? dispatched = null;
-        _routerMock
-            .Setup(r => r.DispatchReadyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, CancellationToken>((charger, _) => dispatched = charger)
-            .Returns(Task.CompletedTask);
+        await dispatcher.DispatchAsync(Work(
+            CommsMessageType.OcppFrame,
+            Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"),
+            protocol: "ocpp1.6"));
 
-        await CreateDispatcher().DispatchAsync(new ChargerReadyMessage(readyCharger));
-
-        Assert.Equal(readyCharger, dispatched);
+        otherRouterMock.Verify(
+            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
+        _routerMock.Verify(
+            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -149,11 +146,11 @@ public class CoreMessageDispatcherShould : IDisposable
 
         var dispatcher = CreateDispatcher();
         await dispatcher.DispatchAsync(
-            Ingress(CommsMessageType.OcppRequest, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
+            Work(CommsMessageType.OcppRequest, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
         await dispatcher.DispatchAsync(
-            Ingress(CommsMessageType.OcppResponse, Encoding.UTF8.GetBytes("[3,\"req-1\",{}]")));
+            Work(CommsMessageType.OcppResponse, Encoding.UTF8.GetBytes("[3,\"req-1\",{}]")));
         await dispatcher.DispatchAsync(
-            Ingress(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-2\",\"BootNotification\",{}]")));
+            Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-2\",\"BootNotification\",{}]")));
 
         _routerMock.Verify(
             r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -167,9 +164,9 @@ public class CoreMessageDispatcherShould : IDisposable
             .Returns(Task.CompletedTask);
 
         var dispatcher = CreateDispatcher();
-        await dispatcher.DispatchAsync(new IngressMessage([0xFF, 0xFF, 0xFF, 0xFF]));
+        await dispatcher.DispatchAsync(new WorkQueueMessage([0xFF, 0xFF, 0xFF, 0xFF]));
         await dispatcher.DispatchAsync(
-            Ingress(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
+            Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
 
         _routerMock.Verify(
             r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -185,7 +182,7 @@ public class CoreMessageDispatcherShould : IDisposable
         var dispatcher = CreateDispatcher();
         await dispatcher.DispatchAsync(new UnknownMessage());
         await dispatcher.DispatchAsync(
-            Ingress(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
+            Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
 
         _routerMock.Verify(
             r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -195,7 +192,7 @@ public class CoreMessageDispatcherShould : IDisposable
     public async Task WorkerDispatchesReceivedMessagesUntilStopped()
     {
         var frame = Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]");
-        var message = Ingress(CommsMessageType.OcppFrame, frame);
+        var message = Work(CommsMessageType.OcppFrame, frame);
 
         var handled = new TaskCompletionSource<IngressFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
         _routerMock
@@ -217,7 +214,7 @@ public class CoreMessageDispatcherShould : IDisposable
                 return null;
             });
 
-        var worker = new RedisIngressWorker(
+        var worker = new RedisWorkQueueWorker(
             _messageSourceMock.Object,
             CreateDispatcher(),
             _workerLoggerMock.Object);

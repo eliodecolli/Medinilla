@@ -2,7 +2,6 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -13,36 +12,33 @@ public class InProcessTransportShould
     private const string CHARGER = "CHARGER-A";
     private const string CONNECTION = "conn-1";
     private const string PROTOCOL = OcppProtocols.Ocpp201;
-    private const long CONNECTED_AT = 1_730_000_000_000L;
 
-    private static readonly ChargerSession Session = new(CHARGER, CONNECTION, PROTOCOL, CONNECTED_AT);
+    private static readonly ChargerSession Session = new(CHARGER, CONNECTION, PROTOCOL);
 
-    private static (ServiceProvider Provider, FakeRouter Router, FakeConnections Connections) BuildServices()
+    private static (ServiceProvider Provider, FakeCallRouter Router, FakeConnections Connections) BuildServices()
     {
-        var router = new FakeRouter();
+        var router = new FakeCallRouter();
         var connections = new FakeConnections();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddInProcessTransport();
-        services.AddInProcessReadyWorker();
         services.AddKeyedSingleton<IOcppCallRouter>(PROTOCOL, router);
         services.AddSingleton<IChargerConnections>(connections);
         return (services.BuildServiceProvider(), router, connections);
     }
 
     [Fact]
-    public async Task ConnectCallsHandleConnectWithTheInProcessRoutingKey()
+    public async Task ConnectRegistersTheInProcessRouteWithoutCallingTheRouter()
     {
         var (provider, router, _) = BuildServices();
         await using var _provider = provider;
 
         await provider.GetRequiredService<IChargerIngress>().ConnectAsync(Session);
 
-        Assert.Equal(CHARGER, router.ConnectedChargerId);
-        var connection = Assert.IsType<ChargerConnection>(router.Connection);
-        Assert.Equal(InProcessTransport.RoutingKey, connection.RoutingKey);
-        Assert.Equal(CONNECTION, connection.ConnectionId);
-        Assert.Equal(CONNECTED_AT, connection.ConnectedAtUnixMs);
+        var route = await provider.GetRequiredService<IChargerRouteTable>().GetAsync(CHARGER);
+        Assert.Equal(new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION), route);
+        Assert.Empty(router.Frames);
+        Assert.Empty(router.Disconnects);
     }
 
     [Fact]
@@ -54,24 +50,33 @@ public class InProcessTransportShould
 
         await provider.GetRequiredService<IChargerIngress>().FrameAsync(Session, frame);
 
-        var ingressFrame = Assert.IsType<IngressFrame>(router.Frame);
+        var ingressFrame = Assert.Single(router.Frames);
         Assert.Equal(CHARGER, ingressFrame.ChargerId);
         Assert.Equal(CONNECTION, ingressFrame.ConnectionId);
         Assert.Equal(InProcessTransport.RoutingKey, ingressFrame.RoutingKey);
-        Assert.Equal(CONNECTED_AT, ingressFrame.ConnectedAtUnixMs);
         Assert.Equal(frame, ingressFrame.Payload);
     }
 
     [Fact]
-    public async Task DisconnectCallsHandleDisconnect()
+    public async Task DisconnectUnregistersTheRouteThenCallsHandleDisconnect()
     {
         var (provider, router, _) = BuildServices();
         await using var _provider = provider;
+        var table = provider.GetRequiredService<IChargerRouteTable>();
+        var ingress = provider.GetRequiredService<IChargerIngress>();
+        await ingress.ConnectAsync(Session);
+        Assert.NotNull(await table.GetAsync(CHARGER));
 
-        await provider.GetRequiredService<IChargerIngress>().DisconnectAsync(Session);
+        ChargerRoute? routeAtDisconnect = null;
+        router.OnDisconnect = async (charger, _) => routeAtDisconnect = await table.GetAsync(charger);
 
-        Assert.Equal(CHARGER, router.DisconnectedChargerId);
-        Assert.Equal(CONNECTION, router.DisconnectedConnectionId);
+        await ingress.DisconnectAsync(Session);
+
+        Assert.Null(routeAtDisconnect);
+        Assert.Null(await table.GetAsync(CHARGER));
+        var disconnected = Assert.Single(router.Disconnects);
+        Assert.Equal(CHARGER, disconnected.ChargerId);
+        Assert.Equal(CONNECTION, disconnected.ConnectionId);
     }
 
     [Fact]
@@ -80,7 +85,7 @@ public class InProcessTransportShould
         var (provider, _, connections) = BuildServices();
         await using var _provider = provider;
         var frame = new byte[] { 5, 6, 7, 8 };
-        var to = new ChargerConnection(InProcessTransport.RoutingKey, CONNECTION, CONNECTED_AT);
+        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION);
 
         await provider.GetRequiredService<IChargerTransport>().SendAsync(CHARGER, to, frame);
 
@@ -96,40 +101,9 @@ public class InProcessTransportShould
         var (provider, _, connections) = BuildServices();
         await using var _provider = provider;
         connections.Result = false;
-        var to = new ChargerConnection(InProcessTransport.RoutingKey, CONNECTION, CONNECTED_AT);
+        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION);
 
         await provider.GetRequiredService<IChargerTransport>().SendAsync(CHARGER, to, [1]);
-    }
-
-    [Fact]
-    public async Task EnqueueDispatchesReadyThroughTheWorker()
-    {
-        var (provider, router, _) = BuildServices();
-        await using var _provider = provider;
-        var hostedServices = provider.GetServices<IHostedService>().ToList();
-        Assert.Single(hostedServices);
-
-        foreach (var service in hostedServices)
-        {
-            await service.StartAsync(CancellationToken.None);
-        }
-
-        try
-        {
-            await provider.GetRequiredService<IOutboundCallQueue>().EnqueueAsync(
-                CHARGER,
-                new OutboundCall("m-1", "Reset", [1, 2, 3]));
-
-            var dispatched = await router.ReadyDispatch.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(CHARGER, dispatched);
-        }
-        finally
-        {
-            foreach (var service in hostedServices)
-            {
-                await service.StopAsync(CancellationToken.None);
-            }
-        }
     }
 
     [Fact]
@@ -144,19 +118,6 @@ public class InProcessTransportShould
     }
 
     [Fact]
-    public void AddInProcessReadyWorkerRegistersExactlyOneHostedService()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddInProcessTransport();
-        services.AddInProcessReadyWorker();
-        using var provider = services.BuildServiceProvider();
-
-        var hostedService = Assert.Single(provider.GetServices<IHostedService>());
-        Assert.IsType<InProcessReadyWorker>(hostedService);
-    }
-
-    [Fact]
     public void StatefulServicesAreSharedAcrossScopes()
     {
         var services = new ServiceCollection();
@@ -166,18 +127,11 @@ public class InProcessTransportShould
         using var first = provider.CreateScope();
         using var second = provider.CreateScope();
 
+        Assert.IsType<InMemoryChargerRouteTable>(
+            first.ServiceProvider.GetRequiredService<IChargerRouteTable>());
         Assert.Same(
-            first.ServiceProvider.GetRequiredService<ICallStateStore>(),
-            second.ServiceProvider.GetRequiredService<ICallStateStore>());
-        Assert.Same(
-            first.ServiceProvider.GetRequiredService<IChargerLocationStore>(),
-            second.ServiceProvider.GetRequiredService<IChargerLocationStore>());
-        Assert.Same(
-            first.ServiceProvider.GetRequiredService<IOutboundCallQueue>(),
-            second.ServiceProvider.GetRequiredService<IOutboundCallQueue>());
-        Assert.Same(
-            first.ServiceProvider.GetRequiredService<InProcessReadyReader>(),
-            second.ServiceProvider.GetRequiredService<InProcessReadyReader>());
+            first.ServiceProvider.GetRequiredService<IChargerRouteTable>(),
+            second.ServiceProvider.GetRequiredService<IChargerRouteTable>());
         Assert.IsType<InMemoryRoutingTable>(
             first.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>());
         Assert.Same(
@@ -186,45 +140,6 @@ public class InProcessTransportShould
         Assert.Same(
             first.ServiceProvider.GetRequiredService<InMemoryEventChannel>(),
             first.ServiceProvider.GetRequiredService<IChargerEventFeed>());
-    }
-
-    private sealed class FakeRouter : IOcppCallRouter
-    {
-        public string? ConnectedChargerId { get; private set; }
-        public ChargerConnection? Connection { get; private set; }
-        public IngressFrame? Frame { get; private set; }
-        public string? DisconnectedChargerId { get; private set; }
-        public string? DisconnectedConnectionId { get; private set; }
-        public TaskCompletionSource<string> ReadyDispatch { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task HandleConnectAsync(string chargerId, ChargerConnection connection, CancellationToken ct = default)
-        {
-            ConnectedChargerId = chargerId;
-            Connection = connection;
-            return Task.CompletedTask;
-        }
-
-        public Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default)
-        {
-            Frame = frame;
-            return Task.CompletedTask;
-        }
-
-        public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
-        {
-            DisconnectedChargerId = chargerId;
-            DisconnectedConnectionId = connectionId;
-            return Task.CompletedTask;
-        }
-
-        public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task DispatchReadyAsync(string chargerId, CancellationToken ct = default)
-        {
-            ReadyDispatch.TrySetResult(chargerId);
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class FakeConnections : IChargerConnections

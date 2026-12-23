@@ -1,6 +1,7 @@
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.Sequencing;
+using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Services.Core;
 using Medinilla.Services.Tests.Integration;
 using Microsoft.Extensions.Configuration;
@@ -19,7 +20,7 @@ public class CoreCompositionShould
             ("Webhooks:PayloadField", "payload"));
 
     [Fact]
-    public void RegisterEveryPortExactlyOnceAndOnlyTheCoreWorkers()
+    public void RegisterEveryPortExactlyOnceAndOnlyTheCoreWorker()
     {
         var services = CompositionTestHelpers.CreateServices();
         HostComposition.Configure(services, Config());
@@ -29,12 +30,13 @@ public class CoreCompositionShould
         services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp201);
         services.AssertNoUnkeyed<IOcppCallRouter>();
         services.AssertSingle<IChargerTransport>();
-        services.AssertSingle<ICallStateStore>();
-        services.AssertSingle<IOutboundCallQueue>();
-        services.AssertSingle<IChargerLocationStore>();
+        services.AssertSingle<IChargerRouteTable>();
         services.AssertSingle<BaseOcppRoutingTable>();
         services.AssertSingle<IChargerEventPublisher>();
-        services.AssertHostedServices("RedisIngressWorker", "OcppCallTimeoutSweeperWorker");
+        services.AssertHostedServices("RedisWorkQueueWorker");
+        Assert.DoesNotContain(services, d =>
+            d.ServiceType.FullName?.StartsWith("Medinilla.Sequencing.", StringComparison.Ordinal) == true ||
+            d.ImplementationType?.FullName?.StartsWith("Medinilla.Sequencing.", StringComparison.Ordinal) == true);
     }
 
     [Fact]
@@ -54,9 +56,7 @@ public class CoreCompositionShould
 
         scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
         scope.ServiceProvider.GetRequiredService<IChargerTransport>();
-        scope.ServiceProvider.GetRequiredService<ICallStateStore>();
-        scope.ServiceProvider.GetRequiredService<IOutboundCallQueue>();
-        scope.ServiceProvider.GetRequiredService<IChargerLocationStore>();
+        scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
         scope.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>();
         scope.ServiceProvider.GetRequiredService<IChargerEventPublisher>();
     }

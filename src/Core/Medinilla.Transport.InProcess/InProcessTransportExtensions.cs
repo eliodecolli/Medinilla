@@ -3,7 +3,6 @@ using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 
 namespace Medinilla.Transport.InProcess;
 
@@ -13,15 +12,10 @@ public static class InProcessTransportExtensions
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
 
-        services.AddSingleton<ICallStateStore, InMemoryCallStateStore>();
-        services.AddSingleton<IChargerLocationStore, InMemoryChargerLocationStore>();
+        services.AddSingleton<IChargerRouteTable, InMemoryChargerRouteTable>();
         services.AddSingleton<InMemoryRoutingTableStore>();
         services.AddSingleton(sp => new InMemoryRoutingTable(sp.GetRequiredService<InMemoryRoutingTableStore>()));
         services.AddSingleton<BaseOcppRoutingTable>(sp => sp.GetRequiredService<InMemoryRoutingTable>());
-
-        services.AddSingleton<InMemoryOutboundCallQueue>();
-        services.AddSingleton<IOutboundCallQueue>(sp => sp.GetRequiredService<InMemoryOutboundCallQueue>());
-        services.AddSingleton(sp => new InProcessReadyReader(sp.GetRequiredService<InMemoryOutboundCallQueue>().ReadyReader));
 
         services.AddSingleton<IChargerIngress, InProcessChargerIngress>();
         services.AddSingleton<IChargerTransport, InProcessChargerTransport>();
@@ -32,7 +26,4 @@ public static class InProcessTransportExtensions
 
         return services;
     }
-
-    public static IServiceCollection AddInProcessReadyWorker(this IServiceCollection services)
-        => services.AddHostedService<InProcessReadyWorker>();
 }

@@ -39,12 +39,12 @@ services.AddRedisTransport(o => ...).ForGateway();
 
 | Consumer | Use |
 | --- | --- |
-| `RedisChargerIngress` | Written to `QueuedMessageRequest.RoutingKey` |
+| `RedisChargerIngress` | Written to `ChargerRoute.RoutingKey` for the charger route and to `QueuedMessageRequest.RoutingKey` on envelopes |
 | `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync` |
 | `RedisDeliveryWorker` | Logs `instance.RoutingKey` at startup and on read errors |
 
 ## Properties
 
 - Not configurable. Config would collide across replicas.
-- Not persisted. A restarted process gets a new ID and a new delivery channel; stale charger location entries expire after `OcppSequencing.LocationTtl` (5 minutes).
-- Never sent to the CSMS directly. The CSMS learns the channel from the `QueuedMessageRequest.RoutingKey` envelope field.
+- Not persisted. A restarted process gets a new ID and a new delivery channel; charger route entries written by the old process expire after `OcppSequencing.RouteTtl` (90 seconds) because `GatewayRouteKeeper` no longer refreshes them.
+- Never sent to the CSMS directly. The CSMS learns the channel from the charger route (`ChargerRoute.RoutingKey`) and from the `QueuedMessageRequest.RoutingKey` envelope field.

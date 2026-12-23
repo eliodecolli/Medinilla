@@ -1,6 +1,6 @@
 ---
 title: Gateway
-description: WebSocket endpoint, per-connection socket and connection registry.
+description: WebSocket endpoint, charger sockets and connection registry.
 sidebar_position: 8
 ---
 
@@ -8,7 +8,7 @@ sidebar_position: 8
 
 Project: `Medinilla.Gateway` (`src/Core/Medinilla.Gateway`)
 
-Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side.
+Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side. Each `ChargerSocket` owns one `IOcppMessageQueue` from `Medinilla.Sequencing` and runs per-socket call sequencing itself.
 
 ## Entry points
 
@@ -20,7 +20,7 @@ public static IServiceCollection AddOcppWebSocketGateway(
     Action<GatewayOptions>? configure = null)
 ```
 
-Registers `GatewayOptions`, `ConnectionRegistry` (also exposed as `IChargerConnections`), the `IChargerAuthenticator` (allow-all default when none is registered), `TimeProvider`, and a transient `ChargerSocket`.
+Registers `GatewayOptions`, `ConnectionRegistry` (also exposed as `IChargerConnections`), the `IChargerAuthenticator` (allow-all default when none is registered), `TimeProvider`, and a transient `ChargerSocket`. `ChargerSocket` depends on `IOcppMessageQueue`, so the host must also call `AddOcppJSequencing()`; without it the socket cannot be resolved and the host fails at startup.
 
 `GatewayEndpointExtensions.cs`
 
@@ -58,22 +58,23 @@ ChargerSocket(
     ILogger<ChargerSocket> logger,
     IChargerIngress ingress,
     ConnectionRegistry registry,
-    TimeProvider timeProvider)
+    IOcppMessageQueue queue)
 ```
 
-Each socket gets a new connection id (a `Guid`). `Consume(WebSocket webSocket, string clientIdentifier, string protocol)`:
+Each socket gets a new connection id (a `Guid`) and one `IOcppMessageQueue` instance. `Consume(WebSocket webSocket, string clientIdentifier, string protocol)`:
 
-1. Builds `ChargerSession(clientIdentifier, connectionId, protocol, connectedAtUnixMs)`.
+1. Builds `ChargerSession(clientIdentifier, connectionId, protocol)`.
 2. Calls `registry.Register(chargerId, connectionId, this)`.
-3. Calls `ingress.ConnectAsync(session)`.
-4. Enters the receive loop until the socket closes or the token cancels.
-5. Cancels its token and calls `EndAsync`.
+3. Calls `ingress.ConnectAsync(session)` (in Redis this registers the charger route).
+4. Starts the sweep loop: when `queue.SweepInterval` is positive, a `PeriodicTimer` calls `Apply(session, queue.Sweep())` on each tick and logs errors without stopping.
+5. Enters the receive loop until the socket closes or the token cancels.
+6. Cancels its token, awaits the sweep loop, and calls `EndAsync`.
 
-**Register before connect:** the socket is registered in `ConnectionRegistry` before `ConnectAsync` tells Core about the connection. A queued outbound CALL dispatched on connect can therefore be delivered to this socket immediately.
+**Register before connect:** the socket is registered in `ConnectionRegistry` before `ConnectAsync` registers its route. A queued outbound CALL sent once the route exists can therefore be delivered to this socket immediately.
 
-Received messages are forwarded with `await ingress.FrameAsync(session, frame)`. A forwarding error is logged and that frame is dropped; the loop continues. Outbound writes go through `WriteAsync`, which returns `false` when the socket is not open and otherwise serialises text-frame writes under `_sendLock`.
+Received messages are passed through `queue.FromCharger(frame)` and the returned actions are applied: `ToCore` frames go through `await ingress.FrameAsync(session, frame)`, and `ToCharger` frames are written to the socket. A forwarding error is logged and the frame is dropped; the loop continues. Outbound deliveries from Core come through `ConnectionRegistry.SendAsync` into `WriteAsync(frame)`, which returns `false` when there is no session or the socket is not open and otherwise applies `queue.FromCore(frame)`. Raw writes are serialised under `_sendLock`, re-checking that the socket is open inside the lock.
 
-`EndAsync` is idempotent: it removes this connection from the registry and publishes `DisconnectAsync(session)` through the ingress. `DisposeAsync` cancels the token, awaits `EndAsync`, closes an open socket with `NormalClosure` (`Service disposing`), and disposes the socket, send lock and token source.
+`EndAsync` is idempotent: it removes this connection from the registry, applies `queue.Close()` (logging failures as a warning), and calls `ingress.DisconnectAsync(session)` afterwards. `DisposeAsync` cancels the token, stops the sweep loop, awaits `EndAsync`, closes an open socket with `NormalClosure` (`Service disposing`), and disposes the socket, send lock and token source.
 
 ## `ConnectionRegistry`
 
@@ -83,15 +84,17 @@ Received messages are forwarded with `await ingress.FrameAsync(session, frame)`.
 | --- | --- |
 | `Register(chargerId, connectionId, socket)` | Last registration wins: a reconnecting charger replaces its stale socket. |
 | `Remove(chargerId, connectionId)` | Removes the entry only when its stored connection id matches; a stale connection's teardown cannot remove its successor. |
-| `SendAsync(chargerId, connectionId, frame, ct)` | Drops and returns `false` when there is no entry or the stored connection id differs. Otherwise writes to the owning socket and returns its result. Deliveries for another connection id are dropped. |
+| `SendAsync(chargerId, connectionId, frame, ct)` | Drops and returns `false` when there is no entry or the stored connection id differs. Otherwise writes to the owning socket via `ChargerSocket.WriteAsync` (which runs the socket's `FromCore` queue) and returns its result. Deliveries for another connection id are dropped. |
 
 ## Registration
 
 ```csharp
 services.AddOcppWebSocketGateway();
+// ... transport registration ...
+services.AddOcppJSequencing();
 // ...
 app.UseWebSockets();
 app.MapOcppWebSocketGateway();
 ```
 
-Register an `IChargerAuthenticator` to replace the allow-all default. The gateway host (`Medinilla.Core.WebApi`) and `Medinilla.Monolith` compose it this way.
+Register an `IChargerAuthenticator` to replace the allow-all default. The gateway host (`Medinilla.Core.WebApi`) and `Medinilla.Monolith` compose it this way. `AddOcppJSequencing()` registers the transient `IOcppMessageQueue` that each `ChargerSocket` resolves; a gateway host without it fails at startup because the socket cannot be resolved. See [Sequencing](./sequencing.md).

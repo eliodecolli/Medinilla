@@ -46,7 +46,7 @@ internal sealed class InMemoryRoutingTableStore
                 return Task.FromResult<string?>(null);
             }
 
-            if (_timeProvider.GetElapsedTime(entry.WrittenAtTimestamp, now) >= OcppSequencing.ActiveKeyTtl)
+            if (_timeProvider.GetElapsedTime(entry.WrittenAtTimestamp, now) >= OcppSequencing.RoutingEntryTtl)
             {
                 _entries.Remove(messageId);
                 return Task.FromResult<string?>(null);

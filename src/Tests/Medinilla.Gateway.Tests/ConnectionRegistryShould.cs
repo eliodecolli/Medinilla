@@ -9,7 +9,6 @@ public class ConnectionRegistryShould
 {
     private const string TEST_CLIENT_ID = "TEST-CHARGER-001";
     private const string TEST_PROTOCOL = "ocpp2.0.1";
-    private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeMilliseconds(1730000000123L);
 
     private readonly ConnectionRegistry _registry =
         new(NullLogger<ConnectionRegistry>.Instance);
@@ -28,7 +27,7 @@ public class ConnectionRegistryShould
             NullLogger<ChargerSocket>.Instance,
             ingress,
             _registry,
-            new FakeTimeProvider(Now));
+            new FakeMessageQueue());
         var ws = new OpenWebSocket();
         var sent = TestWebSocket.WireSendCapture(ws.Mock);
         var consume = socket.Consume(ws.Mock.Object, clientId, TEST_PROTOCOL);

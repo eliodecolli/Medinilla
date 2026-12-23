@@ -18,7 +18,7 @@ enum CommsMessageType {
     OcppResponse     = 1;   // legacy
     ClientDisconnect = 2;
     OcppFrame        = 3;   // CALL, CALLRESULT or CALLERROR
-    ClientConnect    = 4;
+    ClientConnect    = 4;   // unused; accepted from old gateways and ignored by Core
 }
 
 message Comms {
@@ -26,18 +26,18 @@ message Comms {
     string           ClientIdentifier     = 2;
     bytes            Payload              = 3;
     string           ConnectionIdentifier = 4;
-    int64            ConnectedAtUnixMs    = 5;
+    reserved 5;
     string           Protocol             = 6;
 }
 ```
 
 `Comms.Payload` is the raw OCPP-J array as UTF-8 bytes for `OcppFrame`; it has no proto schema.
-`Comms.ConnectionIdentifier` is the WebApi socket's Guid, always set on ingress and delivery;
-WebApi drops a delivery whose value is not its own socket's. `ConnectedAtUnixMs` is fixed for the
-life of the socket. `Protocol` carries the negotiated subprotocol; `CoreMessageDispatcher` treats
-an empty value as `ocpp2.0.1`. `OcppRequest`, `OcppResponse` and `ClientDisconnect` keep their
-existing numbers and meaning. New code uses `OcppFrame` and `ClientConnect`; the legacy values
-stay until the old hosts are drained.
+`Comms.ConnectionIdentifier` is the WebApi socket's Guid, always set on charger envelopes and
+delivery; WebApi drops a delivery whose value is not its own socket's. Field 5 is reserved.
+`Protocol` carries the negotiated subprotocol; `CoreMessageDispatcher` treats an empty value as
+`ocpp2.0.1`. `OcppRequest`, `OcppResponse` and `ClientDisconnect` keep their existing numbers and
+meaning. New code uses `OcppFrame`; `ClientConnect` is unused (the gateway no longer sends it and
+Core ignores it from old gateways), and the legacy values stay until the old hosts are retired.
 
 ## `comms/QueuedMessage.proto`
 
@@ -57,59 +57,68 @@ message QueuedMessageResponse {
 `QueuedMessageRequest.RoutingKey` is the publishing WebApi instance's delivery channel
 (`medinilla.ws.{instanceId}.response`).
 
-## `comms/QueuedOutboundCall.proto`
-
-```proto
-message QueuedOutboundCall {
-    string MessageId = 1;
-    string Action    = 2;
-    bytes  Payload   = 3;
-}
-```
-
-This is the item stored in a charger's outbound list (`medinilla.ocpp.out.{chargerId}`).
-
 ## Envelope usage
 
 | Envelope | Queue | Written by | Read by |
 | --- | --- | --- | --- |
-| `QueuedMessageRequest` | `medinilla.core.request` | `RedisChargerIngress` | `RedisCoreMessageSource` → `CoreMessageDispatcher` |
+| `QueuedMessageRequest` | `medinilla.core.request` (work queue) | `RedisChargerIngress` | `RedisCoreMessageSource` → `CoreMessageDispatcher` |
 | `QueuedMessageResponse` | `medinilla.ws.{instanceId}.response` | `ChargerTransport` | `RedisDeliveryReader` |
-| `QueuedOutboundCall` | `medinilla.ocpp.out.{chargerId}` | `RedisOutboundCallQueue` | `RedisOutboundCallQueue` |
+
+The work queue was renamed from the old ingress name; the list name `medinilla.core.request` is
+unchanged. Outbound CSMS calls do not travel on the work queue: `SubmitCallAsync` sends them
+directly through `IChargerTransport` to the delivery list. Queued outbound calls are held per
+socket in gateway memory by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
 
 ## Sequencing flow
 
-- WebApi publishes socket traffic as `ClientConnect`, raw `OcppFrame` or `ClientDisconnect` envelopes.
-- Core tracks at most one active CALL message ID per charger and direction in `ICallStateStore`
-  (`medinilla.ocpp.active.in.{chargerId}` / `medinilla.ocpp.active.out.{chargerId}`, 100 second TTL).
-- An inbound CALL claims the inbound key with `TryActivateInboundAsync`. A second CALL while the key
-  is held is rejected with an OCPP `CALLERROR` (`GenericError`, `"Duplicate inbound CALL."`). When
-  the reply is handed off successfully the key is released; if sending throws, the key is kept for
-  its TTL.
-- An outbound `SubmitCallAsync` first verifies the charger location exists, registers the command
-  audit row, then enqueues a `QueuedOutboundCall` and pushes the charger id onto
-  `medinilla.ocpp.ready` in one transaction.
-- On a ready signal, `OcppCallRouter.DispatchReadyAsync` claims the outbound key with a placeholder
-  (`claim:{guid}|connectionId`), dequeues the next call, swaps the claim for
-  `messageId|connectionId`, records the action in `routing:out:{messageId}`, and sends the CALL.
-  Release signals ready again when more calls are queued.
-- `OcppCallTimeoutSweeper` runs every 10 seconds, releases active keys older than 90 seconds, marks
-  timed-out outbound executions as `"Timed out"`, and re-signals stranded outbound queues.
+- Per-socket sequencing lives at the gateway in `Medinilla.Sequencing`. `AddOcppJSequencing()`
+  registers a transient `IOcppMessageQueue` (`OcppJMessageQueue`), and each `ChargerSocket` owns one
+  queue during its lifetime: charger frames go through `FromCharger`, deliveries from Core through
+  `FromCore`, a timer calls `Sweep`, and `Close` runs before the disconnect is sent to Core. The
+  queue returns `OcppQueueActions` (`ToCore` frames to send through the ingress, `ToCharger` frames
+  to write to the socket); it performs no I/O. Each queue keeps one in-memory lane per direction:
+  one CALL in flight in each direction and FIFOs with hand-over in the same locked step, with no
+  distributed state. Extra inbound CALLs queue up to `InboundQueueLimit`; when full the queue
+  returns an OCPP `CALLERROR` (`GenericError`, `"Inbound queue full."`) in `ToCharger` for the
+  socket to write and drops the frame. Outbound CALLs from Core queue without a length limit.
+- The queue matches inbound CALLRESULT/CALLERROR replies to the in-flight outbound id and
+  outbound replies to the in-flight inbound id. Replies that do not match are logged and dropped.
+  A timed-out inbound lane hands over the next buffered inbound CALL to Core. A timed-out outbound
+  lane returns a synthetic `[4,id,"GenericError","Timed out",{}]` in `ToCore` and the next buffered
+  outbound CALL in `ToCharger`. `Close` returns `[4,id,"GenericError","Error contacting charging
+  station",{}]` in `ToCore` for the in-flight and queued outbound CALLs and drops the in-flight
+  and queued inbound CALLs.
+- Core handles traffic statelessly through the keyed `IOcppCallRouter` with three methods:
+  `HandleFrameAsync`, `HandleDisconnectAsync`, `SubmitCallAsync`. On a CALL frame the router
+  validates, executes the action and sends the reply using the route table, falling back to the
+  frame's routing key and connection id. Replies, including the synthetic CALLERRORs, never write
+  the route table. `HandleDisconnectAsync` marks the charger offline only when the route is gone or
+  still belongs to the disconnecting connection.
+- `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent), opens
+  the command audit row, adds the routing-table entry, and sends the CALL through
+  `IChargerTransport`. A failure records `"Error contacting charging station"`, removes the
+  routing entry and rethrows. The routing table maps `messageId → action` with a 1-hour TTL
+  (`OcppSequencing.RoutingEntryTtl`) and is cleaned on reply or failure.
+- The gateway owns the route key `medinilla.ocpp.route.{chargerId}` (`routingKey|connectionId`,
+  90-second TTL, refreshed every 30 seconds) and Core only reads it. Replies use the route table's
+  current route for the charger; only when the table has no entry do replies to inbound CALLs fall
+  back to the frame's routing key and connection id.
 
 ## Field notes
 
 - `ClientIdentifier` appears on both the envelope and the inner `Comms`. The envelope copy is the routing key; consumers read that one.
-- `RoutingKey` exists only on `QueuedMessageRequest`. It tells the CSMS where to send the reply.
-- There is no correlation-id or active-lane field on the envelope. Correlation and lane matching both use the OCPP message ID inside `Comms.Payload` and the connection id on `Comms`.
+- `RoutingKey` exists only on `QueuedMessageRequest`. It tells the CSMS where the reply may go; the route table takes precedence and `RoutingKey` is only a fallback.
+- There is no correlation-id or lane field on the envelope. OCPP frames correlate by the OCPP message ID inside `Comms.Payload` and the connection id on `Comms`; the outbound routing table maps the message id to its command action.
 
 ## Wire compatibility
 
 `QueuedMessageRequest` and `QueuedMessageResponse` are not interchangeable. Field 2 is a `string` in one and a `Comms` in the other; both are wire type 2 (length-delimited), so the wire gives no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for example invalid UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type matching the queue.
 
-`OcppFrame`, `ClientConnect` and the extra `Comms` fields are additive and safe for old
-readers, but old workers only understand the legacy types. A cut-over needs a
-coordinated drain and reconnect that is not implemented here.
+`OcppFrame`, `ClientConnect` and the extra `Comms` fields are additive and safe for old readers,
+and the removed field 5 is reserved so old payloads still parse, but old workers only understand
+the legacy types. A cut-over needs a coordinated migration and reconnect that is not implemented
+here.
 
-The ingress and ready queues are consumed with a destructive `BLPOP`, so a raw frame popped
-but not yet admitted is unrecoverable. Timeout handling for that case remains
-unresolved.
+The work queue is consumed with a destructive `BLPOP`, so a raw frame popped but not yet handled is
+unrecoverable. Delivery is at-most-once: delivery items are popped with `BLPOP` before the socket
+write and are not retried.

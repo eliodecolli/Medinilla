@@ -53,21 +53,6 @@ public sealed class RedisReceiver : IReceiver
             return result is not null && !result.IsNull ? (byte[])result[1]! : null;
         }, queue, ct);
 
-    public Task<ReceivedMessage?> ReceiveAnyAsync(IReadOnlyList<string> queues, CancellationToken ct = default) =>
-        ReceiveWithRetryAsync(async () =>
-        {
-            var args = queues
-                .Cast<object>()
-                .Append(BlpopTimeoutSeconds.ToString())
-                .ToArray();
-
-            var result = await _db.ExecuteAsync(BLPOP, args).WaitAsync(ct);
-
-            return result is not null && !result.IsNull
-                ? new ReceivedMessage((string)result[0]!, (byte[])result[1]!)
-                : null;
-        }, string.Join(",", queues), ct);
-
     private async Task<T?> ReceiveWithRetryAsync<T>(
         Func<Task<T?>> receive,
         string queues,

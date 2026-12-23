@@ -11,7 +11,6 @@ public class ChargerTransportShould
 {
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
-    private const long CONNECTED_AT = 1730000000123L;
     private static readonly Guid ConnectionId = Guid.Parse("b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11");
     private static readonly byte[] Payload = Encoding.UTF8.GetBytes("[2,\"out-1\",\"Reset\",{}]");
 
@@ -23,7 +22,7 @@ public class ChargerTransportShould
     [Fact]
     public async Task SendAnOcppFrameToTheTargetChannel()
     {
-        var target = new ChargerConnection(ROUTING_KEY, ConnectionId.ToString(), CONNECTED_AT);
+        var target = new ChargerRoute(ROUTING_KEY, ConnectionId.ToString());
 
         byte[]? sent = null;
         _publisherMock
@@ -47,7 +46,7 @@ public class ChargerTransportShould
     public async Task SendToTheConnectionRoutingKeyNotTheCharger()
     {
         const string otherKey = "medinilla.ws.other.response";
-        var target = new ChargerConnection(otherKey, ConnectionId.ToString(), CONNECTED_AT);
+        var target = new ChargerRoute(otherKey, ConnectionId.ToString());
 
         await CreateTransport().SendAsync(CLIENT_ID, target, Payload);
 

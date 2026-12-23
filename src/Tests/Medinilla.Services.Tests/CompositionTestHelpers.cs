@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions.Transport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -20,7 +21,10 @@ internal static class CompositionTestHelpers
             .Build();
     }
 
-    public static IServiceCollection CreateServices() => new ServiceCollection().AddLogging();
+    public static IServiceCollection CreateServices() =>
+        new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(Configuration());
 
     public static ServiceProvider BuildProvider(this IServiceCollection services) =>
         services.BuildServiceProvider(new ServiceProviderOptions
@@ -49,5 +53,15 @@ internal static class CompositionTestHelpers
 
         Assert.Equal(expected.Length, actual.Length);
         Assert.Equal(expected.OrderBy(name => name, StringComparer.Ordinal).ToArray(), actual);
+    }
+
+    public static void AssertSequencingRegistered(IServiceProvider provider)
+    {
+        using var scope = provider.CreateScope();
+        var first = scope.ServiceProvider.GetRequiredService<IOcppMessageQueue>();
+        var second = scope.ServiceProvider.GetRequiredService<IOcppMessageQueue>();
+
+        Assert.Equal("Medinilla.Sequencing.OcppJMessageQueue", first.GetType().FullName);
+        Assert.NotSame(first, second);
     }
 }

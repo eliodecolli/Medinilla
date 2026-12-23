@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Message Queueing
 
-OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or the single-process `Medinilla.Monolith`). Protocol handling lives in `Medinilla.Core.Service` (the CSMS), or in-process inside `Medinilla.Monolith`. With the Redis transport, Redis lists carry traffic between the gateway and the CSMS and a Redis stream carries webhook events to the webhooks host; the `Medinilla.Transport.InProcess` transport wires the same ports in memory for a single-replica monolith.
+OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or the single-process `Medinilla.Monolith`). Each `ChargerSocket` owns one per-socket call queue from `Medinilla.Sequencing` in the gateway process. Protocol handling lives in `Medinilla.Core.Service` (the CSMS), or in-process inside `Medinilla.Monolith`. With the Redis transport, Redis lists carry traffic between the gateway and the CSMS, the gateway owns charger routes in Redis, and a Redis stream carries webhook events to the webhooks host; the `Medinilla.Transport.InProcess` transport wires the same ports in memory for a single-replica monolith.
 
 ## Documents
 
@@ -20,7 +20,8 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | [Routing Table](./routing-table.md) | `BaseOcppRoutingTable`, keys and TTL |
 | [Redis Delivery](./redis-delivery.md) | `RedisDeliveryReader` + `RedisDeliveryWorker` |
 | [Gateway](./gateway.md) | `ChargerSocket`, `ConnectionRegistry`, endpoint |
-| [CSMS Service](./csms-service.md) | `RedisIngressWorker`, `CoreMessageDispatcher`, `OcppCallRouter` |
+| [Sequencing](./sequencing.md) | `Medinilla.Sequencing`, per-socket queue, timeouts |
+| [CSMS Service](./csms-service.md) | `RedisWorkQueueWorker`, `CoreMessageDispatcher`, `OcppCallRouter` |
 | [Message Flows](./message-flows.md) | Step-by-step sequences |
 | [Configuration](./configuration.md) | Config keys and DI registration |
 
@@ -29,9 +30,10 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | Component / host | Role |
 | --- | --- |
 | `Medinilla.Core.Abstractions` | Kernel ports, OCPP-J framing, event protos |
-| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, sequencing, data access |
+| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, stateless call router, data access |
 | `Medinilla.Gateway` | Charger WebSocket endpoint, sockets, connection registry |
-| `Medinilla.Transport.Redis` | Redis queues, streams, routing state and workers |
+| `Medinilla.Sequencing` | Per-socket OCPP-J message queue and options |
+| `Medinilla.Transport.Redis` | Redis queues, streams, charger routes, routing state and workers |
 | `Medinilla.Transport.InProcess` | Single-replica in-memory transport |
 | `Medinilla.Transport.Webhooks` | Webhook delivery |
 | `Medinilla.Adapters.Grpc` | gRPC services and mappings |

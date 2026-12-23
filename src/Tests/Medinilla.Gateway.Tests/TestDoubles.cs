@@ -105,6 +105,65 @@ internal sealed class FakeTimeProvider(DateTimeOffset utcNow) : TimeProvider
     public override DateTimeOffset GetUtcNow() => UtcNow;
 }
 
+internal sealed class FakeMessageQueue : IOcppMessageQueue
+{
+    private readonly object _gate = new();
+    private readonly List<byte[]> _fromCharger = new();
+    private readonly List<byte[]> _fromCore = new();
+    private int _sweepCalls;
+    private int _closeCalls;
+
+    public TimeSpan SweepInterval { get; set; } = TimeSpan.FromHours(1);
+    public Func<byte[], OcppQueueActions>? OnFromCharger { get; set; }
+    public Func<byte[], OcppQueueActions>? OnFromCore { get; set; }
+    public Func<OcppQueueActions>? OnSweep { get; set; }
+    public Func<OcppQueueActions>? OnClose { get; set; }
+
+    public IReadOnlyList<byte[]> FromChargerFrames
+    {
+        get { lock (_gate) return _fromCharger.ToList(); }
+    }
+
+    public IReadOnlyList<byte[]> FromCoreFrames
+    {
+        get { lock (_gate) return _fromCore.ToList(); }
+    }
+
+    public int SweepCalls
+    {
+        get { lock (_gate) return _sweepCalls; }
+    }
+
+    public int CloseCalls
+    {
+        get { lock (_gate) return _closeCalls; }
+    }
+
+    public OcppQueueActions FromCharger(byte[] frame)
+    {
+        lock (_gate) _fromCharger.Add(frame);
+        return OnFromCharger?.Invoke(frame) ?? new OcppQueueActions([frame], []);
+    }
+
+    public OcppQueueActions FromCore(byte[] frame)
+    {
+        lock (_gate) _fromCore.Add(frame);
+        return OnFromCore?.Invoke(frame) ?? new OcppQueueActions([], [frame]);
+    }
+
+    public OcppQueueActions Sweep()
+    {
+        lock (_gate) _sweepCalls++;
+        return OnSweep?.Invoke() ?? OcppQueueActions.None;
+    }
+
+    public OcppQueueActions Close()
+    {
+        lock (_gate) _closeCalls++;
+        return OnClose?.Invoke() ?? OcppQueueActions.None;
+    }
+}
+
 // A websocket the test drives: Push() hands the service one complete message,
 // PushFragments() splits one message across frames, PushClose() ends the socket.
 internal sealed class OpenWebSocket

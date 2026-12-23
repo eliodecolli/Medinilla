@@ -1,7 +1,7 @@
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.RealTime.Redis;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
 
 namespace Medinilla.Transport.Redis.Core;
@@ -12,17 +12,10 @@ internal static class CoreRole
     {
         var producerMux = RedisUtils.ProducerConnectionMultiplexer;
 
-        services.AddSingleton<ICallStateStore>(sp => new RedisCallStateStore(
-            sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux)));
-
-        services.AddSingleton<IOutboundCallQueue>(sp => new RedisOutboundCallQueue(
-            sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux),
-            sp.GetRequiredService<ILogger<RedisOutboundCallQueue>>()));
-
         services.AddSingleton<ICoreMessageSource>(sp =>
             ActivatorUtilities.CreateInstance<RedisCoreMessageSource>(sp));
 
-        services.AddSingleton<IChargerLocationStore>(sp => new RedisChargerLocationStore(
+        services.TryAddSingleton<IChargerRouteTable>(sp => new RedisChargerRouteTable(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux)));
 
         services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();

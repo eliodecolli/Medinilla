@@ -29,6 +29,7 @@ public class GatewayEndpointShould
                 services.AddLogging();
                 services.AddRouting();
                 services.AddSingleton<IChargerIngress>(ingress);
+                services.AddTransient<IOcppMessageQueue>(_ => new FakeMessageQueue());
                 if (authenticator is not null)
                 {
                     services.AddSingleton(authenticator);
