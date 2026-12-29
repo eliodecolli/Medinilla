@@ -13,3 +13,44 @@ When a plan finishes, save every open issue, follow-up or other change that came
 
 ## Design discussions
 Be adversarial, not agreeable. When a design or idea is proposed, look for what's wrong with it first and say so plainly. Argue the strongest case against it before conceding anything, and only agree when it actually holds up. Keep the pushback short and concrete.
+
+
+## Plans
+When tasked to perform long horizon tasks, you will need to spawn a team of subagents to take care of that. The way it works is that you act as an orchestrator agent, deepseek subagents are at your service.
+
+1. Spawn initial research agents across the code base to understand patterns you're not familiar with.
+    a. If research results are incomplete, treat this as a failure.
+    b. Start looking at other parts of code yourself.
+2. Once you have the information required, you will then propose an implementation plan (aka architecture decision/TRD/or whatever else relates to this). This is more like an architectural document, with design patterns, overall interfaces, and system components. Think of it as a TRD (technical requirements document), not just a single spec.
+3. After agreeing with the user about the implementation, you will then draft an action plan. This is essentially a list (or table) view of what needs to be done and in which order. The idea is to parallelize as much of the tasks as possible.
+
+### Plan structure
+Plans are made up 5 things:
+1. A plan status and summary.
+2. Plan tasks (these live under their own milestone if milestones are applicable).
+3. Plan milestones (for long initiatives).
+4. Implementation plan.
+5. Action plan.
+
+These files are saved under a new folder name related to the plan you're currently working on:
+`docs/plans/<initiative/plan-name>/`.
+
+Structure is:
+/docs/<initiative/plan-name>
+-> PLAN.md (item 1)
+-> ARCHITECTURE.md (item 4)
+-> ROADMAP.md (item 5)
+
+In case of long initatives:
+-> /milestones
+    -> /<M_XXX-NAME> (for each milestone; "XXX" is the number)
+        -> SUMMARY.md (summary of this milestone, what needs to be done, and what it covers)
+        -> /tasks
+            -> <TASK_XXX_NAME>.md (for each task; "XXX" is the number)
+
+In case of regular initiatives:
+-> /tasks
+    -> <TASK_XXX_NAME>.md (for each task; "XXX" is the number)
+
+### Plans for very long initiatives
+Sometimes the user might want to action huge initiatives, like adding a new OCPP version, implementing OCPI, etc. In such cases before you start researching we need to split the work into manageable milestones. Each milestone (think of it as a User Story of sorts), will be a brief description on what needs to be built. You will still need to run the first research step above, but before you move on to an implementation plan (step 2), you need to agree on milestones and save them in `docs/plans/<initiative/plan-name>/milestones/`.
