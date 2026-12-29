@@ -1,16 +1,15 @@
 using Medinilla.Core.Abstractions;
+using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Adapters.Grpc.Services;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Exceptions;
 using Medinilla.Core.Services;
-using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
-using OcppIdTokenType = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdTokenType;
 
 namespace Medinilla.Adapters.Grpc.Tests;
 
@@ -18,20 +17,18 @@ public class MedinillaGrpcShould : IDisposable
 {
     private const string ClientIdentifier = "station-1";
     private static readonly Guid AuthorizationUserId = Guid.Parse("a37cb4ac-0445-41aa-a106-80224a3b2fbb");
-    private readonly Mock<IIdTokenService> _tokens = new(MockBehavior.Strict);
-    private readonly Mock<IDisposable> _disposableTokens;
-    private readonly Mock<IOcppCallRouter> _router = new(MockBehavior.Strict);
+    private readonly Mock<IChargerCommandService> _commands = new(MockBehavior.Strict);
+    private readonly Mock<IDisposable> _disposableCommands;
     private readonly Mock<ILogger<MedinillaGrpc>> _logger = new();
     private readonly ServiceProvider _provider;
     private readonly MedinillaGrpc _service;
 
     public MedinillaGrpcShould()
     {
-        _disposableTokens = _tokens.As<IDisposable>();
-        _disposableTokens.Setup(s => s.Dispose());
+        _disposableCommands = _commands.As<IDisposable>();
+        _disposableCommands.Setup(s => s.Dispose());
         var services = new ServiceCollection();
-        services.AddScoped(_ => _tokens.Object);
-        services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp201, (_, _) => _router.Object);
+        services.AddScoped(_ => _commands.Object);
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         _service = new MedinillaGrpc(_logger.Object, _provider);
     }
@@ -48,8 +45,7 @@ public class MedinillaGrpcShould : IDisposable
         var response = await _service.RequestStartTransaction(request, null!);
 
         AssertFailure(response, "authorization_user_id must be a valid, non-empty GUID.");
-        _tokens.VerifyNoOtherCalls();
-        _router.VerifyNoOtherCalls();
+        _commands.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -65,8 +61,7 @@ public class MedinillaGrpcShould : IDisposable
         var response = await _service.RequestStartTransaction(request, null!);
 
         AssertFailure(response, "duration_seconds must be positive and produce a valid expiry date.");
-        _tokens.VerifyNoOtherCalls();
-        _router.VerifyNoOtherCalls();
+        _commands.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -80,32 +75,31 @@ public class MedinillaGrpcShould : IDisposable
         var response = await _service.RequestStartTransaction(request, null!);
 
         AssertFailure(response, "client_identifier is required.");
-        _tokens.VerifyNoOtherCalls();
-        _router.VerifyNoOtherCalls();
+        _commands.VerifyNoOtherCalls();
     }
 
     [Fact]
     public async Task ReturnAClearErrorWhenTheAuthorizationUserDoesNotExist()
     {
-        GivenGenerationFails(new AuthorizationUserNotFoundException());
+        GivenStartFails(new AuthorizationUserNotFoundException());
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
 
         AssertFailure(response, "Authorization user not found for this charging station.");
-        _router.VerifyNoOtherCalls();
-        _disposableTokens.Verify(s => s.Dispose(), Times.Once);
+        _commands.Verify(c => c.StartAsync(It.IsAny<ChargerStartCommand>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
     }
 
     [Fact]
     public async Task ReturnAClearErrorWhenTheChargingStationDoesNotExist()
     {
-        GivenGenerationFails(new AggregateRootNotFoundException("Internal database lookup details"));
+        GivenStartFails(new AggregateRootNotFoundException("Internal database lookup details"));
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
 
         AssertFailure(response, "Charging station not found.");
-        _router.VerifyNoOtherCalls();
-        _disposableTokens.Verify(s => s.Dispose(), Times.Once);
+        _commands.Verify(c => c.StartAsync(It.IsAny<ChargerStartCommand>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
     }
 
     [Theory]
@@ -122,52 +116,53 @@ public class MedinillaGrpcShould : IDisposable
             "persistence" => new DbUpdateException(privateDetails),
             _ => throw new ArgumentOutOfRangeException(nameof(failure)),
         };
-        GivenGenerationFails(exception);
+        GivenStartFails(exception);
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
 
         AssertFailure(response, "Unable to start transaction due to an internal error.");
-        _router.VerifyNoOtherCalls();
-        _disposableTokens.Verify(s => s.Dispose(), Times.Once);
+        _commands.Verify(c => c.StartAsync(It.IsAny<ChargerStartCommand>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
         VerifyErrorLogged(exception);
     }
 
-    [Fact]
-    public async Task SubmitTheGeneratedTokenAndReturnTheSameCorrelationId()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(null)]
+    public async Task MapTheStartRequestAndReturnTheIssuedToken(int? evseId)
     {
-        var token = GivenGeneratedToken();
-        OcppCallRequest? submitted = null;
-        _router.Setup(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<string, OcppCallRequest, CancellationToken>((_, call, _) => submitted = call)
-            .Returns(Task.CompletedTask);
+        var token = new IssuedToken(
+            "generated-central-token",
+            IdTokenType.Central,
+            new DateTime(2026, 1, 2, 15, 0, 0, DateTimeKind.Utc));
+        ChargerStartCommand? submitted = null;
+        _commands.Setup(c => c.StartAsync(It.IsAny<ChargerStartCommand>()))
+            .Callback<ChargerStartCommand>(command => submitted = command)
+            .ReturnsAsync((ChargerStartCommand command) => new ChargerStartResult(token, command.MessageId));
 
-        var response = await _service.RequestStartTransaction(CreateRequest(), null!);
+        var response = await _service.RequestStartTransaction(CreateRequest(evseId), null!);
 
         Assert.False(response.Error.HasError);
         Assert.Equal(token.Token, response.Token.Token);
         Assert.Equal("Central", response.Token.Type);
         Assert.Null(response.Token.AdditionalInfo);
-        Assert.True(Guid.TryParse(response.CorrelationId, out _));
-        _tokens.Verify(s => s.GenerateCentralToken(
-            ClientIdentifier, AuthorizationUserId, 3600, response.CorrelationId), Times.Once);
-        _router.Verify(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.NotNull(submitted);
-        Assert.Equal(response.CorrelationId, submitted.MessageId);
-        Assert.Equal(OcppActionNames.RequestStartTransaction, submitted.Action);
-        var payload = submitted.As<Medinilla.Core.Ocpp201.DataTypes.Contracts.RequestStartTransactionRequest>();
-        Assert.Equal(token.Token, payload.IdToken.Token);
-        Assert.Equal(OcppIdTokenType.Central, payload.IdToken.Type);
-        Assert.Equal(2, payload.EvseId);
-        Assert.Equal(42, payload.RemoteStartId);
-        _disposableTokens.Verify(s => s.Dispose(), Times.Once);
+        Assert.Equal(submitted.MessageId, response.CorrelationId);
+        Assert.True(Guid.TryParse(response.CorrelationId, out _));
+        Assert.Equal(ClientIdentifier, submitted.ClientIdentifier);
+        Assert.Equal(evseId, submitted.EvseId);
+        Assert.Null(submitted.ConnectorId);
+        Assert.Equal(42, submitted.RemoteStartId);
+        Assert.Equal(AuthorizationUserId, submitted.AuthorizationUserId);
+        Assert.Equal(3600, submitted.DurationSeconds);
+        _commands.Verify(c => c.StartAsync(It.IsAny<ChargerStartCommand>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
     }
 
     [Fact]
     public async Task PreserveTheNotConnectedErrorAndDisposeTheScope()
     {
-        GivenGeneratedToken();
-        _router.Setup(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new ChargerNotConnectedException(ClientIdentifier));
+        GivenStartFails(new ChargerNotConnectedException(ClientIdentifier));
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
 
@@ -175,51 +170,121 @@ public class MedinillaGrpcShould : IDisposable
         Assert.Contains("NotConnected", response.Error.Message);
         Assert.Null(response.Token);
         Assert.True(Guid.TryParse(response.CorrelationId, out _));
-        _disposableTokens.Verify(s => s.Dispose(), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
     }
 
     [Fact]
     public async Task HideUnexpectedSubmissionErrorsAndDisposeTheScope()
     {
-        GivenGeneratedToken();
         var exception = new InvalidOperationException("Internal routing details");
-        _router.Setup(r => r.SubmitCallAsync(ClientIdentifier, It.IsAny<OcppCallRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(exception);
+        GivenStartFails(exception);
 
         var response = await _service.RequestStartTransaction(CreateRequest(), null!);
 
         AssertFailure(response, "Unable to start transaction due to an internal error.");
-        _disposableTokens.Verify(s => s.Dispose(), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
         VerifyErrorLogged(exception);
     }
 
-    private void GivenGenerationFails(Exception exception)
+    [Fact]
+    public async Task MapTheStopRequest()
     {
-        _tokens.Setup(s => s.GenerateCentralToken(
-                ClientIdentifier, AuthorizationUserId, 3600, It.IsAny<string>()))
+        ChargerStopRequest? submitted = null;
+        _commands.Setup(c => c.StopAsync(It.IsAny<ChargerStopRequest>()))
+            .Callback<ChargerStopRequest>(request => submitted = request)
+            .Returns(Task.CompletedTask);
+
+        var response = await _service.RequestStopTransaction(new RequestStopTransactionRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            TransactionId = "tx-stop",
+        }, null!);
+
+        Assert.False(response.Error.HasError);
+        Assert.NotNull(submitted);
+        Assert.Equal(ClientIdentifier, submitted.ClientIdentifier);
+        Assert.Equal("tx-stop", submitted.TransactionId);
+        Assert.True(Guid.TryParse(submitted.MessageId, out _));
+        _commands.Verify(c => c.StopAsync(It.IsAny<ChargerStopRequest>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(ResetType.Immediate, ChargerResetMode.Graceful, null)]
+    [InlineData(ResetType.OnIdle, ChargerResetMode.WhenIdle, 3)]
+    [InlineData(ResetType.Unspecified, ChargerResetMode.Graceful, 3)]
+    public async Task MapTheResetRequest(ResetType type, ChargerResetMode expectedMode, int? evseId)
+    {
+        ChargerResetRequest? submitted = null;
+        _commands.Setup(c => c.ResetAsync(It.IsAny<ChargerResetRequest>()))
+            .Callback<ChargerResetRequest>(request => submitted = request)
+            .Returns(Task.CompletedTask);
+        var request = new ResetRequest { ClientIdentifier = ClientIdentifier, Type = type };
+        if (evseId.HasValue)
+        {
+            request.EvseId = evseId.Value;
+        }
+
+        var response = await _service.Reset(request, null!);
+
+        Assert.False(response.Error.HasError);
+        Assert.NotNull(submitted);
+        Assert.Equal(ClientIdentifier, submitted.ClientIdentifier);
+        Assert.Equal(expectedMode, submitted.Mode);
+        Assert.Equal(evseId, submitted.EvseId);
+        Assert.True(Guid.TryParse(submitted.MessageId, out _));
+        _commands.Verify(c => c.ResetAsync(It.IsAny<ChargerResetRequest>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
+    }
+
+    [Fact]
+    public async Task PreserveNotConnectedErrorsForStopAndReset()
+    {
+        _commands.Setup(c => c.StopAsync(It.IsAny<ChargerStopRequest>()))
+            .ThrowsAsync(new ChargerNotConnectedException(ClientIdentifier));
+        _commands.Setup(c => c.ResetAsync(It.IsAny<ChargerResetRequest>()))
+            .ThrowsAsync(new ChargerNotConnectedException(ClientIdentifier));
+
+        var stop = await _service.RequestStopTransaction(new RequestStopTransactionRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            TransactionId = "tx-stop",
+        }, null!);
+        var reset = await _service.Reset(new ResetRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            Type = ResetType.Immediate,
+        }, null!);
+
+        Assert.True(stop.Error.HasError);
+        Assert.Contains("NotConnected", stop.Error.Message);
+        Assert.True(reset.Error.HasError);
+        Assert.Contains("NotConnected", reset.Error.Message);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Exactly(2));
+    }
+
+    private void GivenStartFails(Exception exception)
+    {
+        _commands.Setup(c => c.StartAsync(It.IsAny<ChargerStartCommand>()))
             .ThrowsAsync(exception);
     }
 
-    private IssuedToken GivenGeneratedToken()
+    private static RequestStartTransactionRequest CreateRequest(int? evseId = 2)
     {
-        var token = new IssuedToken(
-            "generated-central-token",
-            IdTokenType.Central,
-            new DateTime(2026, 1, 2, 15, 0, 0, DateTimeKind.Utc));
-        _tokens.Setup(s => s.GenerateCentralToken(
-                ClientIdentifier, AuthorizationUserId, 3600, It.IsAny<string>()))
-            .ReturnsAsync(token);
-        return token;
-    }
+        var request = new RequestStartTransactionRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            AuthorizationUserId = AuthorizationUserId.ToString(),
+            DurationSeconds = 3600,
+            RemoteStartId = 42,
+        };
+        if (evseId.HasValue)
+        {
+            request.EvseId = evseId.Value;
+        }
 
-    private static RequestStartTransactionRequest CreateRequest() => new()
-    {
-        ClientIdentifier = ClientIdentifier,
-        AuthorizationUserId = AuthorizationUserId.ToString(),
-        DurationSeconds = 3600,
-        EvseId = 2,
-        RemoteStartId = 42,
-    };
+        return request;
+    }
 
     private static void AssertFailure(RequestStartTransactionResponse response, string message)
     {

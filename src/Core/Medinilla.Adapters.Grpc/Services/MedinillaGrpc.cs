@@ -4,8 +4,6 @@ using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.Exceptions;
 using Medinilla.Core.Services;
-using OcppIdToken = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdToken;
-using OcppIdTokenType = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdTokenType;
 using Medinilla.Adapters.Grpc.Mapping;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
@@ -174,10 +172,9 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 messageId,
                 request.ClientIdentifier);
 
-            var payload = MedinillaMapping.MapReset(request);
-
-            var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.Reset, OcppPayloadSerializer.SerializePayload(payload));
-            await SubmitAsync(request.ClientIdentifier, ocppRequest);
+            using var scope = serviceProvider.CreateScope();
+            var commandService = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+            await commandService.ResetAsync(MedinillaMapping.MapChargerResetRequest(request, messageId));
             return new ResetResponse()
             {
                 Error = new Error()
@@ -238,36 +235,17 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 request.ClientIdentifier);
 
             using var scope = serviceProvider.CreateScope();
-            var tokenService = scope.ServiceProvider.GetRequiredService<IIdTokenService>();
-            var router = scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
-
-            var payload = MedinillaMapping.MapRequestStartTransaction(request);
-            var issuedToken = await tokenService.GenerateCentralToken(
-                request.ClientIdentifier,
-                authUserId,
-                request.DurationSeconds,
-                messageId);
-            payload.IdToken = new OcppIdToken
-            {
-                Token = issuedToken.Token,
-                Type = Enum.Parse<OcppIdTokenType>(issuedToken.Type.ToString()),
-            };
-
-            var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.RequestStartTransaction, OcppPayloadSerializer.SerializePayload(payload));
-            await SubmitAsync(request.ClientIdentifier, ocppRequest, router);
+            var commandService = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+            var result = await commandService.StartAsync(
+                MedinillaMapping.MapChargerStartCommand(request, authUserId, messageId));
             return new RequestStartTransactionResponse()
             {
                 Token = new IdToken()
                 {
-                    Token = payload.IdToken.Token,
-                    Type = payload.IdToken.Type.ToString(),
-                    AdditionalInfo = payload.IdToken.AdditionalInfo is not null ? new AdditionalTokenInfo()
-                    {
-                        AdditionalIdToken = payload.IdToken.AdditionalInfo.AdditionalIdToken,
-                        Type = payload.IdToken.AdditionalInfo.Type
-                    } : null
+                    Token = result.Token.Token,
+                    Type = result.Token.Type.ToString(),
                 },
-                CorrelationId = messageId,
+                CorrelationId = result.CorrelationId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -312,10 +290,9 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 messageId,
                 request.ClientIdentifier);
 
-            var payload = MedinillaMapping.MapRequestStopTransaction(request);
-
-            var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.RequestStopTransaction, OcppPayloadSerializer.SerializePayload(payload));
-            await SubmitAsync(request.ClientIdentifier, ocppRequest);
+            using var scope = serviceProvider.CreateScope();
+            var commandService = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+            await commandService.StopAsync(MedinillaMapping.MapChargerStopRequest(request, messageId));
             return new RequestStopTransactionResponse()
             {
                 Error = new Error()

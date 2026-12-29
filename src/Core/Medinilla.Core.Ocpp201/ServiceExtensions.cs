@@ -6,6 +6,7 @@ using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1.Services;
 using Medinilla.Core.Routing;
+using Medinilla.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Medinilla.Core.Ocpp201;
@@ -52,6 +53,7 @@ public static class ServiceExtensions
         services.AddScoped<IConsumptionService, ConsumptionService>();
         services.AddScoped<IChargerConfigService, ChargerConfigService>();
         services.AddScoped<IUnitOfWorkWrapper, UnitOfWorkWrapper>();
+        services.AddKeyedScoped<IChargerOperations, ChargerOperations>(OcppProtocols.Ocpp201);
 
         return services;
     }

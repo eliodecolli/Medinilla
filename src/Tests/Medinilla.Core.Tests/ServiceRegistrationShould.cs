@@ -31,6 +31,7 @@ public class ServiceRegistrationShould
             typeof(ICommandExecutionService),
             typeof(IHeartbeatService),
             typeof(IIdTokenService),
+            typeof(IChargerCommandService),
             typeof(IRouterServices),
             typeof(IChargingStationBootingService),
             typeof(IStatusNotificationService),

@@ -6,6 +6,7 @@ using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.Interfaces;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
+using Medinilla.Core.Ocpp201.v1.Services;
 using Medinilla.Core.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,6 +70,7 @@ public class ServiceRegistrationShould
             typeof(IOcppAction),
             typeof(IOcppChargerCommand),
             typeof(OcppProtocolProfile),
+            typeof(IChargerOperations),
         ];
 
         Assert.DoesNotContain(services, d => !d.IsKeyedService && keyedOnlyTypes.Contains(d.ServiceType));
@@ -81,6 +83,12 @@ public class ServiceRegistrationShould
         Assert.Equal("FormatViolation", profile.Errors.FormatViolation);
         Assert.Equal("OccurrenceConstraintViolation", profile.Errors.OccurrenceConstraintViolation);
         Assert.True(profile.ReplyToUnknownMessageType);
+
+        var operations = services.Single(d =>
+            d.ServiceType == typeof(IChargerOperations) &&
+            Equals(d.ServiceKey, OcppProtocols.Ocpp201));
+        Assert.Equal(ServiceLifetime.Scoped, operations.Lifetime);
+        Assert.Equal(typeof(ChargerOperations), operations.KeyedImplementationType);
     }
 
     [Fact]
@@ -134,6 +142,8 @@ public class ServiceRegistrationShould
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(ICommandExecutionService));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IHeartbeatService));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IIdTokenService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IChargerCommandService));
+        Assert.Contains(module, d => d.ServiceType == typeof(IChargerOperations));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IRouterServices));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IChargingStationBootingService));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IStatusNotificationService));
@@ -152,6 +162,8 @@ public class ServiceRegistrationShould
         Assert.DoesNotContain(core, d => d.ServiceType == typeof(IConsumptionService));
         Assert.DoesNotContain(core, d => d.ServiceType == typeof(IChargerConfigService));
         Assert.DoesNotContain(core, d => d.ServiceType == typeof(ISecurityEventNotificationService));
+        Assert.DoesNotContain(core, d => d.ServiceType == typeof(IChargerOperations));
+        Assert.Contains(core, d => d.ServiceType == typeof(IChargerCommandService));
         Assert.Equal(1, core.Count(d => d.ServiceType == typeof(IOcppMessageParser)));
     }
 
