@@ -271,6 +271,73 @@ public class OcppCallRouterShould
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("[2,\"msg-1\",\"Heartbeat\"]")]
+    [InlineData("[2,\"msg-1\",\"Heartbeat\",{]")]
+    [InlineData("[2,\"msg-1\",42,{}]")]
+    public async Task HandleFrameAsync_ForCallWithReadableIdAndInvalidBody_SendsFormatViolation(string payload)
+    {
+        var (sut, _) = CreateSut();
+
+        await sut.HandleFrameAsync(CreateFrame(payload));
+
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            Route,
+            It.Is<byte[]>(b =>
+                Encoding.UTF8.GetString(b).Contains("msg-1") &&
+                Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.FormatViolation)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("[2,42,\"Heartbeat\",{}]")]
+    [InlineData("[2")]
+    [InlineData("not json")]
+    public async Task HandleFrameAsync_ForInvalidCallWithoutReadableId_LogsAndDrops(string payload)
+    {
+        var (sut, _) = CreateSut();
+
+        await sut.HandleFrameAsync(CreateFrame(payload));
+
+        _transportMock.Verify(t => t.SendAsync(
+            It.IsAny<string>(),
+            It.IsAny<ChargerRoute>(),
+            It.IsAny<byte[]>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.AtLeastOnce);
+    }
+
+    [Theory]
+    [InlineData("[3,\"msg-1\"]")]
+    [InlineData("[4,\"msg-1\",\"GenericError\"]")]
+    [InlineData("[3,\"msg-1\",{]")]
+    public async Task HandleFrameAsync_ForInvalidReply_LogsAndDoesNotAnswer(string payload)
+    {
+        var (sut, _) = CreateSut();
+
+        await sut.HandleFrameAsync(CreateFrame(payload));
+
+        _transportMock.Verify(t => t.SendAsync(
+            It.IsAny<string>(),
+            It.IsAny<ChargerRoute>(),
+            It.IsAny<byte[]>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _commandsFactoryMock.Verify(f => f.GetCommand(It.IsAny<string>()), Times.Never);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(It.IsAny<string>(), It.IsAny<ExecutionResult>()), Times.Never);
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.AtLeastOnce);
+    }
+
     // ----------------------------------------------------------------
     // Outbound reply
     // ----------------------------------------------------------------

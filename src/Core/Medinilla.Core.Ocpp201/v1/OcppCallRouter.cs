@@ -27,43 +27,84 @@ public class OcppCallRouter(
     {
         var messageString = Encoding.UTF8.GetString(frame.Payload);
         var parser = new OcppMessageParser();
+
+        OcppJMessageType messageType;
         try
         {
             parser.LoadRaw(messageString);
+            messageType = parser.GetMessageType();
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error while parsing OCPP message. Payload: {Payload}", messageString);
+            await HandleInvalidFrameAsync(frame, parser, ct).ConfigureAwait(false);
             return;
         }
 
-        switch (parser.GetMessageType())
+        switch (messageType)
         {
             case OcppJMessageType.CALL:
             {
-                var call = parser.ParseCall();
+                OcppCallRequest call;
+                try
+                {
+                    call = parser.ParseCall();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error while parsing OCPP CALL message. Payload: {Payload}", messageString);
+                    await RejectInvalidCallAsync(frame, parser.TryExtractMessageId(), ct).ConfigureAwait(false);
+                    return;
+                }
+
                 await HandleInboundCallAsync(frame, call, ct).ConfigureAwait(false);
                 return;
             }
 
             case OcppJMessageType.CALL_RESULT:
             {
-                var result = parser.ParseResult();
+                OcppCallResult result;
+                try
+                {
+                    result = parser.ParseResult();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error while parsing OCPP CALL_RESULT message. Payload: {Payload}", messageString);
+                    return;
+                }
+
                 await HandleOutboundReplyAsync(frame.ChargerId, result).ConfigureAwait(false);
                 return;
             }
 
             case OcppJMessageType.CALL_ERROR:
             {
-                var error = parser.ParseError();
+                OcppCallError error;
+                try
+                {
+                    error = parser.ParseError();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error while parsing OCPP CALL_ERROR message. Payload: {Payload}", messageString);
+                    return;
+                }
+
                 await HandleOutboundReplyAsync(frame.ChargerId, error).ConfigureAwait(false);
                 return;
             }
 
             default:
             {
-                await RejectUnsupportedMessageTypeAsync(frame, parser.TryExtractMessageId() ?? "Unknown", ct)
-                    .ConfigureAwait(false);
+                var messageId = parser.TryExtractMessageId();
+                if (messageId is null)
+                {
+                    _logger.LogError("Dropped OCPP message with unreadable message ID. Payload: {Payload}", messageString);
+                    return;
+                }
+
+                await RejectUnsupportedMessageTypeAsync(frame, messageId, ct).ConfigureAwait(false);
                 return;
             }
         }
@@ -109,6 +150,45 @@ public class OcppCallRouter(
         }
 
         await SendReplyAsync(frame, responseBytes, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleInvalidFrameAsync(IngressFrame frame, OcppMessageParser parser, CancellationToken ct)
+    {
+        var messageId = parser.TryExtractMessageId();
+        if (messageId is null)
+        {
+            return;
+        }
+
+        OcppJMessageType messageType;
+        try
+        {
+            messageType = parser.GetMessageType();
+        }
+        catch
+        {
+            return;
+        }
+
+        if (messageType == OcppJMessageType.CALL)
+        {
+            await RejectInvalidCallAsync(frame, messageId, ct).ConfigureAwait(false);
+        }
+    }
+
+    private Task RejectInvalidCallAsync(IngressFrame frame, string? messageId, CancellationToken ct)
+    {
+        if (messageId is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var error = new OcppCallError(
+            messageId,
+            OcppCallError.ErrorCodes.FormatViolation,
+            "Invalid OCPP message.",
+            "{}");
+        return SendReplyAsync(frame, error.ToByteArray(), ct);
     }
 
     private Task RejectUnsupportedMessageTypeAsync(

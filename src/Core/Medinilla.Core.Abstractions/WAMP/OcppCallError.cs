@@ -103,8 +103,13 @@ public sealed class OcppCallError : BaseOcppMessage
 
     public byte[] ToByteArray()
     {
-        var details = String.CompareOrdinal(ErrorDetails, "null") != 0 ? ErrorDetails : "{}";
-        var responseString = $"[{(int)MessageType},\"{MessageId}\",\"{ErrorCode}\",\"{ErrorDescription}\",{details}]";
-        return Encoding.UTF8.GetBytes(responseString);
+        var details = NormalizeJson(ErrorDetails);
+
+        return WriteFrame(writer =>
+        {
+            writer.WriteStringValue(ErrorCode);
+            writer.WriteStringValue(ErrorDescription);
+            writer.WriteRawValue(details);
+        });
     }
 }
