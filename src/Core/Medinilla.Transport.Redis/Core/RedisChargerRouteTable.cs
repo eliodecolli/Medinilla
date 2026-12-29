@@ -23,6 +23,30 @@ internal sealed class RedisChargerRouteTable : IChargerRouteTable
         return value.IsNull ? null : Parse(value.ToString());
     }
 
+    public async Task<IReadOnlyDictionary<string, ChargerRoute>> GetManyAsync(
+        IEnumerable<string> chargerIds,
+        CancellationToken ct = default)
+    {
+        var ids = chargerIds.Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length == 0)
+        {
+            return new Dictionary<string, ChargerRoute>(StringComparer.Ordinal);
+        }
+
+        var keys = ids.Select(id => (RedisKey)RedisOcppKeys.Route(id)).ToArray();
+        var values = await _db.StringGetAsync(keys).WaitAsync(ct);
+        var routes = new Dictionary<string, ChargerRoute>(StringComparer.Ordinal);
+        for (var i = 0; i < ids.Length; i++)
+        {
+            if (!values[i].IsNull && Parse(values[i].ToString()) is { } route)
+            {
+                routes[ids[i]] = route;
+            }
+        }
+
+        return routes;
+    }
+
     public async Task RegisterAsync(string chargerId, ChargerRoute route, CancellationToken ct = default)
     {
         await _db.StringSetAsync(

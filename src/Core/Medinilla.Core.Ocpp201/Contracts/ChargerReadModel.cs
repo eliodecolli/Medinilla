@@ -1,10 +1,13 @@
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+
 namespace Medinilla.Core.Ocpp201.Contracts;
 
 public sealed record ChargerReadModel(
     string ClientIdentifier,
     string Vendor,
     string Model,
-    bool Booted,
+    RegistrationStatus RegistrationStatus,
+    bool Connected,
     string LatestBootNotificationReason,
     DateTime CreatedAt,
     DateTime? ModifiedAt,

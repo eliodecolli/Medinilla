@@ -11,7 +11,8 @@ public partial class MedinillaMapping
         ClientIdentifier = cs.ClientIdentifier,
         Vendor = cs.Vendor,
         Model = cs.Model,
-        Booted = cs.Booted,
+        RegistrationStatus = cs.RegistrationStatus.ToString(),
+        Connected = cs.Connected,
         LatestBootNotificationReason = cs.LatestBootNotificationReason,
         CreatedAt = Timestamp.FromDateTime(ToUtc(cs.CreatedAt)),
         ModifiedAt = cs.ModifiedAt.HasValue

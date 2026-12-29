@@ -1,4 +1,5 @@
-﻿using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Audit;
+﻿using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Audit;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 
 namespace Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
@@ -11,7 +12,7 @@ public class ChargingStation
 
     public Guid AuthorizationDetailsId { get; set; }
     
-    public bool Booted { get; set; }
+    public RegistrationStatus RegistrationStatus { get; set; }
 
     public string ClientIdentifier { get; set; }
 

@@ -32,6 +32,20 @@ public class InMemoryChargerRouteTableShould
     }
 
     [Fact]
+    public async Task GetManyReturnsOnlyTheRegisteredRoutes()
+    {
+        var table = CreateTable();
+        await table.RegisterAsync(CHARGER, Route);
+        await table.RegisterAsync("CHARGER-B", OtherRoute);
+
+        var routes = await table.GetManyAsync([CHARGER, "CHARGER-B", "missing"]);
+
+        Assert.Equal(2, routes.Count);
+        Assert.Equal(Route, routes[CHARGER]);
+        Assert.Equal(OtherRoute, routes["CHARGER-B"]);
+    }
+
+    [Fact]
     public async Task UnregisterWithStaleRouteLeavesTheNewerRouteAndMatchingRouteDeletesIt()
     {
         var table = CreateTable();

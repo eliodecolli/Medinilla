@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Ocpp201.Contracts;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
@@ -10,7 +11,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Medinilla.Core.Ocpp201.v1.Services;
 
-public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerService
+public sealed class ChargerService(
+    MedinillaOcppDbContext context,
+    IChargerRouteTable routeTable) : IChargerService
 {
     private const string ConnectorTypeVariableName = "ConnectorType";
 
@@ -21,8 +24,9 @@ public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerSer
             var station = await context.GetChargingStation(
                 clientIdentifier,
                 query => WithConnectorDetails(query));
+            var connected = await routeTable.GetAsync(clientIdentifier) is not null;
 
-            return MapToReadModel(station);
+            return MapToReadModel(station, connected);
         }
         catch (AggregateRootNotFoundException exception)
         {
@@ -44,8 +48,11 @@ public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerSer
             .Skip(safeOffset)
             .Take(safeLimit)
             .ToListAsync();
+        var routes = await routeTable.GetManyAsync(stations.Select(c => c.ClientIdentifier));
 
-        return stations.Select(MapToReadModel).ToList();
+        return stations
+            .Select(station => MapToReadModel(station, routes.ContainsKey(station.ClientIdentifier)))
+            .ToList();
     }
 
     private static IQueryable<ChargingStation> WithConnectorDetails(IQueryable<ChargingStation> query) =>
@@ -54,11 +61,12 @@ public sealed class ChargerService(MedinillaOcppDbContext context) : IChargerSer
             .ThenInclude(connector => connector.Components)
             .ThenInclude(component => component.ComponentVariables);
 
-    private static ChargerReadModel MapToReadModel(ChargingStation station) => new(
+    private static ChargerReadModel MapToReadModel(ChargingStation station, bool connected) => new(
         station.ClientIdentifier,
         station.Vendor,
         station.Model,
-        station.Booted,
+        station.RegistrationStatus,
+        connected,
         station.LatestBootNotificationReason,
         station.CreatedAt,
         station.ModifiedAt,

@@ -6,6 +6,4 @@ namespace Medinilla.Core.Ocpp201.Interfaces.Services;
 public interface IChargingStationBootingService
 {
     Task<BootupResult> ProcessBootup(string clientIdentifier, BootNotificationRequest request);
-
-    Task DisconnectClient(string clientIdentifier);
 }

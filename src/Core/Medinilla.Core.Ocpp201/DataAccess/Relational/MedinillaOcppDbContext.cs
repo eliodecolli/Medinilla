@@ -28,6 +28,8 @@ public class MedinillaOcppDbContext(DbContextOptions<MedinillaOcppDbContext> opt
         modelBuilder.Entity<IdToken>().HasIndex(c => new { c.ChargingStationId, c.NormalizedToken });
 
         modelBuilder.Entity<ChargingStation>().HasIndex(c => c.ClientIdentifier);
+        modelBuilder.Entity<ChargingStation>().Property(c => c.RegistrationStatus)
+            .HasConversion<string>();
 
         // configure account
         modelBuilder.Entity<Account>().HasMany(c => c.ChargingStations)

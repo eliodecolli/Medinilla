@@ -1,12 +1,15 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.Ocpp201.v1.Services;
 using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Constants;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 
 namespace Medinilla.Core.Ocpp201.Tests;
 
@@ -21,6 +24,7 @@ public class ChargerServiceShould : IDisposable
     private static readonly DateTime ModifiedAt = CreatedAt.AddMinutes(5);
 
     private readonly TestDbContext _context;
+    private readonly Mock<IChargerRouteTable> _routeTable = new();
 
     public ChargerServiceShould()
     {
@@ -28,19 +32,27 @@ public class ChargerServiceShould : IDisposable
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _context = new TestDbContext(options);
+        _routeTable
+            .Setup(r => r.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChargerRoute?)null);
+        _routeTable
+            .Setup(r => r.GetManyAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, ChargerRoute>());
     }
 
     [Fact]
     public async Task ReturnAMaterializedReadModelWithTheReportedConnectorType()
     {
         await SeedCharger("station-1", "CCS2");
-        var service = new ChargerService(_context);
+        var service = CreateService();
 
         var charger = await service.GetByClientIdentifier("station-1");
 
         Assert.Equal("station-1", charger.ClientIdentifier);
         Assert.Equal("Model", charger.Model);
         Assert.Equal(AccountId, charger.AccountId);
+        Assert.Equal(RegistrationStatus.Accepted, charger.RegistrationStatus);
+        Assert.False(charger.Connected);
         var connector = Assert.Single(charger.Connectors);
         Assert.Equal(1, connector.EvseId);
         Assert.Equal("CCS2", connector.ConnectorType);
@@ -48,9 +60,24 @@ public class ChargerServiceShould : IDisposable
     }
 
     [Fact]
+    public async Task ReportConnectedWhenTheRouteTableHasARoute()
+    {
+        await SeedCharger("station-1", "CCS2");
+        _routeTable
+            .Setup(r => r.GetAsync("station-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChargerRoute("reply", "conn-1"));
+        var service = CreateService();
+
+        var charger = await service.GetByClientIdentifier("station-1");
+
+        Assert.True(charger.Connected);
+        Assert.Equal(RegistrationStatus.Accepted, charger.RegistrationStatus);
+    }
+
+    [Fact]
     public async Task TranslateAMissingChargerIntoChargerNotFoundException()
     {
-        var service = new ChargerService(_context);
+        var service = CreateService();
 
         var exception = await Assert.ThrowsAsync<ChargerNotFoundException>(
             () => service.GetByClientIdentifier("missing-station"));
@@ -64,7 +91,7 @@ public class ChargerServiceShould : IDisposable
     {
         await SeedCharger("station-b", "CCS2");
         await SeedCharger("station-a", "Type2");
-        var service = new ChargerService(_context);
+        var service = CreateService();
 
         var chargers = await service.ListPaged(0, 50, AccountId);
 
@@ -73,12 +100,40 @@ public class ChargerServiceShould : IDisposable
     }
 
     [Fact]
+    public async Task ListChargersResolvesConnectedStateWithOneBatchLookup()
+    {
+        await SeedCharger("station-a", "CCS2");
+        await SeedCharger("station-b", "CCS2");
+        string[]? requested = null;
+        _routeTable
+            .Setup(r => r.GetManyAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<string>, CancellationToken>((ids, _) => requested = ids.ToArray())
+            .ReturnsAsync(new Dictionary<string, ChargerRoute>
+            {
+                ["station-b"] = new("reply", "conn-1"),
+            });
+        var service = CreateService();
+
+        var chargers = await service.ListPaged(0, 50, AccountId);
+
+        Assert.Equal(["station-a", "station-b"], requested);
+        Assert.False(chargers.Single(c => c.ClientIdentifier == "station-a").Connected);
+        Assert.True(chargers.Single(c => c.ClientIdentifier == "station-b").Connected);
+        _routeTable.Verify(
+            r => r.GetManyAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _routeTable.Verify(
+            r => r.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
     public async Task ListOnlyChargersBelongingToTheRequestedAccount()
     {
         var otherAccountId = Guid.NewGuid();
         await SeedCharger("station-a", "CCS2");
         await SeedCharger("station-other", "CCS2", otherAccountId);
-        var service = new ChargerService(_context);
+        var service = CreateService();
 
         var chargers = await service.ListPaged(0, 50, otherAccountId);
 
@@ -86,6 +141,8 @@ public class ChargerServiceShould : IDisposable
     }
 
     public void Dispose() => _context.Dispose();
+
+    private ChargerService CreateService() => new(_context, _routeTable.Object);
 
     private async Task SeedCharger(string clientIdentifier, string connectorType, Guid? accountId = null)
     {
@@ -97,7 +154,7 @@ public class ChargerServiceShould : IDisposable
             Model = "Model",
             Vendor = "Vendor",
             LatestBootNotificationReason = "PowerUp",
-            Booted = true,
+            RegistrationStatus = RegistrationStatus.Accepted,
             Alias = "Alias",
             Location = "Location",
             CreatedAt = CreatedAt,

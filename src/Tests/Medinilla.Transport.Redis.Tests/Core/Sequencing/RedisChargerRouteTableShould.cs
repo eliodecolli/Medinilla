@@ -48,6 +48,42 @@ public class RedisChargerRouteTableShould
     }
 
     [Fact]
+    public async Task GetManyReturnsOnlyTheRegisteredRoutes()
+    {
+        using var mux = Connect();
+        if (mux is null) return;
+
+        var db = mux.GetDatabase();
+        var table = new RedisChargerRouteTable(mux);
+        var first = NewChargerId();
+        var second = NewChargerId();
+        var missing = NewChargerId();
+        var firstRoute = new ChargerRoute("reply", "conn-1");
+        var secondRoute = new ChargerRoute("reply", "conn-2");
+
+        try
+        {
+            await table.RegisterAsync(first, firstRoute);
+            await table.RegisterAsync(second, secondRoute);
+
+            var routes = await table.GetManyAsync([first, second, missing]);
+
+            Assert.Equal(2, routes.Count);
+            Assert.Equal(firstRoute, routes[first]);
+            Assert.Equal(secondRoute, routes[second]);
+        }
+        finally
+        {
+            await db.KeyDeleteAsync(new RedisKey[]
+            {
+                RedisOcppKeys.Route(first),
+                RedisOcppKeys.Route(second),
+                RedisOcppKeys.Route(missing),
+            });
+        }
+    }
+
+    [Fact]
     public async Task UnregisterWithStaleRouteLeavesTheNewerRouteAndMatchingRouteDeletesIt()
     {
         using var mux = Connect();

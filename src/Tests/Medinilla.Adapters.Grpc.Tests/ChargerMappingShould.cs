@@ -1,4 +1,5 @@
 using Medinilla.Core.Ocpp201.Contracts;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Adapters.Grpc.Mapping;
 
 namespace Medinilla.Adapters.Grpc.Tests;
@@ -15,6 +16,8 @@ public class ChargerMappingShould
         Assert.Equal("station-1", mapped.ClientIdentifier);
         Assert.Equal("Model", mapped.Model);
         Assert.Equal("Vendor", mapped.Vendor);
+        Assert.Equal("Accepted", mapped.RegistrationStatus);
+        Assert.True(mapped.Connected);
         var mappedConnector = Assert.Single(mapped.Connectors);
         Assert.Equal("CCS2", mappedConnector.ConnectorType);
         Assert.Equal(1, mappedConnector.EvseId);
@@ -42,7 +45,8 @@ public class ChargerMappingShould
         ClientIdentifier: "station-1",
         Vendor: "Vendor",
         Model: "Model",
-        Booted: true,
+        RegistrationStatus: RegistrationStatus.Accepted,
+        Connected: true,
         LatestBootNotificationReason: "PowerUp",
         CreatedAt: DateTime.UtcNow,
         ModifiedAt: DateTime.UtcNow,

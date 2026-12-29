@@ -289,7 +289,6 @@ public class CrossReplicaRedisShould
         public IDatabase Database { get; }
         public TestActionsFactory Actions { get; } = new();
         public TestCommandFactory Commands { get; } = new();
-        public TestBootingService Booting { get; } = new();
         public TestExecutionService Execution { get; } = new();
         public TestRouterServices RouterServices { get; } = new();
 
@@ -387,7 +386,6 @@ public class CrossReplicaRedisShould
             var router = new OcppCallRouter(
                 NullLogger<OcppCallRouter>.Instance,
                 RouterServices,
-                Booting,
                 Actions,
                 Commands,
                 table,
@@ -563,24 +561,6 @@ public class CrossReplicaRedisShould
 
         public Task<IEnumerable<ExecutionResult>> FetchExecutionsForCharger(string clientIdentifier) =>
             Task.FromResult(ResultsFor(clientIdentifier).AsEnumerable());
-    }
-
-    private sealed class TestBootingService : IChargingStationBootingService
-    {
-        private int _disconnectCount;
-
-        public int DisconnectCount => Volatile.Read(ref _disconnectCount);
-
-        public Task<BootupResult> ProcessBootup(
-            string clientIdentifier,
-            BootNotificationRequest request) =>
-            throw new NotSupportedException();
-
-        public Task DisconnectClient(string clientIdentifier)
-        {
-            Interlocked.Increment(ref _disconnectCount);
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class TestRouterServices : IRouterServices

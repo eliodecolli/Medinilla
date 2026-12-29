@@ -5,11 +5,19 @@ using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
+using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
 using Medinilla.Core.Abstractions.WAMP;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System.Text;
+using DbChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
 
 namespace Medinilla.Core.Ocpp201.Tests;
 
@@ -19,7 +27,6 @@ public class OcppCallRouterShould
     private readonly Mock<IOcppActionsFactory> _actionsFactoryMock = new();
     private readonly Mock<IOcppChargerCommandFactory> _commandsFactoryMock = new();
     private readonly Mock<IRouterServices> _routerServicesMock = new();
-    private readonly Mock<IChargingStationBootingService> _bootingServiceMock = new();
     private readonly Mock<ICommandExecutionService> _executionServiceMock = new();
     private readonly Mock<IChargerTransport> _transportMock = new();
     private readonly Mock<IChargerRouteTable> _routeTableMock = new();
@@ -38,10 +45,6 @@ public class OcppCallRouterShould
             .Setup(s => s.ValidateChargingStationAvailability(CLIENT_ID))
             .ReturnsAsync(true);
 
-        _bootingServiceMock
-            .Setup(s => s.DisconnectClient(It.IsAny<string>()))
-            .Returns(Task.CompletedTask);
-
         _routeTableMock
             .Setup(l => l.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Route);
@@ -57,7 +60,6 @@ public class OcppCallRouterShould
         var router = new OcppCallRouter(
             _loggerMock.Object,
             _routerServicesMock.Object,
-            _bootingServiceMock.Object,
             _actionsFactoryMock.Object,
             _commandsFactoryMock.Object,
             table,
@@ -577,41 +579,49 @@ public class OcppCallRouterShould
     // ----------------------------------------------------------------
 
     [Fact]
-    public async Task HandleDisconnectAsync_WhenRouteMatchesConnection_DisconnectsClient()
+    public async Task HandleFrameAsync_ForHeartbeatAfterDisconnectAndReconnectWithoutNewBoot_IsAccepted()
     {
-        var (sut, _) = CreateSut();
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new TestDbContext(options);
+        context.Add(new DbChargingStation
+        {
+            Id = Guid.NewGuid(),
+            ClientIdentifier = CLIENT_ID,
+            Model = "Model",
+            Vendor = "Vendor",
+            LatestBootNotificationReason = "PowerUp",
+            RegistrationStatus = RegistrationStatus.Accepted,
+        });
+        await context.SaveChangesAsync();
+        var routerServices = new RouterServices(NullLogger<RouterServices>.Instance, context);
+        var fakeAction = new FakeAction
+        {
+            ActionName = KNOWN_ACTION,
+            ResultToReturn = new RpcResult { Result = new OcppCallResult("msg-1", "{}") },
+        };
+        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(fakeAction);
+        var table = new FakeRoutingTable();
+        var router = new OcppCallRouter(
+            _loggerMock.Object,
+            routerServices,
+            _actionsFactoryMock.Object,
+            _commandsFactoryMock.Object,
+            table,
+            _executionServiceMock.Object,
+            _transportMock.Object,
+            _routeTableMock.Object);
 
-        await sut.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
+        await router.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
+        await router.HandleFrameAsync(CreateFrame(BuildCall("msg-1", KNOWN_ACTION, "{}")));
 
-        _bootingServiceMock.Verify(s => s.DisconnectClient(CLIENT_ID), Times.Once);
-    }
-
-    [Fact]
-    public async Task HandleDisconnectAsync_WhenNoRouteExists_DisconnectsClient()
-    {
-        _routeTableMock
-            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ChargerRoute?)null);
-
-        var (sut, _) = CreateSut();
-
-        await sut.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
-
-        _bootingServiceMock.Verify(s => s.DisconnectClient(CLIENT_ID), Times.Once);
-    }
-
-    [Fact]
-    public async Task HandleDisconnectAsync_WhenRouteBelongsToAnotherConnection_DoesNotDisconnectClient()
-    {
-        _routeTableMock
-            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerRoute(ROUTING_KEY, "newer-connection"));
-
-        var (sut, _) = CreateSut();
-
-        await sut.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
-
-        _bootingServiceMock.Verify(s => s.DisconnectClient(It.IsAny<string>()), Times.Never);
+        Assert.Equal(1, fakeAction.ExecuteCallCount);
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            Route,
+            It.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "[3,\"msg-1\",{}]"),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ----------------------------------------------------------------
@@ -660,6 +670,16 @@ public class OcppCallRouterShould
             LastResponsePayload = result.Payload;
             if (ThrowOnHandle is not null) throw ThrowOnHandle;
             return Task.FromResult(Outcome);
+        }
+    }
+
+    private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
+        : MedinillaOcppDbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<AuthorizationDetails>().Ignore(details => details.AuthBlob);
         }
     }
 

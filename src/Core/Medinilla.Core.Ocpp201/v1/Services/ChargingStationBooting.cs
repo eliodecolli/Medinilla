@@ -104,7 +104,7 @@ public class ChargingStationBooting(
             var chargingStation = await context.GetChargingStation(clientIdentifier);
             accountId = chargingStation.AccountId;
             chargingStation.LatestBootNotificationReason = GetBootupReason(request);
-            chargingStation.Booted = true;
+            chargingStation.RegistrationStatus = RegistrationStatus.Accepted;
 
             if (chargingStation.ModifiedAt is null)
             {
@@ -135,7 +135,7 @@ public class ChargingStationBooting(
             entity.CreatedAt = bootedAt;
             entity.ModifiedAt = bootedAt;
             entity.LatestBootNotificationReason = GetBootupReason(request);
-            entity.Booted = true;
+            entity.RegistrationStatus = RegistrationStatus.Accepted;
 
             await TryBootstrapChargingStatation(entity);
             await context.SaveChangesAsync();
@@ -153,17 +153,4 @@ public class ChargingStationBooting(
         return bootStatus;
     }
 
-    public async Task DisconnectClient(string clientIdentifier)
-    {
-        try
-        {
-            var chargingStation = await context.GetChargingStation(clientIdentifier);
-            chargingStation.Booted = false;
-            await context.SaveChangesAsync();
-        }
-        catch (AggregateRootNotFoundException)
-        {
-            // A charger that never booted has nothing to un-boot.
-        }
-    }
 }

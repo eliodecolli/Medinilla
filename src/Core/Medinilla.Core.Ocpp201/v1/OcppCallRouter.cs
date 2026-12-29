@@ -15,7 +15,6 @@ namespace Medinilla.Core.Ocpp201.v1;
 public class OcppCallRouter(
     ILogger<OcppCallRouter> _logger,
     IRouterServices services,
-    IChargingStationBootingService chargingStationBootingService,
     IOcppActionsFactory actionsFactory,
     IOcppChargerCommandFactory commandFactory,
     BaseOcppRoutingTable outboundTable,
@@ -110,14 +109,8 @@ public class OcppCallRouter(
         }
     }
 
-    public async Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default)
-    {
-        var route = await routeTable.GetAsync(chargerId, ct).ConfigureAwait(false);
-        if (route is null || route.ConnectionId == connectionId)
-        {
-            await chargingStationBootingService.DisconnectClient(chargerId).ConfigureAwait(false);
-        }
-    }
+    public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default) =>
+        Task.CompletedTask;
 
     public async Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
     {
