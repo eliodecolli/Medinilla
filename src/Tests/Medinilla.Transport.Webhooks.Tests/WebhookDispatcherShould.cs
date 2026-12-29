@@ -3,6 +3,7 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Transport.Webhooks.Configuration;
 using Medinilla.Transport.Webhooks.Delivery;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Medinilla.Transport.Webhooks.Tests;
@@ -46,6 +47,30 @@ public class WebhookDispatcherShould
         // The signature covers the timestamp and the exact bytes on the wire.
         var expected = WebhookSigner.ComputeSignature("ok-secret", ok.Timestamp!, ok.Body);
         Assert.Equal(expected, ok.Signature);
+    }
+
+    [Fact]
+    public async Task LogOneLineWithoutAStackTraceWhenTheEndpointIsUnreachable()
+    {
+        var logger = new RecordingLogger();
+        var dispatcher = CreateDispatcher(
+            Options(Subscription("ok", "http://localhost/ok", "ok", WebhookEventTypes.ChargerBootup)),
+            new RecordingHandler(_ => throw new HttpRequestException("Connection refused (localhost:80)")),
+            logger);
+        var httpEvent = new MedinillaHttpEvent
+        {
+            EventId = Guid.NewGuid().ToString("D"),
+            EventType = WebhookEventTypes.ChargerBootup,
+        };
+
+        var result = await dispatcher.DispatchAsync(httpEvent, httpEvent.ToByteArray(), CancellationToken.None);
+
+        Assert.Equal(1, result.Failed);
+        var (level, message, exception) = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains("Connection refused (localhost:80)", message);
+        Assert.DoesNotContain('\n', message);
+        Assert.Null(exception);
     }
 
     [Fact]
@@ -95,7 +120,8 @@ public class WebhookDispatcherShould
 
     private static WebhookDispatcher CreateDispatcher(
         WebhookOptions options,
-        RecordingHandler handler)
+        RecordingHandler handler,
+        ILogger<WebhookDispatcher>? logger = null)
     {
         var registry = CreateRegistry(options);
         return new WebhookDispatcher(
@@ -103,7 +129,24 @@ public class WebhookDispatcherShould
             registry,
             options,
             TimeProvider.System,
-            NullLogger<WebhookDispatcher>.Instance);
+            logger ?? NullLogger<WebhookDispatcher>.Instance);
+    }
+
+    private sealed class RecordingLogger : ILogger<WebhookDispatcher>
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private static WebhookSubscriptionRegistry CreateRegistry(WebhookOptions options)

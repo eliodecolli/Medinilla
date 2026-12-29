@@ -55,7 +55,7 @@ public sealed class WebhookDeliveryProcessor(
         {
             // Deliberately do not acknowledge: acknowledging here without the agreed
             // durable handoff would lose the failed deliveries permanently.
-            logger.LogError(
+            logger.LogDebug(
                 "Webhook event {EventType} {EventId} had {Failed} failed delivery target(s) out of {Matched}. " +
                 "Feed entry {EntryId} remains pending because durable retry is not implemented yet.",
                 httpEvent.EventType,

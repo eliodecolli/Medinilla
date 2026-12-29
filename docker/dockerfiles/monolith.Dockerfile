@@ -25,6 +25,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 ENV ASPNETCORE_ENVIRONMENT=Production
 WORKDIR /app
 COPY --from=build --chown=app:app /app/publish ./
+RUN mkdir logs && chown app:app logs
 USER app
 EXPOSE 5033 5005
 ENTRYPOINT ["dotnet", "Medinilla.Monolith.dll"]
