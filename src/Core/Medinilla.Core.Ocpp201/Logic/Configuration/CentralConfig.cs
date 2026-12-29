@@ -14,8 +14,6 @@ public class MedinillaConfiguration
     public string DefaultAuthDetails { get; set; }
     
     public string DefaultAllowedMeasurands { get; set; } = string.Empty;
-    
-    public string SigningSecretKey { get; set; }
 }
 
 public class DefaultUnitConfiguration

@@ -181,6 +181,22 @@ public class TransactionServiceShould : IDisposable
     }
 
     [Fact]
+    public async Task MatchTheRequestTokenCaseInsensitively()
+    {
+        var station = await AddStation();
+        var token = new DbIdToken { Token = "DEADBEEF", IdType = DbIdTokenType.ISO14443 };
+        station.IdTokens.Add(token);
+        var request = CreateRequest();
+        request.IdToken = new OcppIdToken { Token = "deadbeef", Type = IdTokenType.ISO14443 };
+
+        var ingestion = await _service.IngestEvent(ClientIdentifier, request);
+
+        Assert.Same(token, Assert.Single(station.TransactionEvents).IdToken);
+        Assert.Equal(AuthorizeStatus.Accepted, ingestion.Response.IdTokenInfo?.Status);
+        _authorization.Verify(a => a.Authorize(It.Is<AuthorizationContext>(c => c.IdToken == token)), Times.Once);
+    }
+
+    [Fact]
     public async Task RecoverTheTokenFromAnEarlierEventOfTheSameTransaction()
     {
         var station = await AddStation();

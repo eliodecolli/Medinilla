@@ -1,14 +1,10 @@
-using System.Security.Claims;
-using System.Text;
+using System.Security.Cryptography;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.Logic.Configuration;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Microsoft.Extensions.Logging;
-using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Tokens;
 using ChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
 using DbToken = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization.IdToken;
 using DbIdTokenType = Medinilla.Core.Ocpp201.DataAccess.Relational.Enums.IdTokenType;
@@ -20,6 +16,9 @@ public class IdTokenService(
     MedinillaOcppDbContext context
     ) : IIdTokenService
 {
+    private const int TokenLength = 20;
+    private const string TokenAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
     private static IdToken MapToContractToken(DbToken token)
     {
         return new IdToken
@@ -29,34 +28,8 @@ public class IdTokenService(
         };
     }
 
-    private string GenerateToken(
-        string clientIdentifier,
-        DateTime created,
-        DateTime expired, 
-        Guid userId,
-        string correlationId)
-    {
-        var config = CentralConfig.GetMedinillaConfiguration();
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config.SigningSecretKey));
-        var handler = new JsonWebTokenHandler();
-
-        var tokenDescriptor = new SecurityTokenDescriptor()
-        {
-            Issuer = "Medinilla",
-            Audience = "Medinilla-Sub",
-            IssuedAt = created,
-            Expires = expired,
-            Subject = new ClaimsIdentity(
-            [
-                new Claim("ClientIdentifier", clientIdentifier),
-                new Claim("AuthorizationUserId", userId.ToString()),
-                new Claim("CorrelationId", correlationId)
-            ]),
-            SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256Signature)
-        };
-        var token = handler.CreateToken(tokenDescriptor);
-        return token;
-    }
+    private static string GenerateToken() =>
+        new(RandomNumberGenerator.GetItems<char>(TokenAlphabet, TokenLength));
     
     public async Task<IdToken> GenerateCentralToken(
         string clientIdentifier,
@@ -89,7 +62,7 @@ public class IdTokenService(
 
         var created = DateTime.UtcNow;
         var expiry = created.AddSeconds(durationSeconds);
-        var rawToken = GenerateToken(clientIdentifier, created, expiry, authUser.Id, correlationId);
+        var rawToken = GenerateToken();
 
         var token = new DbToken()
         {

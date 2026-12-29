@@ -8,6 +8,7 @@ using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Microsoft.Extensions.Logging;
@@ -174,7 +175,7 @@ public class TransactionService(
         
         if (request.IdToken is not null)
         {
-            token = chargingStation.IdTokens.FirstOrDefault(x => x.Token == request.IdToken.Token);
+            token = chargingStation.IdTokens.FindByToken(request.IdToken.Token);
             isTokenPresent = true;
         }
         else

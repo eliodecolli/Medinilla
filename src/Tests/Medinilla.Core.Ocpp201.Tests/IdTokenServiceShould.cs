@@ -1,6 +1,3 @@
-using System.Text;
-using System.Text.Json.Nodes;
-using Medinilla.Core.Ocpp201.Logic.Configuration;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.Ocpp201.v1.Services;
 using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
@@ -9,30 +6,18 @@ using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Tokens;
 using ContractIdTokenType = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdTokenType;
 using DbIdToken = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization.IdToken;
 using DbIdTokenType = Medinilla.Core.Ocpp201.DataAccess.Relational.Enums.IdTokenType;
 
 namespace Medinilla.Core.Ocpp201.Tests;
 
-// CentralConfig reads a shared file. Do not run these tests alongside other collections.
-[CollectionDefinition(nameof(IdTokenServiceConfigurationCollection), DisableParallelization = true)]
-public class IdTokenServiceConfigurationCollection
-{
-}
-
-[Collection(nameof(IdTokenServiceConfigurationCollection))]
 public class IdTokenServiceShould : IDisposable
 {
     private const string ClientIdentifier = "station-1";
     private const string CorrelationId = "test-correlation-1";
-    private const string SigningKey = "test-only-signing-key-with-at-least-32-bytes-for-hmac-sha256";
     private readonly TestDbContext _context;
     private readonly IdTokenService _service;
-    private readonly string _configurationPath;
-    private readonly byte[] _originalConfiguration;
 
     public IdTokenServiceShould()
     {
@@ -41,14 +26,6 @@ public class IdTokenServiceShould : IDisposable
             .Options;
         _context = new TestDbContext(options);
         _service = new IdTokenService(NullLogger<IdTokenService>.Instance, _context);
-
-        // Change only the copied test-output file, preserving all other settings.
-        _configurationPath = Path.Combine(
-            Path.GetDirectoryName(typeof(CentralConfig).Assembly.Location)!, "defaults.json");
-        _originalConfiguration = File.ReadAllBytes(_configurationPath);
-        var configuration = JsonNode.Parse(_originalConfiguration)!.AsObject();
-        configuration[nameof(MedinillaConfiguration.SigningSecretKey)] = SigningKey;
-        File.WriteAllText(_configurationPath, configuration.ToJsonString());
     }
 
     [Fact]
@@ -104,6 +81,7 @@ public class IdTokenServiceShould : IDisposable
         Assert.Contains(attached, user.Tokens);
         Assert.Equal(saveCalls + 1, _context.SaveChangesCalls);
         Assert.False(string.IsNullOrWhiteSpace(result.Token));
+        Assert.Equal(20, result.Token.Length);
         Assert.Equal(ContractIdTokenType.Central, result.Type);
         Assert.Null(result.AdditionalInfo);
         Assert.Equal(attached.Token, result.Token);
@@ -144,51 +122,6 @@ public class IdTokenServiceShould : IDisposable
     }
 
     [Fact]
-    public async Task IncludeTheStationUserIssuerAudienceAndTimestampsInTheJwt()
-    {
-        var (_, user) = await AddStation();
-
-        var result = await _service.GenerateCentralToken(ClientIdentifier, user.Id, 3600, CorrelationId);
-
-        var stored = await _context.Set<DbIdToken>().AsNoTracking().SingleAsync();
-        var jwt = new JsonWebTokenHandler().ReadJsonWebToken(result.Token);
-        Assert.Equal("Medinilla", jwt.Issuer);
-        Assert.Equal("Medinilla-Sub", Assert.Single(jwt.Audiences));
-        Assert.Equal(ClientIdentifier, jwt.GetPayloadValue<string>("ClientIdentifier"));
-        Assert.Equal(user.Id.ToString(), jwt.GetPayloadValue<string>("AuthorizationUserId"));
-        Assert.Equal(CorrelationId, jwt.GetPayloadValue<string>("CorrelationId"));
-        Assert.Equal(EpochTime.GetIntDate(stored.CreatedDate!.Value), jwt.GetPayloadValue<long>("iat"));
-        Assert.Equal(EpochTime.GetIntDate(stored.ExpiryDate!.Value), jwt.GetPayloadValue<long>("exp"));
-        Assert.Equal(SecurityAlgorithms.HmacSha256Signature, jwt.Alg);
-    }
-
-    [Fact]
-    public async Task SignTheJwtWithTheConfiguredKey()
-    {
-        var (_, user) = await AddStation();
-        var result = await _service.GenerateCentralToken(ClientIdentifier, user.Id, 3600, CorrelationId);
-
-        var validation = await new JsonWebTokenHandler().ValidateTokenAsync(
-            result.Token, CreateValidationParameters(SigningKey));
-
-        Assert.True(validation.IsValid, validation.Exception?.ToString());
-    }
-
-    [Fact]
-    public async Task ProduceAJwtThatFailsValidationWithADifferentSigningKey()
-    {
-        var (_, user) = await AddStation();
-        var result = await _service.GenerateCentralToken(ClientIdentifier, user.Id, 3600, CorrelationId);
-
-        var validation = await new JsonWebTokenHandler().ValidateTokenAsync(
-            result.Token, CreateValidationParameters(
-                "a-different-test-signing-key-with-at-least-32-bytes-for-hmac-sha256"));
-
-        Assert.False(validation.IsValid);
-        Assert.IsAssignableFrom<SecurityTokenInvalidSignatureException>(validation.Exception);
-    }
-
-    [Fact]
     public async Task PreserveExistingTokensWhenGeneratingANewOne()
     {
         var (station, user) = await AddStation();
@@ -225,21 +158,6 @@ public class IdTokenServiceShould : IDisposable
         Assert.Empty(await _context.Set<DbIdToken>().AsNoTracking().ToListAsync());
     }
 
-    private static TokenValidationParameters CreateValidationParameters(string signingKey) => new()
-    {
-        ValidateIssuer = true,
-        ValidIssuer = "Medinilla",
-        ValidateAudience = true,
-        ValidAudience = "Medinilla-Sub",
-        ValidateLifetime = true,
-        ClockSkew = TimeSpan.Zero,
-        RequireSignedTokens = true,
-        ValidateIssuerSigningKey = true,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
-        ValidAlgorithms = [SecurityAlgorithms.HmacSha256Signature],
-        TryAllIssuerSigningKeys = true,
-    };
-
     private async Task<(ChargingStation Station, AuthorizationUser User)> AddStation(
         string clientIdentifier = ClientIdentifier)
     {
@@ -265,17 +183,7 @@ public class IdTokenServiceShould : IDisposable
         return (station, user);
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            File.WriteAllBytes(_configurationPath, _originalConfiguration);
-        }
-        finally
-        {
-            _context.Dispose();
-        }
-    }
+    public void Dispose() => _context.Dispose();
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
         : MedinillaOcppDbContext(options)

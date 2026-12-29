@@ -10,6 +10,5 @@
     "Token": "DEADBEEF"
   },
   "DefaultAuthDetails": "{}",
-  "DefaultAllowedMeasurands": "EnergyActiveImportRegister,EnergyActiveExportRegister",
-  "SigningSecretKey": "very-secret-key"
+  "DefaultAllowedMeasurands": "EnergyActiveImportRegister,EnergyActiveExportRegister"
 }

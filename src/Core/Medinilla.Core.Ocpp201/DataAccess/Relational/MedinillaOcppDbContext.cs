@@ -25,7 +25,7 @@ public class MedinillaOcppDbContext(DbContextOptions<MedinillaOcppDbContext> opt
         modelBuilder.Entity<AuthorizationUser>().ToTable("core_auth_user");
 
         // configure indecies
-        modelBuilder.Entity<IdToken>().HasIndex(c => new { c.ChargingStationId, c.Token });
+        modelBuilder.Entity<IdToken>().HasIndex(c => new { c.ChargingStationId, c.NormalizedToken });
 
         modelBuilder.Entity<ChargingStation>().HasIndex(c => c.ClientIdentifier);
 

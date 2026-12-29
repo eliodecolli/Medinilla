@@ -2,6 +2,7 @@ using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
 using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Microsoft.Extensions.Logging;
@@ -34,7 +35,7 @@ public sealed class AuthorizationService(
             {
                 var tokenEntity = request.IdToken is null
                     ? null
-                    : chargingStation.IdTokens.FirstOrDefault(t => t.Token == request.IdToken.Token);
+                    : chargingStation.IdTokens.FindByToken(request.IdToken.Token);
                 tokenExpiry = tokenEntity?.ExpiryDate;
 
                 if (request.IdToken is not null && tokenEntity is null)

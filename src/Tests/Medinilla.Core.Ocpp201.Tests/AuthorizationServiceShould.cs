@@ -62,6 +62,25 @@ public class AuthorizationServiceShould : IDisposable
     }
 
     [Fact]
+    public async Task MatchAKnownTokenCaseInsensitively()
+    {
+        var station = await AddStation();
+        station.IdTokens.Add(new DbIdToken
+        {
+            Token = "DEADBEEF",
+            IdType = DbIdTokenType.ISO14443,
+        });
+        await _context.SaveChangesAsync();
+
+        var outcome = await CreateService().ProcessAuthorization("station-1", CreateRequest("deadbeef"));
+
+        Assert.Equal(AuthorizationProcessingStatus.Completed, outcome.Status);
+        Assert.Equal(AuthorizeStatus.Accepted, outcome.Response!.IdTokenInfo.Status);
+        _algorithm.Verify(a => a.Authorize(It.Is<AuthorizationContext>(c =>
+            c.IdToken != null && c.IdToken.Token == "DEADBEEF")), Times.Once);
+    }
+
+    [Fact]
     public async Task OmitCacheExpiryWhenTheTokenHasNone()
     {
         var station = await AddStation();
