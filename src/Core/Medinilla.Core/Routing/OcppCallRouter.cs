@@ -356,6 +356,20 @@ public class OcppCallRouter(
         _logger.LogError("({Action}) {mi}: Errored: {err}, Error Details: {errd}, Error Code: {errc}",
             action, error.MessageId, error.ErrorDescription, error.ErrorDetails ?? "None", error.ErrorCode);
 
+        var command = commandFactory.GetCommand(action);
+        if (command is not null)
+        {
+            try
+            {
+                await command.HandleError(clientIdentifier, error).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error while handling charger error reply for {MessageId} ({Action}).",
+                    error.MessageId, action);
+            }
+        }
+
         await executionService.SetExecutionResult(
             clientIdentifier,
             new ExecutionResult(error.MessageId, action, true, error.ErrorDescription)).ConfigureAwait(false);

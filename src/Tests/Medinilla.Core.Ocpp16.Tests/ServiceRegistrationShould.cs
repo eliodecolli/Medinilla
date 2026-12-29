@@ -68,7 +68,12 @@ public class ServiceRegistrationShould
         Assert.NotNull(commands.GetCommand(OcppActionNames.RemoteStartTransaction));
         Assert.NotNull(commands.GetCommand(OcppActionNames.RemoteStopTransaction));
         Assert.NotNull(commands.GetCommand(OcppActionNames.Reset));
-        Assert.Equal(3, services.Count(d =>
+        Assert.NotNull(commands.GetCommand(OcppActionNames.GetConfiguration));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.ChangeConfiguration));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.UnlockConnector));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.ChangeAvailability));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.ClearCache));
+        Assert.Equal(8, services.Count(d =>
             d.ServiceType == typeof(IOcppChargerCommand) && Equals(d.ServiceKey, OcppProtocols.Ocpp16)));
 
         var operations = services.Single(d =>
@@ -76,6 +81,23 @@ public class ServiceRegistrationShould
             Equals(d.ServiceKey, OcppProtocols.Ocpp16));
         Assert.Equal(ServiceLifetime.Scoped, operations.Lifetime);
         Assert.Equal(typeof(ChargerOperations), operations.KeyedImplementationType);
+    }
+
+    [Fact]
+    public void KeepTheOcpp201ModuleUntouched()
+    {
+        var services = new ServiceCollection();
+        services.AddOcpp16();
+
+        Assert.DoesNotContain(services, d =>
+            Equals(d.ServiceKey, OcppProtocols.Ocpp201));
+        Assert.DoesNotContain(services, d =>
+            d.ServiceType.Namespace?.StartsWith("Medinilla.Core.Ocpp201", StringComparison.Ordinal) == true ||
+            d.ImplementationType?.Namespace?.StartsWith("Medinilla.Core.Ocpp201", StringComparison.Ordinal) == true);
+
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(Medinilla.Core.DataAccess.Relational.IEntityModelContributor) &&
+            d.ImplementationType == typeof(Medinilla.Core.Ocpp16.DataAccess.Relational.Ocpp16EntityModelContributor));
     }
 
     private sealed class NoOpEventPublisher : IChargerEventPublisher

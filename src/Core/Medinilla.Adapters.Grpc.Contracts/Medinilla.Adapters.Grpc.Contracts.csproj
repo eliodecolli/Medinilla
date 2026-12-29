@@ -10,7 +10,9 @@
     <Protobuf Include="Contracts\ocpp\ChargingStation.proto" />
     <Protobuf Include="Contracts\ocpp\CommandExecution.proto" />
     <Protobuf Include="Contracts\ocpp\IdToken.proto" />
+    <Protobuf Include="Contracts\ocpp\AvailabilityType.proto" />
     <Protobuf Include="Contracts\ocpp\ResetType.proto" />
+    <Protobuf Include="Contracts\ocpp\StoredConfigurationKey.proto" />
     <Protobuf Include="Contracts\ocpp\UserSetVariablesRequest.proto" />
     <Protobuf Include="Contracts\ocpp\UserGetVariablesRequest.proto" />
     <Protobuf Include="Contracts\query\Charger.proto" />
@@ -24,7 +26,14 @@
     <Protobuf Include="Service\ocpp\RequestStartTransactionAPI.proto" />
     <Protobuf Include="Service\ocpp\RequestStopTransactionAPI.proto" />
     <Protobuf Include="Service\ocpp\FetchExecutedCommandsAPI.proto" />
+    <Protobuf Include="Service\ocpp\GetConfigurationAPI.proto" />
+    <Protobuf Include="Service\ocpp\ChangeConfigurationAPI.proto" />
+    <Protobuf Include="Service\ocpp\UnlockConnectorAPI.proto" />
+    <Protobuf Include="Service\ocpp\ChangeAvailabilityAPI.proto" />
+    <Protobuf Include="Service\ocpp\ClearCacheAPI.proto" />
+    <Protobuf Include="Service\ocpp\ListStoredConfigurationAPI.proto" />
     <Protobuf Include="Service\ocpp\OcppService.proto" />
+    <Protobuf Include="Service\ocpp\Ocpp16Service.proto" />
     <Protobuf Include="Service\query\GetChargerAPI.proto" />
     <Protobuf Include="Service\query\ListChargersAPI.proto" />
     <Protobuf Include="Service\query\QueryService.proto" />

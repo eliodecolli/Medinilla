@@ -8,4 +8,6 @@ public interface IOcppChargerCommand
     string Action { get; }
 
     Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result);
+
+    Task HandleError(string clientIdentifier, OcppCallError error) => Task.CompletedTask;
 }

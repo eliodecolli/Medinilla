@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Service";
+
+import "Service/ocpp/GetConfigurationAPI.proto";
+import "Service/ocpp/ChangeConfigurationAPI.proto";
+import "Service/ocpp/UnlockConnectorAPI.proto";
+import "Service/ocpp/ChangeAvailabilityAPI.proto";
+import "Service/ocpp/ClearCacheAPI.proto";
+import "Service/ocpp/ListStoredConfigurationAPI.proto";
+
+package medinilla.core.grpc;
+
+service Ocpp16Service {
+    rpc GetConfiguration (GetConfigurationRequest) returns (GetConfigurationResponse) {}
+    rpc ChangeConfiguration (ChangeConfigurationRequest) returns (ChangeConfigurationResponse) {}
+    rpc UnlockConnector (UnlockConnectorRequest) returns (UnlockConnectorResponse) {}
+    rpc ChangeAvailability (ChangeAvailabilityRequest) returns (ChangeAvailabilityResponse) {}
+    rpc ClearCache (ClearCacheRequest) returns (ClearCacheResponse) {}
+    rpc ListStoredConfiguration (ListStoredConfigurationRequest) returns (ListStoredConfigurationResponse) {}
+}

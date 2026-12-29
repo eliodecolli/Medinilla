@@ -8,6 +8,7 @@ COPY global.json dotnet-tools.json ./
 COPY Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj Core/Medinilla.Core.Abstractions/
 COPY Core/Medinilla.Core/Medinilla.Core.csproj Core/Medinilla.Core/
 COPY Core/Medinilla.Core.Ocpp201/Medinilla.Core.Ocpp201.csproj Core/Medinilla.Core.Ocpp201/
+COPY Core/Medinilla.Core.Ocpp16/Medinilla.Core.Ocpp16.csproj Core/Medinilla.Core.Ocpp16/
 COPY Core/Medinilla.Persistence/Medinilla.Persistence.csproj Core/Medinilla.Persistence/
 
 RUN dotnet tool restore

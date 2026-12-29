@@ -27,6 +27,29 @@ internal static class RequestSchemaAssertions
             {
                 ["type"] = ["Hard", "Soft"],
             }),
+        ["GetConfiguration"] = new(
+            Required: [],
+            Optional: ["key"],
+            Enums: new Dictionary<string, string[]>()),
+        ["ChangeConfiguration"] = new(
+            Required: ["key", "value"],
+            Optional: [],
+            Enums: new Dictionary<string, string[]>()),
+        ["UnlockConnector"] = new(
+            Required: ["connectorId"],
+            Optional: [],
+            Enums: new Dictionary<string, string[]>()),
+        ["ChangeAvailability"] = new(
+            Required: ["connectorId", "type"],
+            Optional: [],
+            Enums: new Dictionary<string, string[]>
+            {
+                ["type"] = ["Inoperative", "Operative"],
+            }),
+        ["ClearCache"] = new(
+            Required: [],
+            Optional: [],
+            Enums: new Dictionary<string, string[]>()),
     };
 
     public static JsonElement AssertMatches(string requestName, string payload)
@@ -65,6 +88,21 @@ internal static class RequestSchemaAssertions
 
             Assert.Equal(JsonValueKind.String, value.ValueKind);
             Assert.Contains(value.GetString(), allowedValues);
+        }
+
+        if (name == "GetConfiguration" && node.TryGetProperty("key", out var keys))
+        {
+            Assert.Equal(JsonValueKind.Array, keys.ValueKind);
+            Assert.All(keys.EnumerateArray(), key =>
+            {
+                Assert.Equal(JsonValueKind.String, key.ValueKind);
+                Assert.True(key.GetString()!.Length <= 50);
+            });
+        }
+        else if (name == "ChangeConfiguration")
+        {
+            Assert.True(node.GetProperty("key").GetString()!.Length <= 50);
+            Assert.True(node.GetProperty("value").GetString()!.Length <= 500);
         }
     }
 }

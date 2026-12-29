@@ -522,7 +522,7 @@ public class OcppCallRouterShould
     }
 
     [Fact]
-    public async Task HandleFrameAsync_ForCallError_WritesFailedRowWithoutLookingUpCommand()
+    public async Task HandleFrameAsync_ForCallError_NotifiesCommandAndWritesFailedRow()
     {
         var fakeCommand = new FakeCommand("Reset");
         _commandsFactoryMock.Setup(f => f.GetCommand("Reset")).Returns(fakeCommand);
@@ -532,8 +532,9 @@ public class OcppCallRouterShould
 
         await sut.HandleFrameAsync(CreateFrame("[4,\"Reset-audit-4\",\"GenericError\",\"charger said no\",{}]"));
 
-        _commandsFactoryMock.Verify(f => f.GetCommand(It.IsAny<string>()), Times.Never);
+        _commandsFactoryMock.Verify(f => f.GetCommand("Reset"), Times.Once);
         Assert.Equal(0, fakeCommand.HandleResponseCallCount);
+        Assert.Equal(1, fakeCommand.HandleErrorCallCount);
         _executionServiceMock.Verify(s => s.SetExecutionResult(
             CLIENT_ID,
             new ExecutionResult("Reset-audit-4", "Reset", true, "charger said no")), Times.Once);
@@ -786,6 +787,7 @@ public class OcppCallRouterShould
         public string? LastResponsePayload { get; private set; }
         public string? LastClientIdentifier { get; private set; }
         public int HandleResponseCallCount { get; private set; }
+        public int HandleErrorCallCount { get; private set; }
 
         public Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)
         {
@@ -794,6 +796,12 @@ public class OcppCallRouterShould
             LastResponsePayload = result.Payload;
             if (ThrowOnHandle is not null) throw ThrowOnHandle;
             return Task.FromResult(Outcome);
+        }
+
+        public Task HandleError(string clientIdentifier, OcppCallError error)
+        {
+            HandleErrorCallCount++;
+            return Task.CompletedTask;
         }
     }
 

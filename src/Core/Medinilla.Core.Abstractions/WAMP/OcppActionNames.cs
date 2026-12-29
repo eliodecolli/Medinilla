@@ -39,4 +39,14 @@ public static class OcppActionNames
     public const string RemoteStartTransaction = "RemoteStartTransaction";
 
     public const string RemoteStopTransaction = "RemoteStopTransaction";
+
+    public const string GetConfiguration = "GetConfiguration";
+
+    public const string ChangeConfiguration = "ChangeConfiguration";
+
+    public const string UnlockConnector = "UnlockConnector";
+
+    public const string ChangeAvailability = "ChangeAvailability";
+
+    public const string ClearCache = "ClearCache";
 }

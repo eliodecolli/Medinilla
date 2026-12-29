@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Service";
+
+import "Service/ocpp/Error.proto";
+
+package medinilla.core.grpc;
+
+message ClearCacheRequest {
+    string client_identifier = 1;
+}
+
+message ClearCacheResponse {
+    Error error = 1;
+    string correlation_id = 2;
+}

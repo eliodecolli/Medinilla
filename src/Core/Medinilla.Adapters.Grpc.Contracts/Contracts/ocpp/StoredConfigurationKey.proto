@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts";
+
+import "google/protobuf/timestamp.proto";
+
+package medinilla.core.grpc;
+
+message StoredConfigurationKey {
+    string key = 1;
+    optional string value = 2;
+    bool read_only = 3;
+    bool reboot_required = 4;
+    google.protobuf.Timestamp updated_at = 5;
+}

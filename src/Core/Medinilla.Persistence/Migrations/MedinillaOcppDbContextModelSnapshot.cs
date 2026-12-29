@@ -512,6 +512,78 @@ namespace Medinilla.Persistence.Migrations
                     b.ToTable("core_transaction_samples", (string)null);
                 });
 
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.PendingConfigurationChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ChargingStationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MessageId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChargingStationId");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("MessageId");
+
+                    b.ToTable("core_ocpp16_pending_configuration_changes", (string)null);
+                });
+
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.StoredConfigurationKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ChargingStationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NormalizedKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("ReadOnly")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("RebootRequired")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChargingStationId", "NormalizedKey")
+                        .IsUnique();
+
+                    b.ToTable("core_ocpp16_configuration_keys", (string)null);
+                });
+
             modelBuilder.Entity("Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig.ChargerComponent", b =>
                 {
                     b.Property<long>("Id")
@@ -838,6 +910,28 @@ namespace Medinilla.Persistence.Migrations
                     b.Navigation("ChargingStation");
 
                     b.Navigation("Transaction");
+                });
+
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.PendingConfigurationChange", b =>
+                {
+                    b.HasOne("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", "ChargingStation")
+                        .WithMany()
+                        .HasForeignKey("ChargingStationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ChargingStation");
+                });
+
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.StoredConfigurationKey", b =>
+                {
+                    b.HasOne("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", "ChargingStation")
+                        .WithMany()
+                        .HasForeignKey("ChargingStationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ChargingStation");
                 });
 
             modelBuilder.Entity("Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig.ChargerComponent", b =>

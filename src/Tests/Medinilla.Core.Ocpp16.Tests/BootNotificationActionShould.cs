@@ -5,6 +5,7 @@ using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Ocpp16.Actions.Ocpp16;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
+using Medinilla.Core.Ocpp16.Interfaces.Services;
 using Medinilla.Core.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -14,11 +15,13 @@ namespace Medinilla.Core.Ocpp16.Tests;
 public class BootNotificationActionShould
 {
     private readonly Mock<IChargingStationBootingService> _service = new();
+    private readonly Mock<IOcpp16ConfigurationStore> _configurationStore = new();
     private readonly FakeTimeProvider _timeProvider =
         new(new DateTimeOffset(2026, 1, 2, 15, 0, 0, TimeSpan.Zero));
 
     private BootNotificationAction CreateAction() => new(
         _service.Object,
+        _configurationStore.Object,
         NullLogger<BootNotificationAction>.Instance,
         _timeProvider);
 
@@ -91,6 +94,35 @@ public class BootNotificationActionShould
         Assert.Null(result.Error);
         Assert.NotNull(captured);
         Assert.Equal(expectedSerialNumber, captured.SerialNumber);
+    }
+
+    [Fact]
+    public async Task AcceptTheBootWhenTheRebootRequiredSettingsCannotBeCleared()
+    {
+        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))
+            .ReturnsAsync(BootupResult.Ok);
+        _configurationStore.Setup(s => s.ClearRebootRequiredAsync("station-1"))
+            .ThrowsAsync(new InvalidOperationException("database"));
+
+        var result = await CreateAction().Execute(
+            CreateCall("""{"chargePointVendor":"Vendor","chargePointModel":"Model"}"""),
+            "station-1");
+
+        Assert.Contains("Accepted", result.Result!.Payload);
+        _configurationStore.Verify(s => s.ClearRebootRequiredAsync("station-1"), Times.Once);
+    }
+
+    [Fact]
+    public async Task LeaveTheRebootRequiredSettingsWhenTheBootIsRejected()
+    {
+        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))
+            .ReturnsAsync(BootupResult.Rejected);
+
+        await CreateAction().Execute(
+            CreateCall("""{"chargePointVendor":"Vendor","chargePointModel":"Model"}"""),
+            "station-1");
+
+        _configurationStore.VerifyNoOtherCalls();
     }
 
     [Fact]

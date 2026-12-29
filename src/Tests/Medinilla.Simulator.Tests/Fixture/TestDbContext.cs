@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.Ocpp16.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
@@ -10,7 +11,7 @@ using Microsoft.EntityFrameworkCore.ValueGeneration;
 namespace Medinilla.Simulator.Tests.Fixture;
 
 internal sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-    : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
+    : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor(), new Ocpp16EntityModelContributor()])
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

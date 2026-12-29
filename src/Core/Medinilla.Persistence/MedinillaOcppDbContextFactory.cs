@@ -1,4 +1,5 @@
 using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.Ocpp16.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
@@ -16,6 +17,8 @@ public class MedinillaOcppDbContextFactory : IDesignTimeDbContextFactory<Medinil
         optionsBuilder.UseLazyLoadingProxies();
         optionsBuilder.UseNpgsql(connectionString, b => b.MigrationsAssembly("Medinilla.Persistence"));
 
-        return new MedinillaOcppDbContext(optionsBuilder.Options, [new Ocpp201EntityModelContributor()]);
+        return new MedinillaOcppDbContext(
+            optionsBuilder.Options,
+            [new Ocpp201EntityModelContributor(), new Ocpp16EntityModelContributor()]);
     }
 }

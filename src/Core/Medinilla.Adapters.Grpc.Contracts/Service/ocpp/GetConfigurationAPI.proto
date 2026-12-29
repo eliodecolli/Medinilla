@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Service";
+
+import "Service/ocpp/Error.proto";
+
+package medinilla.core.grpc;
+
+message GetConfigurationRequest {
+    string client_identifier = 1;
+    repeated string key = 2;
+}
+
+message GetConfigurationResponse {
+    Error error = 1;
+    string correlation_id = 2;
+}

@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Medinilla.Adapters.Grpc.Contracts\Medinilla.Adapters.Grpc.Contracts.csproj" />
     <ProjectReference Include="..\Medinilla.Core\Medinilla.Core.csproj" />
     <ProjectReference Include="..\Medinilla.Core.Ocpp201\Medinilla.Core.Ocpp201.csproj" />
+    <ProjectReference Include="..\Medinilla.Core.Ocpp16\Medinilla.Core.Ocpp16.csproj" />
     <ProjectReference Include="..\Medinilla.Core.Abstractions\Medinilla.Core.Abstractions.csproj" />
   </ItemGroup>
 

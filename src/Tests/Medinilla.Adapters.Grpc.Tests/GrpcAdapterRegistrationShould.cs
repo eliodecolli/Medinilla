@@ -15,6 +15,7 @@ public class GrpcAdapterRegistrationShould
         using var provider = services.BuildServiceProvider();
 
         Assert.NotNull(provider.GetRequiredService<MedinillaGrpc>());
+        Assert.NotNull(provider.GetRequiredService<Ocpp16Grpc>());
         Assert.NotNull(provider.GetRequiredService<MedinillaQueryGrpc>());
         Assert.NotNull(provider.GetRequiredService<ProvisioningGrpc>());
     }
