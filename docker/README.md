@@ -45,16 +45,16 @@ No seed data is loaded. `src/dev/seed.sql` is a destructive wipe-and-reseed scri
 
 ## Logs
 
-The monolith and `webhooks` images create a writable `logs` folder at `/app/logs`. The monolith writes logs whose source context starts with `Medinilla.Transport.Webhooks` to `logs/webhooks-<date>.log` (not its console), relative to its working directory `/app`: one file per day, 14 kept, `Information` and above; everything else goes to the console. The distributed `webhooks` service writes to both its console and `logs/webhooks-<date>.log` (same rollover and retention, `Information` and above); `core` and `gateway` log to the console. In the monolith and `Medinilla.Webhooks.Service`, `System.Net.Http.HttpClient` logs only `Warning` and above, so a failed webhook delivery is one `Warning` line without a stack trace. Log files live inside the container, are not on a volume, and are lost when the container is recreated.
+The monolith and `webhooks` images create a writable `logs` folder at `/app/logs`. The monolith writes logs whose source context starts with `Medinilla.Transport.Webhooks` to `logs/webhooks-<date>.log` (not its console), relative to its working directory `/app`: one file per day, 14 kept, `Information` and above; everything else goes to the console. The distributed `webhooks` service writes to both its console and `logs/webhooks-<date>.log` (same rollover and retention, `Information` and above); `core` and `gateway` log to the console. All hosts inherit the shared default that logs `System.Net.Http.HttpClient` only at `Warning` and above, so a failed webhook delivery is one `Warning` line without a stack trace. Log files live inside the container, are not on a volume, and are lost when the container is recreated.
 
-All hosts use the shared `Medinilla.Logging` setup. Loki shipping is off unless `Loki:Uri` (env `Loki__Uri`) is set to a non-blank value; `Loki:Tenant` (env `Loki__Tenant`) optionally sets the tenant header. Both compose files pass `Loki__Uri: ${LOKI_URI:-}` to the app services. When enabled, logs carry the labels `app` (`Medinilla.Core.Service`, `Medinilla.WebApi`, `Medinilla.Monolith` or `Medinilla.Webhooks.Service`) and `env` (lower-case hosting environment, such as `development` or `production`), and Loki receives everything at the host's global minimum levels, including the monolith's webhook logs.
+All hosts also send their logs to Loki, a sink in the shared `Medinilla.Logging` defaults (see [Configuration](../docs/documentation/configuration.md#logging)). Both compose files set its address to `LOKI_URI`, by default `http://loki:3100`, the Loki container of the `observability` profile. Without that profile or another reachable Loki, those logs are not delivered; the console and files are unaffected.
 
 The `observability` profile adds Loki and Grafana, with the Loki data source provisioned and Grafana allowing anonymous access with the `Admin` role:
 
 ```bash
-LOKI_URI=http://loki:3100 docker compose -f docker/monolith/compose.yaml --profile observability up --build
+docker compose -f docker/monolith/compose.yaml --profile observability up --build
 ```
 
-`LOKI_URI=http://loki:3100` turns shipping on for the stack; the profile alone does not. From a host `dotnet run`, use `Loki__Uri=http://localhost:3101` to reach Loki through its published loopback port; Grafana is at `http://localhost:3000`. Both `.env.example` files list `LOKI_URI`, `LOKI_PORT` and `GRAFANA_PORT` commented out.
+Hosts started with `dotnet run` send to `http://localhost:3101` by default: this Loki's published port, or the Loki in `src/dev/docker-compose.yml`. That file also runs Grafana. Both use ports 3101 and 3000, so run one at a time or change `LOKI_PORT` and `GRAFANA_PORT`. Grafana is at `http://localhost:3000`. Both `.env.example` files list `LOKI_URI`, `LOKI_PORT` and `GRAFANA_PORT` commented out.
 
 See [`docs/documentation/components.md`](../docs/documentation/components.md) for the component layout.

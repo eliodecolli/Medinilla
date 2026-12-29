@@ -1,0 +1,36 @@
+{
+  // Defaults for every host. A host's own appsettings and environment variables override these key by key.
+  "Serilog": {
+    "Using": [ "Serilog.Sinks.Console", "Serilog.Sinks.File", "Serilog.Sinks.Grafana.Loki", "Serilog.Expressions" ],
+    "MinimumLevel": {
+      "Default": "Debug",
+      "Override": {
+        "Microsoft": "Warning",
+        "Microsoft.AspNetCore": "Warning",
+        "Microsoft.Hosting.Lifetime": "Information",
+        "Microsoft.EntityFrameworkCore": "Warning",
+        "Microsoft.EntityFrameworkCore.Database.Command": "Error",
+        "System.Net.Http.HttpClient": "Warning"
+      }
+    },
+    // Sinks are keyed by name, not listed, so that a host can override or add one without depending on its position.
+    "WriteTo": {
+      "Console": {
+        "Name": "Console",
+        "Args": { "outputTemplate": "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}" }
+      },
+      "Loki": {
+        "Name": "GrafanaLoki",
+        "Args": {
+          "uri": "http://localhost:3101",
+          // Each host's name and environment are filled in at startup.
+          "labels": [
+            { "Key": "app", "Value": "" },
+            { "Key": "env", "Value": "" }
+          ]
+        }
+      }
+    },
+    "Enrich": [ "FromLogContext" ]
+  }
+}

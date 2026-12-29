@@ -34,7 +34,7 @@ OCPP 2.0.1 and 1.6J chargers hold a WebSocket against a `Medinilla.Core.WebApi` 
 | --- | --- |
 | `Medinilla.Core.Abstractions` | Kernel ports, credential and sequencing contracts, OCPP-J framing, event protos |
 | `Medinilla.Core` | Protocol-free kernel: domain model, DbContext, shared services, events, call router |
-| `Medinilla.Logging` | Shared Serilog setup: console, rolling file and opt-in Loki sinks |
+| `Medinilla.Logging` | Shared Serilog defaults (`logging.json`): console and Loki sinks, levels |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, DTOs, module models/services and interfaces |
 | `Medinilla.Core.Ocpp16` | OCPP 1.6 actions, commands, DTOs, configuration, module models/services and interfaces |
 | `Medinilla.Persistence` | EF migrations and design-time factory |

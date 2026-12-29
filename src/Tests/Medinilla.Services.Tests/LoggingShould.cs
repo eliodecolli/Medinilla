@@ -14,36 +14,6 @@ namespace Medinilla.Services.Tests;
 
 public class LoggingShould
 {
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public async Task NotPushToLokiWhenUriIsUnsetOrEmpty(string? lokiUri)
-    {
-        await using var listener = new LokiListener();
-        var settings = new Dictionary<string, string?>
-        {
-            ["Serilog:MinimumLevel:Default"] = "Debug",
-            ["Loki:Uri"] = lokiUri,
-        };
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(settings)
-            .Build();
-        var services = new ServiceCollection();
-        services.AddMedinillaLogging(
-            configuration,
-            new TestHostEnvironment { EnvironmentName = "Development" },
-            "Medinilla.Core.Service");
-
-        using (var provider = services.BuildServiceProvider())
-        {
-            provider.GetRequiredService<ILoggerFactory>()
-                .CreateLogger("Medinilla.Tests")
-                .LogWarning("no loki");
-        }
-
-        Assert.Null(await listener.WaitAsync(TimeSpan.FromMilliseconds(1200)));
-    }
-
     [Fact]
     public async Task PushToLokiWithLabelsAndTenant()
     {
@@ -52,8 +22,8 @@ public class LoggingShould
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Serilog:MinimumLevel:Default"] = "Debug",
-                ["Loki:Uri"] = listener.Uri,
-                ["Loki:Tenant"] = "tenant-a",
+                ["Serilog:WriteTo:Loki:Args:uri"] = listener.Uri,
+                ["Serilog:WriteTo:Loki:Args:tenant"] = "tenant-a",
             })
             .Build();
         var services = new ServiceCollection();
@@ -93,16 +63,21 @@ public class LoggingShould
                 .Build();
             Assert.Null(rawConfiguration["Logging:LogLevel:Default"]);
             Assert.Equal("Information", rawConfiguration["Serilog:MinimumLevel:Default"]);
-            Assert.Equal("Warning", rawConfiguration["Serilog:MinimumLevel:Override:System.Net.Http.HttpClient"]);
-            Assert.Equal("logs/webhooks-.log", rawConfiguration["Serilog:WriteTo:1:Args:path"]);
-            Assert.Equal("Day", rawConfiguration["Serilog:WriteTo:1:Args:rollingInterval"]);
-            Assert.Equal("14", rawConfiguration["Serilog:WriteTo:1:Args:retainedFileCountLimit"]);
+            Assert.Equal("logs/webhooks-.log", rawConfiguration["Serilog:WriteTo:File:Args:path"]);
+            Assert.Equal("Day", rawConfiguration["Serilog:WriteTo:File:Args:rollingInterval"]);
+            Assert.Equal("14", rawConfiguration["Serilog:WriteTo:File:Args:retainedFileCountLimit"]);
+
+            var merged = MedinillaLogging.WithLoggingDefaults(
+                rawConfiguration, new TestHostEnvironment(), "Medinilla.Webhooks.Service");
+            Assert.Equal("Information", merged["Serilog:MinimumLevel:Default"]);
+            Assert.Equal("Console", merged["Serilog:WriteTo:Console:Name"]);
+            Assert.Equal("GrafanaLoki", merged["Serilog:WriteTo:Loki:Name"]);
 
             var configuration = new ConfigurationBuilder()
                 .AddJsonFile(settingsPath)
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["Serilog:WriteTo:1:Args:path"] = Path.Combine(folder, "webhooks-.log"),
+                    ["Serilog:WriteTo:File:Args:path"] = Path.Combine(folder, "webhooks-.log"),
                 })
                 .Build();
             var services = new ServiceCollection();
@@ -133,6 +108,44 @@ public class LoggingShould
         }
     }
 
+    [Fact]
+    public async Task PushMonolithWebhookLogsToLoki()
+    {
+        var folder = Directory.CreateTempSubdirectory("medinilla-logs-").FullName;
+        try
+        {
+            await using var listener = new LokiListener();
+            var configuration = new ConfigurationBuilder()
+                .AddJsonFile(WebhooksSettings().Replace("Medinilla.Webhooks.Service", "Medinilla.Monolith"))
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Serilog:WriteTo:Webhooks:Args:configureLogger:WriteTo:0:Args:path"] = Path.Combine(folder, "webhooks-.log"),
+                    ["Serilog:WriteTo:Loki:Args:uri"] = listener.Uri,
+                })
+                .Build();
+            var services = new ServiceCollection();
+            services.AddMedinillaLogging(
+                configuration,
+                new TestHostEnvironment(),
+                "Medinilla.Monolith");
+
+            using (var provider = services.BuildServiceProvider())
+            {
+                provider.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("Medinilla.Transport.Webhooks.WebhookDeliveryWorker")
+                    .LogWarning("webhook delivery failed");
+            }
+
+            var request = await listener.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.NotNull(request);
+            Assert.Contains("webhook delivery failed", request!.Body);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     private static string WebhooksSettings()
     {
         var folder = new DirectoryInfo(AppContext.BaseDirectory);
@@ -154,7 +167,7 @@ public class LoggingShould
         throw new InvalidOperationException("The webhooks service's appsettings.json was not found.");
     }
 
-    private sealed class TestHostEnvironment : IHostEnvironment
+    internal sealed class TestHostEnvironment : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = "Production";
         public string ApplicationName { get; set; } = "Medinilla.Tests";

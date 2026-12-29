@@ -244,6 +244,6 @@ Behavior notes:
 
 ## Logging
 
-The service uses the shared `Medinilla.Logging` Serilog setup. Its `Serilog` configuration logs to the console and to a daily `logs/webhooks-<date>.log` file, keeping 14 files, at `Information` and above; `Microsoft.Hosting.Lifetime` stays at `Information` and `System.Net.Http.HttpClient` at `Warning`. In the container the working directory is `/app`, so the file is `/app/logs/webhooks-<date>.log`; it is not on a volume and is lost when the container is recreated.
+The service uses the shared `Medinilla.Logging` Serilog setup. Its `appsettings.json` overrides the default level to `Information` and adds a daily `logs/webhooks-<date>.log` file sink, keeping 14 files; the console sink and level overrides such as `Microsoft.Hosting.Lifetime` (`Information`) and `System.Net.Http.HttpClient` (`Warning`) come from the shared `logging.json` defaults. In the container the working directory is `/app`, so the file is `/app/logs/webhooks-<date>.log`; it is not on a volume and is lost when the container is recreated.
 
-Loki shipping is opt-in: set `Loki:Uri` (env `Loki__Uri`) to the Loki base address, and optionally `Loki:Tenant` (env `Loki__Tenant`) for the tenant header. When `Loki:Uri` is unset or empty, no Loki sink is added. When enabled, entries carry the labels `app=Medinilla.Webhooks.Service` and `env=<lower-case hosting environment>`, and Loki receives all entries at the configured minimum levels.
+Logs also go to the Loki sink from the shared defaults, with the labels `app=Medinilla.Webhooks.Service` and `env=<lower-case hosting environment>`. Override its address with `Serilog:WriteTo:Loki:Args:uri`.
