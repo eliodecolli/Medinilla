@@ -1,8 +1,11 @@
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Credentials;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace Medinilla.Transport.Redis.Gateway;
@@ -21,5 +24,16 @@ internal static class GatewayRole
         services.AddSingleton<IInstanceIdentifier, InstanceIdentifier>();
         services.AddScoped<IChargerIngress, RedisChargerIngress>();
         services.AddScoped<RedisDeliveryReader>();
+
+        services.TryAddSingleton<IChargerCredentialCacheReader>(sp => new RedisChargerCredentialCache(
+            sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux),
+            sp.GetRequiredService<RedisTransportOptions>()));
+        services.TryAddSingleton<CredentialRequestTracker>();
+        services.Replace(ServiceDescriptor.Scoped<IChargerCredentialSource, RedisChargerCredentialSource>());
+        services.AddSingleton(sp => new RedisCredentialDisconnectSubscriber(
+            sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.SubscriptionConnectionMultiplexer).GetSubscriber(),
+            sp.GetRequiredService<IChargerConnections>(),
+            sp.GetRequiredService<ILogger<RedisCredentialDisconnectSubscriber>>()));
+        services.AddHostedService(sp => sp.GetRequiredService<RedisCredentialDisconnectSubscriber>());
     }
 }

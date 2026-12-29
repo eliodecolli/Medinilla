@@ -1,9 +1,13 @@
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Services.Core;
 using Medinilla.Services.Tests.Integration;
+using Medinilla.Transport.Redis;
+using Medinilla.Transport.Redis.Core;
+using Medinilla.Transport.Redis.Credentials;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -34,10 +38,30 @@ public class CoreCompositionShould
         services.AssertSingle<IChargerRouteTable>();
         services.AssertSingle<BaseOcppRoutingTable>();
         services.AssertSingle<IChargerEventPublisher>();
+        services.AssertSingle<IChargerCredentialNotifier>();
+        Assert.Equal(
+            typeof(RedisChargerCredentialNotifier),
+            Assert.Single(services, d => d.ServiceType == typeof(IChargerCredentialNotifier)).ImplementationType);
         services.AssertHostedServices("RedisWorkQueueWorker");
         Assert.DoesNotContain(services, d =>
             d.ServiceType.FullName?.StartsWith("Medinilla.Sequencing.", StringComparison.Ordinal) == true ||
             d.ImplementationType?.FullName?.StartsWith("Medinilla.Sequencing.", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public void BindTheCredentialCacheTtlFromConfiguration()
+    {
+        var services = CompositionTestHelpers.CreateServices();
+        var configuration = CompositionTestHelpers.Configuration(
+            ("ConnectionStrings:MedinillaCore", "Host=unused"),
+            ("Redis:Uri", "localhost:6379"),
+            ("Redis:CredentialTtl", "00:02:00"));
+
+        HostComposition.Configure(services, configuration);
+
+        var options = Assert.IsType<RedisTransportOptions>(
+            Assert.Single(services, d => d.ServiceType == typeof(RedisTransportOptions)).ImplementationInstance);
+        Assert.Equal(TimeSpan.FromMinutes(2), options.CredentialTtl);
     }
 
     [Fact]
@@ -61,5 +85,8 @@ public class CoreCompositionShould
         scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
         scope.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>();
         scope.ServiceProvider.GetRequiredService<IChargerEventPublisher>();
+        scope.ServiceProvider.GetRequiredService<IChargerCredentialNotifier>();
+        scope.ServiceProvider.GetRequiredService<RedisCredentialRequestHandler>();
+        scope.ServiceProvider.GetRequiredService<IChargerCredentialCacheWriter>();
     }
 }

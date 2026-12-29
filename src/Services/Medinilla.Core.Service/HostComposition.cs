@@ -7,6 +7,7 @@ using Medinilla.Transport.Redis.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using System.Globalization;
 
 namespace Medinilla.Services.Core;
 
@@ -29,6 +30,13 @@ public static class HostComposition
         {
             o.Uri = configuration["Redis:Uri"] ?? o.Uri;
             o.WorkQueue = configuration["RequestQueue"] ?? o.WorkQueue;
+            if (TimeSpan.TryParse(
+                    configuration["Redis:CredentialTtl"],
+                    CultureInfo.InvariantCulture,
+                    out var credentialTtl))
+            {
+                o.CredentialTtl = credentialTtl;
+            }
             o.Events.Stream = configuration["Webhooks:EventsStream"] ?? o.Events.Stream;
             o.Events.PayloadField = configuration["Webhooks:PayloadField"] ?? o.Events.PayloadField;
         }).ForCore().ForEventPublisher();

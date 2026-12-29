@@ -39,6 +39,14 @@ public sealed class CoreMessageDispatcher(
     {
         logger.LogInformation("[work-queue]: {len} bytes", envelope.Length);
         var request = QueuedMessageRequest.Parser.ParseFrom(envelope);
+
+        if (request.CredentialRequest is not null)
+        {
+            var handler = scopedProvider.GetRequiredService<RedisCredentialRequestHandler>();
+            await handler.HandleAsync(request);
+            return;
+        }
+
         var comms = request.Payload;
 
         if (comms is null)
