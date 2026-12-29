@@ -178,6 +178,18 @@ A missing charger surfaces as `ChargerNotFoundException` (owned by `Medinilla.Co
 `MedinillaQueryGrpc.GetCharger` translates to an `RpcException` with `StatusCode.NotFound`.
 Blank `client_identifier` remains `InvalidArgument`; `ListChargers` rejects a missing or invalid `account_id` with `InvalidArgument`.
 
+The gRPC contracts carry the connector and station status fields:
+
+- `Connector.evse_id` is `optional`; it is unset for a connector reported without an EVSE. `Connector` also carries optional `error_code`, `vendor_error_code`, `vendor_id` and `info`.
+- `Charger` carries optional `status`, `error_code`, `vendor_error_code`, `vendor_id` and `info`, plus `status_updated_at` (unset until a station status is reported).
+- `Charger.latest_boot_notification_reason` is empty when the charger booted without a reason.
+
+## Connector status and boot webhook fields
+
+`StatusNotificationEvent` carries `connector_id`, `connector_status` and `timestamp`, and optional `evse_id`, `error_code`, `vendor_error_code`, `vendor_id` and `info`. A station status report has `connector_id = 0` and no `evse_id`; a connector reported without an EVSE also has no `evse_id`. Fault fields are present only while the charger reports them; a later report clears them.
+
+`BootupEvent.boot_reason` is optional and omitted when the charger supplied no boot reason.
+
 ## gRPC mapping
 
 `Medinilla.Adapters.Grpc/Services/MedinillaGrpc.cs` resolves the keyed `IOcppCallRouter` (`ocpp2.0.1`) for command RPCs (`SetVariables`, `GetVariables`, `GetBaseReport`, `Reset`, `RequestStartTransaction`, `RequestStopTransaction`) and calls `SubmitCallAsync`. It catches `ChargerNotConnectedException` and returns an `Error` (`HasError = true`) whose `Message` is a serialised OCPP `CALLERROR` with code `GenericError` and a `NotConnected:` prefix. Other exceptions are also caught and returned as an `Error` with `HasError = true`: the five simpler commands use the exception message, while `RequestStartTransaction` maps validation, authorization and not-found failures to its own messages and a generic internal-error message, all with the correlation id.

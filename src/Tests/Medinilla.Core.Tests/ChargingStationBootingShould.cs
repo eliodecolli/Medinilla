@@ -90,6 +90,29 @@ public class ChargingStationBootingShould
     }
 
     [Fact]
+    public async Task StoreAndEmitABootWithoutAReason()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var context = new TestDbContext(options);
+        var account = new Account { Id = Guid.NewGuid(), Name = "MedinillaTest-Core" };
+        context.Add(account);
+        await context.SaveChangesAsync();
+
+        var emitter = new FakeApplicationEventEmitter();
+        var service = CreateService(context, emitter);
+
+        await service.ProcessBootup("station-1", new ChargerBoot(null, "Vendor", "Model"));
+
+        var emitted = Assert.Single(emitter.Events);
+        var payload = Assert.IsType<BootupEvent>(emitted.Payload);
+        Assert.False(payload.HasBootReason);
+        var stored = context.Set<DbChargingStation>().Single();
+        Assert.Null(stored.LatestBootNotificationReason);
+    }
+
+    [Fact]
     public async Task AcceptAnExistingPendingStationOnBoot()
     {
         var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()

@@ -37,6 +37,10 @@ public class MedinillaOcppDbContext(
         modelBuilder.Entity<ChargingStation>().HasIndex(c => c.ClientIdentifier);
         modelBuilder.Entity<ChargingStation>().Property(c => c.RegistrationStatus)
             .HasConversion<string>();
+        modelBuilder.Entity<ChargingStation>().Property(c => c.Status)
+            .HasConversion<string>();
+        modelBuilder.Entity<EvseConnector>().Property(c => c.ConnectorStatus)
+            .HasConversion<string>();
 
         modelBuilder.Entity<Account>().HasMany(c => c.ChargingStations)
             .WithOne(c => c.Account)

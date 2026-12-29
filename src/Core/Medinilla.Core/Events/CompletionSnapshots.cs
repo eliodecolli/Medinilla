@@ -1,3 +1,5 @@
+using Medinilla.Core.DataAccess.Relational.Enums;
+
 namespace Medinilla.Core.Events;
 
 /// <summary>
@@ -7,10 +9,14 @@ namespace Medinilla.Core.Events;
 public sealed record StatusNotificationSnapshot(
     string ChargerId,
     Guid AccountId,
-    int EvseId,
+    int? EvseId,
     int ConnectorId,
-    string ConnectorStatus,
-    DateTime StatusTimestampUtc);
+    ConnectorStatus ConnectorStatus,
+    DateTime StatusTimestampUtc,
+    string? ErrorCode = null,
+    string? VendorErrorCode = null,
+    string? VendorId = null,
+    string? Info = null);
 
 /// <summary>
 /// Fully materialized transaction lifecycle values prepared by the transaction

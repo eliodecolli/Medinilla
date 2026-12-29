@@ -11,8 +11,11 @@ public sealed class StatusNotificationService(
     MedinillaOcppDbContext context,
     IApplicationEventEmitter eventEmitter,
     StatusNotificationEventMapper statusNotificationEventMapper,
+    TimeProvider timeProvider,
     ILogger<StatusNotificationService> logger) : IStatusNotificationService
 {
+    private static readonly TimeSpan MaxClockAhead = TimeSpan.FromMinutes(5);
+
     public async Task ProcessNotification(string clientIdentifier, ConnectorStatusReport report)
     {
         logger.LogInformation(
@@ -22,38 +25,112 @@ public sealed class StatusNotificationService(
             report.Status);
 
         var chargingStation = await context.GetChargingStation(clientIdentifier);
-        var evseConnector = GetEvseConnector(chargingStation, report);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var timestamp = ResolveTimestamp(report.Timestamp, now);
 
-        ProcessStatusNotification(chargingStation, evseConnector);
+        var snapshot = report.ConnectorId == 0 || report.EvseId == 0
+            ? ApplyStationReport(chargingStation, report, timestamp)
+            : ApplyConnectorReport(chargingStation, report, timestamp);
+
+        if (snapshot is null)
+            return;
+
         await context.SaveChangesAsync();
 
-        var snapshot = new StatusNotificationSnapshot(
-            clientIdentifier,
-            chargingStation.AccountId,
-            evseConnector.EvseId,
-            evseConnector.ConnectorId,
-            evseConnector.ConnectorStatus,
-            ToUtc(evseConnector.ModifiedAt));
-
-        var completedAtUtc = DateTimeOffset.UtcNow;
+        var completedAtUtc = timeProvider.GetUtcNow();
         await eventEmitter.TryEmitAsync(
             WebhookEventTypes.ConnectorStatus,
             completedAtUtc,
             () => statusNotificationEventMapper.Map(snapshot));
     }
 
-    private static EvseConnector GetEvseConnector(
-        ChargingStation chargingStation,
-        ConnectorStatusReport report)
+    private static DateTime ResolveTimestamp(DateTime? reportedAt, DateTime now)
     {
-        return new EvseConnector
+        var timestamp = reportedAt.HasValue ? ToUtc(reportedAt.Value) : now;
+        return timestamp > now.Add(MaxClockAhead) ? now : timestamp;
+    }
+
+    private static StatusNotificationSnapshot? ApplyStationReport(
+        ChargingStation chargingStation,
+        ConnectorStatusReport report,
+        DateTime timestamp)
+    {
+        if (chargingStation.StatusUpdatedAt is not null &&
+            timestamp < ToUtc(chargingStation.StatusUpdatedAt.Value))
+            return null;
+
+        chargingStation.Status = report.Status;
+        chargingStation.ErrorCode = report.ErrorCode;
+        chargingStation.VendorErrorCode = report.VendorErrorCode;
+        chargingStation.VendorId = report.VendorId;
+        chargingStation.Info = report.Info;
+        chargingStation.StatusUpdatedAt = timestamp;
+
+        return new StatusNotificationSnapshot(
+            chargingStation.ClientIdentifier,
+            chargingStation.AccountId,
+            EvseId: null,
+            ConnectorId: 0,
+            report.Status,
+            timestamp,
+            report.ErrorCode,
+            report.VendorErrorCode,
+            report.VendorId,
+            report.Info);
+    }
+
+    private static StatusNotificationSnapshot? ApplyConnectorReport(
+        ChargingStation chargingStation,
+        ConnectorStatusReport report,
+        DateTime timestamp)
+    {
+        var connector = chargingStation.EvseConnectors
+            .AsQueryable()
+            .FirstOrDefault(c =>
+                c.ChargingStationId == chargingStation.Id &&
+                c.EvseId == report.EvseId &&
+                c.ConnectorId == report.ConnectorId);
+
+        if (connector?.ConnectorStatus is not null && timestamp < ToUtc(connector.ModifiedAt))
+            return null;
+
+        if (connector is null)
         {
-            ChargingStationId = chargingStation.Id,
-            ConnectorId = report.ConnectorId ?? 1,
-            EvseId = report.EvseId ?? 0,
-            ConnectorStatus = report.Status,
-            ModifiedAt = report.Timestamp ?? DateTime.UtcNow,
-        };
+            connector = new EvseConnector
+            {
+                ChargingStationId = chargingStation.Id,
+                EvseId = report.EvseId,
+                ConnectorId = report.ConnectorId,
+                ConnectorStatus = report.Status,
+                ErrorCode = report.ErrorCode,
+                VendorErrorCode = report.VendorErrorCode,
+                VendorId = report.VendorId,
+                Info = report.Info,
+                ModifiedAt = timestamp,
+            };
+            chargingStation.EvseConnectors.Add(connector);
+        }
+        else
+        {
+            connector.ConnectorStatus = report.Status;
+            connector.ErrorCode = report.ErrorCode;
+            connector.VendorErrorCode = report.VendorErrorCode;
+            connector.VendorId = report.VendorId;
+            connector.Info = report.Info;
+            connector.ModifiedAt = timestamp;
+        }
+
+        return new StatusNotificationSnapshot(
+            chargingStation.ClientIdentifier,
+            chargingStation.AccountId,
+            connector.EvseId,
+            connector.ConnectorId,
+            report.Status,
+            timestamp,
+            connector.ErrorCode,
+            connector.VendorErrorCode,
+            connector.VendorId,
+            connector.Info);
     }
 
     private static DateTime ToUtc(DateTime value) => value.Kind switch
@@ -62,26 +139,4 @@ public sealed class StatusNotificationService(
         DateTimeKind.Local => value.ToUniversalTime(),
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
     };
-
-    private static void ProcessStatusNotification(
-        ChargingStation chargingStation,
-        EvseConnector evseConnector)
-    {
-        var connector = chargingStation.EvseConnectors
-            .AsQueryable()
-            .FirstOrDefault(c =>
-                c.ChargingStationId == evseConnector.ChargingStationId &&
-                c.EvseId == evseConnector.EvseId &&
-                c.ConnectorId == evseConnector.ConnectorId);
-
-        if (connector is null)
-        {
-            chargingStation.EvseConnectors.Add(evseConnector);
-        }
-        else
-        {
-            connector.ConnectorStatus = evseConnector.ConnectorStatus;
-            connector.ModifiedAt = evseConnector.ModifiedAt;
-        }
-    }
 }

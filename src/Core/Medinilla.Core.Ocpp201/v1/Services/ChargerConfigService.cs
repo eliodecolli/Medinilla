@@ -87,7 +87,6 @@ public sealed class ChargerConfigService(
                             ChargingStationId = chargingStation.Id,
                             EvseId = rd.Component.Evse.Id,
                             ConnectorId = rd.Component.Evse.ConnectorId ?? 0,
-                            ConnectorStatus = string.Empty,
                             ModifiedAt = DateTime.UtcNow,
                         };
                         chargingStation.EvseConnectors.Add(evse);
@@ -284,7 +283,7 @@ public sealed class ChargerConfigService(
                         component.Connector.ConnectorId,
                     })
                     .Select(group => new RegisteredConnectorSnapshot(
-                        group.Key.EvseId,
+                        group.Key.EvseId ?? 0,
                         group.Key.ConnectorId,
                         group.SelectMany(component =>
                                 component.ComponentVariables ?? Enumerable.Empty<ComponentVariable>())

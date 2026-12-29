@@ -1,4 +1,5 @@
 using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
@@ -55,7 +56,7 @@ public class ChargerConfigServiceShould : IDisposable
             ChargingStationId = station.Id,
             EvseId = 1,
             ConnectorId = 1,
-            ConnectorStatus = "Available",
+            ConnectorStatus = ConnectorStatus.Available,
             ModifiedAt = modifiedAt,
         });
         await _context.SaveChangesAsync();
@@ -71,7 +72,7 @@ public class ChargerConfigServiceShould : IDisposable
         Assert.Equal(ReportNotificationIngestionResult.Ok, result);
         var connector = await _context.Set<EvseConnector>().SingleAsync();
         Assert.Equal("Type2", connector.ConnectorType);
-        Assert.Equal("Available", connector.ConnectorStatus);
+        Assert.Equal(ConnectorStatus.Available, connector.ConnectorStatus);
         Assert.Equal(modifiedAt, connector.ModifiedAt);
     }
 

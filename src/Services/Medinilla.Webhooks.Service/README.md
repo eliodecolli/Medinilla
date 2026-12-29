@@ -91,8 +91,10 @@ all required sequence numbers have been received and persisted:
 - Registration and status events are not ordered. Consumers must tolerate status events
   before registration metadata and reconcile inventory when registration arrives.
 
-`StatusNotificationEvent` carries identity, status, and the reported timestamp only; it
-does not contain connector type. Consumers should use registration inventory for connector
+`StatusNotificationEvent` carries identity, status, the reported timestamp and optional
+fault fields (`error_code`, `vendor_error_code`, `vendor_id`, `info`); it does not contain
+connector type. `evse_id` is optional and absent for station reports (`connector_id = 0`)
+and connectors without an EVSE. Consumers should use registration inventory for connector
 types and treat status events as identity/status updates. Do not block status handling
 while waiting for registration metadata.
 

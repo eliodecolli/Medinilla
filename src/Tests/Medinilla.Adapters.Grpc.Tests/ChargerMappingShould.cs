@@ -9,7 +9,7 @@ public class ChargerMappingShould
     [Fact]
     public void MapTheReadModelToTheProtoResponse()
     {
-        var charger = CreateCharger(new ConnectorReadModel(1, 2, "Available", "CCS2", DateTime.UtcNow));
+        var charger = CreateCharger(new ConnectorReadModel(1, 2, ConnectorStatus.Available, "CCS2", DateTime.UtcNow));
 
         var mapped = MedinillaMapping.MapCharger(charger);
 
@@ -26,19 +26,66 @@ public class ChargerMappingShould
     }
 
     [Fact]
+    public void MapStationAndConnectorStatusAndFaultFields()
+    {
+        var statusUpdatedAt = new DateTime(2026, 11, 14, 10, 31, 0, DateTimeKind.Utc);
+        var charger = CreateCharger(new ConnectorReadModel(
+                2,
+                1,
+                ConnectorStatus.Faulted,
+                "CCS2",
+                DateTime.UtcNow,
+                "E1",
+                "V1",
+                "V2",
+                "info")) with
+        {
+            Status = ConnectorStatus.Faulted,
+            ErrorCode = "SE1",
+            VendorErrorCode = "SV1",
+            VendorId = "SV2",
+            Info = "sinfo",
+            StatusUpdatedAt = statusUpdatedAt,
+        };
+
+        var mapped = MedinillaMapping.MapCharger(charger);
+
+        Assert.Equal("Faulted", mapped.Status);
+        Assert.Equal("SE1", mapped.ErrorCode);
+        Assert.Equal("SV1", mapped.VendorErrorCode);
+        Assert.Equal("SV2", mapped.VendorId);
+        Assert.Equal("sinfo", mapped.Info);
+        Assert.Equal(statusUpdatedAt, mapped.StatusUpdatedAt.ToDateTime());
+        var mappedConnector = Assert.Single(mapped.Connectors);
+        Assert.Equal("Faulted", mappedConnector.ConnectorStatus);
+        Assert.Equal("E1", mappedConnector.ErrorCode);
+        Assert.Equal("V1", mappedConnector.VendorErrorCode);
+        Assert.Equal("V2", mappedConnector.VendorId);
+        Assert.Equal("info", mappedConnector.Info);
+    }
+
+    [Fact]
     public void LeaveOptionalFieldsEmptyWhenTheReadModelHasNone()
     {
-        var charger = CreateCharger(new ConnectorReadModel(1, 1, "Available", null, DateTime.UtcNow)) with
+        var charger = CreateCharger(new ConnectorReadModel(null, 1, ConnectorStatus.Available, null, DateTime.UtcNow)) with
         {
             Alias = null,
             Location = null,
+            LatestBootNotificationReason = null,
         };
 
         var mapped = MedinillaMapping.MapCharger(charger);
 
         Assert.Empty(mapped.Alias);
         Assert.Empty(mapped.Location);
-        Assert.Empty(Assert.Single(mapped.Connectors).ConnectorType);
+        Assert.Empty(mapped.LatestBootNotificationReason);
+        Assert.False(mapped.HasStatus);
+        Assert.False(mapped.HasErrorCode);
+        Assert.Null(mapped.StatusUpdatedAt);
+        var mappedConnector = Assert.Single(mapped.Connectors);
+        Assert.Empty(mappedConnector.ConnectorType);
+        Assert.False(mappedConnector.HasEvseId);
+        Assert.False(mappedConnector.HasErrorCode);
     }
 
     private static ChargerReadModel CreateCharger(ConnectorReadModel connector) => new(

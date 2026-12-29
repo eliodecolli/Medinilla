@@ -52,9 +52,20 @@ public class ChargerServiceShould : IDisposable
         Assert.Equal(AccountId, charger.AccountId);
         Assert.Equal(RegistrationStatus.Accepted, charger.RegistrationStatus);
         Assert.False(charger.Connected);
+        Assert.Equal(ConnectorStatus.Faulted, charger.Status);
+        Assert.Equal("StationError", charger.ErrorCode);
+        Assert.Equal("StationVendorError", charger.VendorErrorCode);
+        Assert.Equal("StationVendor", charger.VendorId);
+        Assert.Equal("StationInfo", charger.Info);
+        Assert.Equal(ModifiedAt, charger.StatusUpdatedAt);
         var connector = Assert.Single(charger.Connectors);
         Assert.Equal(1, connector.EvseId);
+        Assert.Equal(ConnectorStatus.Available, connector.ConnectorStatus);
         Assert.Equal("CCS2", connector.ConnectorType);
+        Assert.Equal("ConnectorError", connector.ErrorCode);
+        Assert.Equal("ConnectorVendorError", connector.VendorErrorCode);
+        Assert.Equal("ConnectorVendor", connector.VendorId);
+        Assert.Equal("ConnectorInfo", connector.Info);
         Assert.Equal(ModifiedAt, connector.ModifiedAt);
     }
 
@@ -156,14 +167,24 @@ public class ChargerServiceShould : IDisposable
             RegistrationStatus = RegistrationStatus.Accepted,
             Alias = "Alias",
             Location = "Location",
+            Status = ConnectorStatus.Faulted,
+            ErrorCode = "StationError",
+            VendorErrorCode = "StationVendorError",
+            VendorId = "StationVendor",
+            Info = "StationInfo",
+            StatusUpdatedAt = ModifiedAt,
             CreatedAt = CreatedAt,
         };
         var connector = new EvseConnector
         {
             EvseId = 1,
             ConnectorId = 1,
-            ConnectorStatus = "Available",
+            ConnectorStatus = ConnectorStatus.Available,
             ConnectorType = connectorType,
+            ErrorCode = "ConnectorError",
+            VendorErrorCode = "ConnectorVendorError",
+            VendorId = "ConnectorVendor",
+            Info = "ConnectorInfo",
             ModifiedAt = ModifiedAt,
         };
         station.EvseConnectors.Add(connector);

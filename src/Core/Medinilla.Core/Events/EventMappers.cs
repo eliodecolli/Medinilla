@@ -20,11 +20,15 @@ public sealed class BootupEventMapper
         {
             ChargerId = chargerId,
             AccountId = accountId.ToString("D"),
-            BootReason = boot.Reason,
             VendorName = boot.Vendor ?? string.Empty,
             Model = boot.Model ?? string.Empty,
             Timestamp = Timestamp.FromDateTime(timestampUtc),
         };
+
+        if (!string.IsNullOrWhiteSpace(boot.Reason))
+        {
+            @event.BootReason = boot.Reason;
+        }
 
         if (!string.IsNullOrWhiteSpace(boot.SerialNumber))
         {
@@ -49,15 +53,41 @@ public sealed class StatusNotificationEventMapper
 {
     public StatusNotificationEvent Map(StatusNotificationSnapshot snapshot)
     {
-        return new StatusNotificationEvent
+        var @event = new StatusNotificationEvent
         {
             ChargerId = snapshot.ChargerId,
             AccountId = snapshot.AccountId.ToString("D"),
-            EvseId = snapshot.EvseId,
             ConnectorId = snapshot.ConnectorId,
-            ConnectorStatus = snapshot.ConnectorStatus,
+            ConnectorStatus = snapshot.ConnectorStatus.ToString(),
             Timestamp = Timestamp.FromDateTime(snapshot.StatusTimestampUtc),
         };
+
+        if (snapshot.EvseId.HasValue)
+        {
+            @event.EvseId = snapshot.EvseId.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.ErrorCode))
+        {
+            @event.ErrorCode = snapshot.ErrorCode;
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.VendorErrorCode))
+        {
+            @event.VendorErrorCode = snapshot.VendorErrorCode;
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.VendorId))
+        {
+            @event.VendorId = snapshot.VendorId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.Info))
+        {
+            @event.Info = snapshot.Info;
+        }
+
+        return @event;
     }
 }
 

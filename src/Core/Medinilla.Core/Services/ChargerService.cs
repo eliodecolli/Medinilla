@@ -70,6 +70,16 @@ public sealed class ChargerService(
                 connector.ConnectorId,
                 connector.ConnectorStatus,
                 connector.ConnectorType,
-                connector.ModifiedAt))
-            .ToList());
+                connector.ModifiedAt,
+                connector.ErrorCode,
+                connector.VendorErrorCode,
+                connector.VendorId,
+                connector.Info))
+            .ToList(),
+        station.Status,
+        station.ErrorCode,
+        station.VendorErrorCode,
+        station.VendorId,
+        station.Info,
+        station.StatusUpdatedAt);
 }

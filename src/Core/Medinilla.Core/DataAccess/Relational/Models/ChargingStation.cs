@@ -1,4 +1,4 @@
-﻿using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models.Audit;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 
@@ -20,11 +20,23 @@ public class ChargingStation
 
     public string Vendor { get; set; }
 
-    public string LatestBootNotificationReason { get; set; }
+    public string? LatestBootNotificationReason { get; set; }
 
     public string? Location { get; set; }
 
     public string? Alias { get; set; }
+
+    public ConnectorStatus? Status { get; set; }
+
+    public string? ErrorCode { get; set; }
+
+    public string? VendorErrorCode { get; set; }
+
+    public string? VendorId { get; set; }
+
+    public string? Info { get; set; }
+
+    public DateTime? StatusUpdatedAt { get; set; }
 
     public DateTime CreatedAt { get; set; }
 

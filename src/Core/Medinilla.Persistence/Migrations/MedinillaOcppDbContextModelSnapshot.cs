@@ -215,8 +215,13 @@ namespace Medinilla.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Info")
+                        .HasColumnType("text");
+
                     b.Property<string>("LatestBootNotificationReason")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("Location")
@@ -233,8 +238,20 @@ namespace Medinilla.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Status")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("StatusUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Vendor")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("VendorErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("VendorId")
                         .HasColumnType("text");
 
                     b.HasKey("Id");
@@ -259,17 +276,28 @@ namespace Medinilla.Persistence.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("ConnectorStatus")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("ConnectorType")
                         .HasColumnType("text");
 
-                    b.Property<int>("EvseId")
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("EvseId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Info")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("ModifiedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("VendorErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("VendorId")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 

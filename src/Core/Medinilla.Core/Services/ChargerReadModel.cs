@@ -8,10 +8,16 @@ public sealed record ChargerReadModel(
     string Model,
     RegistrationStatus RegistrationStatus,
     bool Connected,
-    string LatestBootNotificationReason,
+    string? LatestBootNotificationReason,
     DateTime CreatedAt,
     DateTime? ModifiedAt,
     Guid AccountId,
     string? Alias,
     string? Location,
-    IReadOnlyList<ConnectorReadModel> Connectors);
+    IReadOnlyList<ConnectorReadModel> Connectors,
+    ConnectorStatus? Status = null,
+    string? ErrorCode = null,
+    string? VendorErrorCode = null,
+    string? VendorId = null,
+    string? Info = null,
+    DateTime? StatusUpdatedAt = null);

@@ -18,11 +18,6 @@ public class ChargingStationBooting(
     BootupEventMapper bootupEventMapper,
     ILogger<ChargingStationBooting> log) : IChargingStationBootingService
 {
-    private static string GetBootupReason(ChargerBoot boot)
-    {
-        return string.IsNullOrEmpty(boot.Reason) ? "UnkownReason" : boot.Reason;
-    }
-
     private static ChargingStation GetChargingStation(string clientIdentifier, ChargerBoot boot)
     {
         return new ChargingStation()
@@ -30,7 +25,7 @@ public class ChargingStationBooting(
             ClientIdentifier = clientIdentifier,
             Model = boot.Model,
             Vendor = boot.Vendor,
-            LatestBootNotificationReason = GetBootupReason(boot),
+            LatestBootNotificationReason = boot.Reason,
         };
     }
 
@@ -97,7 +92,7 @@ public class ChargingStationBooting(
         {
             var chargingStation = await context.GetChargingStation(clientIdentifier);
             accountId = chargingStation.AccountId;
-            chargingStation.LatestBootNotificationReason = GetBootupReason(boot);
+            chargingStation.LatestBootNotificationReason = boot.Reason;
             chargingStation.RegistrationStatus = RegistrationStatus.Accepted;
 
             if (chargingStation.ModifiedAt is null)
@@ -128,7 +123,7 @@ public class ChargingStationBooting(
             var bootedAt = DateTime.UtcNow;
             entity.CreatedAt = bootedAt;
             entity.ModifiedAt = bootedAt;
-            entity.LatestBootNotificationReason = GetBootupReason(boot);
+            entity.LatestBootNotificationReason = boot.Reason;
             entity.RegistrationStatus = RegistrationStatus.Accepted;
 
             await TryBootstrapChargingStatation(entity);

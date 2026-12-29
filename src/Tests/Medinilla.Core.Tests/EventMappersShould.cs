@@ -1,5 +1,6 @@
 using Medinilla.Core.Events;
 using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Services;
 
 namespace Medinilla.Core.Tests;
@@ -40,7 +41,7 @@ public class EventMappersShould
                 AccountId,
                 2,
                 1,
-                "Available",
+                ConnectorStatus.Available,
                 new DateTime(2026, 11, 14, 10, 30, 0, DateTimeKind.Utc)));
 
         Assert.Equal("station-1", payload.ChargerId);
