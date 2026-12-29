@@ -1,0 +1,173 @@
+using System.Net;
+using Grpc.Net.Client;
+using Medinilla.Adapters.Grpc;
+using Medinilla.Adapters.Grpc.Contracts.Query;
+using Medinilla.Adapters.Grpc.Contracts.Service;
+using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
+using Medinilla.Gateway;
+using Medinilla.Services.Monolith;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Medinilla.Simulator.Tests.Fixture;
+
+internal sealed class SimulatorHost : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+    private readonly WebhookCaptureServer _webhooks;
+    private readonly GrpcChannel _grpcChannel;
+    private readonly string _databaseName;
+    private readonly string _webSocketAddress;
+
+    private SimulatorHost(
+        WebApplication app,
+        WebhookCaptureServer webhooks,
+        string databaseName,
+        string webSocketAddress,
+        string grpcAddress)
+    {
+        _app = app;
+        _webhooks = webhooks;
+        _databaseName = databaseName;
+        _webSocketAddress = webSocketAddress;
+
+        _grpcChannel = GrpcChannel.ForAddress(grpcAddress);
+        OcppClient = new OcppService.OcppServiceClient(_grpcChannel);
+        QueryClient = new QueryService.QueryServiceClient(_grpcChannel);
+    }
+
+    public OcppService.OcppServiceClient OcppClient { get; }
+
+    public QueryService.QueryServiceClient QueryClient { get; }
+
+    public WebhookCaptureServer Webhooks => _webhooks;
+
+    public Uri WebSocketUri(string chargerId) =>
+        new($"ws://{new Uri(_webSocketAddress).Authority}/ws/{Uri.EscapeDataString(chargerId)}");
+
+    public static async Task<SimulatorHost> StartAsync()
+    {
+        var webhooks = await WebhookCaptureServer.StartAsync();
+        try
+        {
+            var databaseName = $"simulator-{Guid.NewGuid():N}";
+            var builder = WebApplication.CreateBuilder();
+            builder.Logging.ClearProviders();
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:MedinillaCore"] = "Host=unused",
+                ["Ocpp:Sequencing:InboundQueueLimit"] = "10",
+                ["Ocpp:Sequencing:CallTimeout"] = "00:00:20",
+                ["Ocpp:Sequencing:SweepInterval"] = "00:00:01",
+                ["Webhooks:IdleReadDelayMilliseconds"] = "10",
+                ["Webhooks:ErrorBackoffSeconds"] = "1",
+                ["Webhooks:HttpTimeoutSeconds"] = "5",
+                ["Webhooks:ReadBatchSize"] = "50",
+                ["Webhooks:MaxConcurrency"] = "4",
+                ["Webhooks:Secrets:SimulatorTests"] = "simulator-test-secret",
+                ["Webhooks:Subscriptions:0:Id"] = "simulator-tests",
+                ["Webhooks:Subscriptions:0:Url"] = webhooks.Url,
+                ["Webhooks:Subscriptions:0:Enabled"] = "true",
+                ["Webhooks:Subscriptions:0:SigningSecretRef"] = "SimulatorTests",
+                ["Webhooks:Subscriptions:0:EventTypes:0"] = "connector.status",
+                ["Webhooks:Subscriptions:0:EventTypes:1"] = "transaction.started",
+                ["Webhooks:Subscriptions:0:EventTypes:2"] = "transaction.ended",
+                ["Webhooks:Subscriptions:0:EventTypes:3"] = "charger.bootup",
+                ["Webhooks:Subscriptions:0:EventTypes:4"] = "charger.registration.completed",
+            });
+
+            builder.WebHost.ConfigureKestrel(options =>
+            {
+                options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1);
+                options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http2);
+            });
+
+            HostComposition.Configure(builder.Services, builder.Configuration);
+            ReplaceDbContext(builder.Services, databaseName);
+
+            var app = builder.Build();
+            app.UseWebSockets();
+            app.MapOcppWebSocketGateway();
+            app.MapGrpcAdapter();
+
+            await SeedAsync(databaseName);
+            await app.StartAsync();
+
+            var addresses = app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!
+                .Addresses.ToList();
+            if (addresses.Count != 2)
+            {
+                throw new InvalidOperationException($"Expected two Kestrel addresses, got {addresses.Count}.");
+            }
+
+            return new SimulatorHost(app, webhooks, databaseName, addresses[0], addresses[1]);
+        }
+        catch
+        {
+            await webhooks.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task<Guid> GetAuthorizationUserIdAsync(string chargerId)
+    {
+        await using var context = new TestDbContext(CreateOptions(_databaseName));
+        return await context.Set<ChargingStation>()
+            .Where(station => station.ClientIdentifier == chargerId)
+            .SelectMany(station => station.AuthorizationUsers)
+            .Select(user => user.Id)
+            .SingleAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _grpcChannel.Dispose();
+        await _webhooks.DisposeAsync();
+    }
+
+    private static void ReplaceDbContext(IServiceCollection services, string databaseName)
+    {
+        var existing = services
+            .Where(descriptor =>
+                descriptor.ServiceType == typeof(DbContextOptions) ||
+                descriptor.ServiceType == typeof(MedinillaOcppDbContext) ||
+                (descriptor.ServiceType.IsGenericType &&
+                 descriptor.ServiceType.GetGenericArguments().Contains(typeof(MedinillaOcppDbContext))))
+            .ToList();
+
+        foreach (var descriptor in existing)
+        {
+            services.Remove(descriptor);
+        }
+
+        services.AddScoped<MedinillaOcppDbContext>(_ => new TestDbContext(CreateOptions(databaseName)));
+    }
+
+    private static DbContextOptions<MedinillaOcppDbContext> CreateOptions(string databaseName) =>
+        new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseLazyLoadingProxies()
+            .UseInMemoryDatabase(databaseName)
+            .Options;
+
+    private static async Task SeedAsync(string databaseName)
+    {
+        await using var context = new TestDbContext(CreateOptions(databaseName));
+        context.Set<Account>().Add(new Account
+        {
+            Id = Guid.NewGuid(),
+            Name = "MedinillaTest-Core",
+        });
+        await context.SaveChangesAsync();
+    }
+}
