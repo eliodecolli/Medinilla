@@ -45,26 +45,28 @@ public interface IReceiver : IDisposable
 
 Registered as keyed singletons by `AddRedisMessaging` in `Messaging/Redis/RedisServiceCollectionExtensions.cs`. Keys are exposed on `RedisUtils`. `AddRedisTransport` calls `AddRedisMessaging` only when no `IMessagePublisher` is already registered; a pre-registered `IMessagePublisher` suppresses the keyed multiplexers, `IMessagePublisher` and `IReceiver` registrations.
 
-| Key constant | Value | Used by |
+| Key property | Value | Used by |
 | --- | --- | --- |
 | `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisChargerRouteTable`, `RedisChargerCredentialCache`, `RedisCredentialDisconnectBroadcaster`, `RedisChargerEventPublisher` |
-| `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (scoped `IReceiver`, used by `RedisCoreMessageSource` and `RedisDeliveryReader`), `RedisChargerEventFeed` |
+| `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (singleton `IReceiver`, used by `RedisCoreMessageSource` and `RedisDeliveryReader`), `RedisChargerEventFeed` |
 | `RedisUtils.SubscriptionConnectionMultiplexer` | `medinilla.subscription` | `RedisCredentialDisconnectSubscriber` (gateway role) |
 
 Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so a process that never resolves a key never opens that connection; only the gateway role resolves the subscription key.
 
 ## Service lifetimes
 
+`AddRedisTransport` returns a builder; `.ForGateway()`, `.ForCore()`, `.ForEventPublisher()` and `.ForEventConsumer()` register the role-specific services. `AddInProcessTransport` registers the in-process variants. See [Configuration](./configuration.md#extension-methods).
+
 | Service | Lifetime |
 | --- | --- |
-| `IMessagePublisher` | Scoped |
-| `IReceiver` | Scoped |
+| `IMessagePublisher` | Singleton |
+| `IReceiver` | Singleton |
 | `IInstanceIdentifier` | Singleton |
 | `RedisDeliveryReader` | Scoped |
 | `ICoreMessageSource` (`RedisCoreMessageSource`) | Singleton |
 | `IChargerIngress` (`RedisChargerIngress`) | Scoped (Redis) or Singleton (`InProcessChargerIngress`) |
 | `IChargerTransport` (`ChargerTransport`) | Scoped (Redis) or Singleton (`InProcessChargerTransport`) |
-| `IChargerConnections` (`ConnectionRegistry`) | Singleton |
+| `IChargerConnections` (`ConnectionRegistry`) | Singleton (registered by `AddOcppWebSocketGateway()`) |
 | `IChargerRouteTable` (`RedisChargerRouteTable`) | Singleton (Redis) or Singleton (`InMemoryChargerRouteTable`) |
 | `GatewayRouteKeeper` | Singleton, also registered as a hosted service in the gateway role |
 | `RedisCredentialDisconnectSubscriber` | Singleton, also registered as a hosted service in the gateway role |
@@ -79,7 +81,7 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 
 ## Protocols
 
-The transport carries both OCPP 2.0.1 and OCPP 1.6J and does not parse frames. A session and its route store the negotiated subprotocol, by default `ocpp2.0.1` or `ocpp1.6` (`OcppProtocols`). `RedisChargerIngress` includes it in the work-queue `Comms` envelope, and `CoreMessageDispatcher` resolves the keyed `IOcppCallRouter` for that protocol; `InProcessChargerIngress` resolves the same keyed router directly.
+The transport carries both OCPP 2.0.1 and OCPP 1.6J and does not parse frames. The gateway accepts `ocpp2.0.1` and `ocpp1.6` by default (`OcppProtocols`, `GatewayOptions.Protocols`; see [Gateway](./gateway.md#subprotocol-choice)). A session and its route store the negotiated subprotocol. `RedisChargerIngress` includes it in the work-queue `Comms` envelope. `CoreMessageDispatcher` resolves the keyed `IOcppCallRouter` for that protocol: `AddOcpp201()` registers `ocpp2.0.1` and `AddOcpp16()` registers `ocpp1.6`. It logs and drops an envelope whose protocol is empty or has no registered router. `InProcessChargerIngress` resolves the same keyed router directly.
 
 ## Redis endpoint
 

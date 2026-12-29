@@ -6,9 +6,9 @@ sidebar_position: 9
 
 # Charger Authentication
 
-Only known chargers can connect. A charger authenticates with its current password or with a pending
-rotation key (see [Key rotation (OCPP 1.6)](#key-rotation-ocpp-16)). The check runs at the gateway
-before the WebSocket upgrade. It applies to OCPP 2.0.1 and OCPP 1.6 alike.
+With Basic authentication, only known chargers can connect. A charger authenticates with its current
+password or with a pending rotation key (see [Key rotation (OCPP 1.6)](#key-rotation-ocpp-16)). The
+check runs at the gateway before the WebSocket upgrade. It applies to OCPP 2.0.1 and OCPP 1.6 alike.
 
 ## Provisioning over gRPC
 
@@ -25,8 +25,8 @@ monolith hosts (gRPC port 5005):
 **The gRPC API has no authentication of its own.** `CreateCharger` and `SetChargerPassword` return the
 password in plain form, so keep the gRPC endpoint on a private network or behind an authenticating
 proxy.
-The monolith and the core container image listen on every network interface on port 5005, so block it with a
-firewall where the host is reachable from outside.
+The monolith and the core container image listen on every network interface on port 5005, so block it
+with a firewall where the host is reachable from outside.
 
 ### Password input
 
@@ -48,15 +48,15 @@ PBKDF2-SHA256 hash (16-byte salt, 32-byte output, 100,000 iterations) is stored.
 `SetChargerPassword` clears a revoked flag and any pending rotation. `RevokeChargerCredential` keeps
 the row, empties the hash, sets the revoked flag and clears any pending rotation. `Version` starts at
 1 and rises by one on every change, including starting, replacing and completing a key rotation; it is
-the concurrency token, and a conflict is attempted up to 5 times in total and then returns `ABORTED`.
-`KeyVersion` is the current key version and `PendingKeyVersion` the pending rotation key version, so `Version` can
-be higher than `KeyVersion`. No credential row is deleted, so the version keeps rising. On a station
-without a credential row, `SetChargerPassword` creates one at version 1 and `RevokeChargerCredential`
-creates a revoked row at version 1.
+the concurrency token. A conflict is attempted up to 5 times in total and then returns `ABORTED` from
+`ProvisioningService`. `KeyVersion` is the current key version and `PendingKeyVersion` the pending
+rotation key version, so `Version` can be higher than `KeyVersion`. No credential row is deleted, so
+the version keeps rising. On a station without a credential row, `SetChargerPassword` creates one at
+version 1 and `RevokeChargerCredential` creates a revoked row at version 1.
 
 `CreateCharger` applies the same defaults as a first boot (account settings, tariff, authorization
-details, default user) and leaves `ModifiedAt` null, so the first `BootNotification` is still reported
-as the first boot. A boot updates the station's vendor and model.
+details, default user) and leaves `ModifiedAt` null, so the first `BootNotification` still produces
+`BootupResult.FirstBoot`. A boot updates the station's vendor and model.
 
 ### gRPC status codes
 
@@ -94,13 +94,14 @@ ignored: they are not stored, logged or returned by `ListStoredConfiguration`.
    charger returns an error and leaves any pending rotation unchanged.
 2. It stores the new key as the pending key: the current key stays current, the pending key gets its
    own version and PBKDF2-SHA256 hash, and `Version` rises by one. A revoked credential or an existing
-   pending rotation with `replace_pending = false` returns a conflict. If the station has no credential
+   pending rotation with `replace_pending = false` returns an error. If the station has no credential
    row, this creates one with an empty current hash and the pending key at version 2.
 3. It sends `ChangeConfiguration` with `AuthorizationKey` set to the hex key. If submission fails
    because the charger is not connected or the protocol is not supported, the pending key is cleared.
    Other send failures leave it in place because the charger may have received the message.
 
-Both keys work until the charger accepts the new one or logs in with it. The current key is the
+Both keys work until the charger accepts the new one or logs in with it. In the split deployment the
+old key keeps working until Core processes the `Accepted` reply or login report. The current key is the
 charger's existing password; the pending key is the new one. Only hashes of both keys are stored. In
 the split deployment the OCPP message carrying the hex key passes through Redis once inside the
 outgoing `QueuedMessageResponse`; in the monolith it goes directly to the socket. The key is not
@@ -113,7 +114,10 @@ logged or stored in the database as text.
 | `ChangeConfiguration` reply `Accepted` | The pending key becomes current (`KeyVersion`), the pending key is cleared, `Version` rises by one, and sockets using an older key version close with `Credential changed`. The old key stops working. |
 | Reply `Rejected` or `NotSupported` | The pending key is cleared, `Version` rises by one, and the current key stays in use. The new key stops working. No socket closes. |
 | Reply `RebootRequired`, unknown or unreadable status, OCPP CALLERROR, or no reply | The pending key is kept, so both keys keep working. |
-| Charger logs in with the pending key | The pending key becomes current and is cleared, `Version` rises by one, the old key stops working, and sockets using an older key version close with `Credential changed`. The connection that logged in with the new key stays open. |
+| Charger logs in with the pending key | The pending key becomes current and is cleared, `Version` rises by one, the old key stops working, and sockets using an older key version close with `Credential changed`. The connection that logged in with the new key stays open. In the split deployment the gateway queues the login report; until Core processes it, the old key still works. |
+
+In the split deployment a reply takes effect when Core processes it, so the old key keeps working
+after `Accepted` and the pending key keeps working after `Rejected` or `NotSupported` until then.
 
 Replies and login reports for an older message or key version change nothing. For an OCPP CALLERROR on
 `ChangeConfiguration`, the router logs and stores only the error code, not the description or details,
@@ -128,8 +132,9 @@ replaced key.
 Login reporting uses `IChargerCredentialLoginReporter.ReportPendingKeyLoginAsync(chargerId, keyVersion)`.
 The monolith promotes the pending key directly. The split gateway publishes a `QueuedMessageRequest`
 with `KeyLoginReport { KeyVersion }` on the work queue, and Core's `CoreMessageDispatcher` calls
-`PromotePendingKeyAsync`. If reporting fails, the authenticator logs a warning and still allows the
-login.
+`PromotePendingKeyAsync`. The split gateway allows the login as soon as the report is queued, so the
+old key still works until Core processes that report. If reporting fails, the authenticator logs a
+warning and still allows the login.
 
 The gRPC response reports failures in `error` and returns the OCPP message id in `correlation_id`. It
 does not include the key or a propagation flag.
@@ -138,7 +143,8 @@ does not include the key or a propagation flag.
 
 `BasicChargerAuthenticator` is the default `IChargerAuthenticator`. `Gateway:AllowAnonymous = true`
 replaces it with `AllowAllChargerAuthenticator`, which allows every WebSocket request without checking
-TLS, credentials or rate limits and stores no key version; this is allowed only in Development.
+TLS, credentials or rate limits and stores no key version; the configuration overload rejects this
+outside `Development`.
 
 1. **TLS check.** The request must be HTTPS (`Request.IsHttps`, which includes a trusted
    `X-Forwarded-Proto`), unless `Gateway:AllowInsecureTransport` is on (Development only). Plain HTTP
@@ -149,9 +155,11 @@ TLS, credentials or rate limits and stores no key version; this is allowed only 
 3. **Rate limit.** An attempt is counted before the password is checked.
 4. **Lookup.** `IChargerCredentialSource` returns the record (`Found`), `Unknown` or `Unavailable`.
 5. **Verify.** A matching, non-revoked current or pending key is allowed. The connection stores the
-   key version that matched (`KeyVersion` or `PendingKeyVersion`). A pending-key login is reported to
-   `IChargerCredentialLoginReporter` for promotion. On a mismatch or a revoked record the authenticator
-   asks the source once more with `refresh: true` (rate limited per charger) before refusing.
+   key version that matched (`EffectiveKeyVersion` for the current key or `PendingKeyVersion` for a
+   pending key). A pending-key login is reported to `IChargerCredentialLoginReporter` for promotion. In
+   the split deployment the report is queued, so the old key still works until Core processes it. On a
+   mismatch or a revoked record the authenticator asks the source once more with `refresh: true` (rate
+   limited per charger) before refusing.
 
 The authenticator never logs the header, the password or the hash.
 
@@ -183,24 +191,27 @@ IPv6 addresses are grouped by `/64`.
 
 ### Live connections
 
-- **A newer connection replaces the old one.** `ConnectionRegistry.Register` closes the previous socket
-  of the same charger with `Superseded by a new connection`.
-- **Recheck.** Each authenticated socket checks the credential source right after registering and
-  every 5 minutes. An unavailable source keeps the connection and logs a warning. An unknown record
-  closes it with `Credential no longer exists`, a revoked record with `Credential revoked`, and a
-  record whose current (`EffectiveKeyVersion`) and pending key versions both differ from the stored
-  key version with `Credential changed`. A non-revoked record whose `Version` is lower than the
-  connection's key version is ignored. A connection that used the pending key stays open when that key becomes current;
-  a connection that used the old key closes when the pending key is promoted. Connections accepted
-  through `AllowAnonymous` have no credential version and are not rechecked.
+- **A newer connection on the same gateway replaces the old one.** `ConnectionRegistry.Register` closes
+  the previous socket of the same charger with `Superseded by a new connection`, not
+  `Credential changed`.
+- **Recheck.** Each authenticated socket checks the credential source right after connecting and
+  registering its route, and every 5 minutes. An unavailable source keeps the connection and logs a
+  warning. An unknown record closes it with `Credential no longer exists`, a revoked record with
+  `Credential revoked`, and a record whose current (`EffectiveKeyVersion`) and pending key versions
+  both differ from the stored key version with `Credential changed`. A non-revoked record whose
+  `Version` is lower than the connection's key version is ignored. A connection that used the pending
+  key stays open when that key becomes current; a connection that used the old key closes when the
+  pending key is promoted. Connections accepted through `AllowAnonymous` have no credential version
+  and are not rechecked.
 - **Password change, revoke and key promotion close live sockets.** After the cache update, Core
   broadcasts a disconnect on Redis (or the monolith notifier closes local sockets directly), and every
   gateway calls `IChargerConnections.CloseAsync`. A revoke closes every socket of the charger with
   `Credential revoked`. Any other change sends the new key version and closes sockets whose stored key
   version is lower, and sockets without a stored key version (such as anonymous connections), with
   `Credential changed`; sockets at the same or a higher version stay open. A create, rotation start,
-  rotation reject and rotation cancel do not close sockets. The broadcast reaches all gateways, not only the one holding the newest
-  route, so an older socket opened with a stolen password is closed too.
+  rotation reject and rotation cancel do not close sockets. The broadcast reaches all gateways, not
+  only the one holding the newest route, so an older socket opened with a stolen password is closed
+  too.
 
 ## Credential lookup and the Redis cache
 
@@ -232,18 +243,22 @@ gateway -> Redis cache -> hit:  compare the hash locally
   refresh the TTL. A revoke writes a record with `Revoked = true` and a higher version instead of
   deleting the key, so a slow lookup cannot put an old password back.
 - Unknown chargers are answered but not cached; rate limiting limits floods of invented identities.
-- On a cached mismatch or revoked record, the gateway makes one refresh lookup. A charger whose
-  password changed therefore is not refused because of a stale cache entry.
+- On a cached mismatch or revoked record, the gateway makes one refresh lookup while the per-charger
+  refresh limit allows. A charger whose password changed therefore is not refused because of a stale
+  cache entry.
 
 ### Request/reply on the existing queues
 
 A miss or refresh publishes a `QueuedMessageRequest` with `CredentialRequest { RequestId, Refresh }`
-on the work queue (`medinilla.core.request`, configured by `Comms:RequestQueue` on the gateway). Core
-handles credential requests before the protocol check and replies with a `QueuedMessageResponse`
-carrying `CredentialReply { RequestId, Status, Record }` on the gateway's delivery channel
+on the work queue (`medinilla.core.request`; the gateway binds `Comms:RequestQueue` and Core binds
+`RequestQueue`, see [Configuration](./configuration.md)). Core handles credential requests before the
+protocol check and replies with a `QueuedMessageResponse` carrying
+`CredentialReply { RequestId, Status, Record }` on the gateway's delivery channel
 (`medinilla.ws.{instanceId}.response`). A pending-key login in the split deployment publishes the same
 envelope with `KeyLoginReport { KeyVersion }` instead; Core handles it before the payload and promotes
-the pending key without a reply. The delivery reader matches the reply by `RequestId`.
+the pending key without a reply. Until Core handles it, the old key still works. The delivery reader
+matches the reply by `RequestId`.
+
 Waiters for the same charger share one request; the tracker holds at most 1,000 pending requests,
 and requests for another charger return `Unavailable` when it is full. The timeout is
 `RedisTransportOptions.CredentialRequestTimeout`, default 3 seconds. Late or unknown replies are
@@ -259,10 +274,11 @@ through `RedisCredentialDisconnectSubscriber`.
 | --- | --- |
 | Core is down, gateway has a cached matching record | The charger connects; the cached hash is compared locally. |
 | Core is down, gateway misses the cache or refreshes | The request waits up to the 3-second timeout, then returns `Unavailable` and the gateway answers `503`. |
-| Core is down during a periodic recheck | A cache hit still succeeds; a cache miss gets `Unavailable`, logs a warning and keeps the connection. |
+| Core is down during a periodic recheck | A cache hit still succeeds; a cache miss waits for the 3-second timeout, gets `Unavailable`, logs a warning and keeps the connection. |
 | Redis is down on the split gateway | The cache read fails, the lookup returns `Unavailable` and the gateway answers `503`, even if Core is running. |
-| Core commits but Redis/the notifier is down | `propagated = false`; the commit stays. A stale cached password can keep working until its TTL expires, and no disconnect is broadcast. |
+| Core commits but Redis/the notifier is down | `propagated = false`; the commit stays. If the cache was not updated, a stale cached password can keep working until its TTL expires, and no disconnect is broadcast. |
 | PostgreSQL is down in the monolith | `DatabaseChargerCredentialSource` catches the error and returns `Unavailable`; the gateway answers `503`. |
+| PostgreSQL is down on Core in the split deployment | `DatabaseChargerCredentialSource` returns `Unavailable`, Core replies `Unavailable`, and the gateway answers `503`. |
 
 ## Trusted proxies and TLS
 
@@ -281,9 +297,9 @@ Each entry is an IP address or CIDR network. `UseOcppGatewayForwardedHeaders` ac
 `X-Forwarded-For` and `X-Forwarded-Proto` from those proxies and clears the framework's default
 loopback trust. With an empty list (the default) forwarded headers are ignored. Without the proxy
 configured, the gateway sees plain HTTP and, with Basic authentication, every charger receives
-`403 Forbidden`. Forwarded headers from an untrusted address are ignored. An invalid entry throws `InvalidOperationException` when the
-middleware is configured. Both `Medinilla.Core.WebApi` and `Medinilla.Monolith` call the middleware
-before WebSockets.
+`403 Forbidden`. Forwarded headers from an untrusted address are ignored. An invalid entry throws
+`InvalidOperationException` when the middleware is configured. Both `Medinilla.Core.WebApi` and
+`Medinilla.Monolith` call the middleware before WebSockets.
 
 ## Development settings and auto-registration
 
@@ -297,14 +313,16 @@ auto-registration are all off. The hosts load `appsettings.Development.json` whe
 | `Medinilla.Core.Service` | `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` |
 | `Medinilla.Monolith` | `Gateway:AllowAnonymous = true`, `Gateway:AllowInsecureTransport = true`, `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` |
 
-`Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport` and
-`Provisioning:AutoRegisterAccountName` are rejected at startup outside `Development`.
+The hosts that read `Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport` and
+`Provisioning:AutoRegisterAccountName` reject them at startup outside `Development`.
 
 Auto-registration applies only after a charger has passed the gateway. An unknown charger has no
 credential, so `BasicChargerAuthenticator` answers `404` before `BootNotification`; to let it reach
 Core and create the station under the configured account, `Gateway:AllowAnonymous` must also be on.
 The two settings work together: `Gateway:AllowAnonymous` lets the unknown socket in, and
 `Provisioning:AutoRegisterAccountName` decides whether `BootNotification` creates it. The named
-account must already exist. `src/dev/seed.sql` creates `MedinillaTest-Core` only for this development
-path; in a split development setup Core needs the auto-registration setting and the gateway needs
-anonymous access. Production chargers are created through the gRPC provisioning calls instead.
+account must already exist. Auto-registration creates only the station, with no credential row, so set
+a password through `SetChargerPassword` before turning anonymous access off. `src/dev/seed.sql`
+creates `MedinillaTest-Core` only for this development path; in a split development setup Core needs
+the auto-registration setting and the gateway needs anonymous access. Production chargers are created
+through the gRPC provisioning calls instead.

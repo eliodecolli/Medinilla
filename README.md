@@ -23,23 +23,24 @@ Supported OCPP 2.0.1 messages:
 | Status Notification | Get Base Report |
 | Authorize | Request Start Transaction |
 | Transaction Event | Request Stop Transaction |
-| Notify Report | |
+| Notify Report | Reset |
 | Security Event Notification | |
 
-Supported OCPP 1.6 messages from charger to CSMS:
+Supported OCPP 1.6J messages:
 
-| Charger to CSMS |
-| --- |
-| Boot Notification |
-| Heartbeat |
-| Authorize |
-| Start Transaction |
-| Meter Values |
-| Stop Transaction |
-| Status Notification |
-| Data Transfer |
+| Charger to CSMS | CSMS to charger |
+| --- | --- |
+| Boot Notification | Change Availability |
+| Heartbeat | Change Configuration |
+| Authorize | Clear Cache |
+| Start Transaction | Get Configuration |
+| Meter Values | Remote Start Transaction |
+| Stop Transaction | Remote Stop Transaction |
+| Status Notification | Reset |
+| Data Transfer | Unlock Connector |
 
-For per-message and per-use-case coverage, see [`docs/ocpp-coverage.md`](docs/ocpp-coverage.md).
+For per-message and per-use-case coverage, see [OCPP 2.0.1 coverage](docs/ocpp-coverage.md) and
+[OCPP 1.6 coverage](docs/ocpp-1.6-coverage.md).
 
 ## Architecture
 
@@ -47,12 +48,15 @@ The libraries live in `src/Core`, and the hosts that compose them live in `src/S
 
 | Component | Responsibility |
 | --- | --- |
+| `Medinilla.Core.Abstractions` | Kernel contracts: OCPP-J framing, transport, routing, sequencing and credential interfaces, event protos |
 | `Medinilla.Core` | Protocol-free kernel: domain model, persistence context, shared services and call router |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 protocol module: DTOs, actions, commands and module models/services |
-| `Medinilla.Core.Ocpp16` | OCPP 1.6 protocol module: DTOs, actions and profile |
+| `Medinilla.Core.Ocpp16` | OCPP 1.6 protocol module: DTOs, actions, commands, configuration and module services |
 | `Medinilla.Persistence` | EF migrations and design-time factory |
 | `Medinilla.Gateway` | WebSocket endpoint for charging stations |
-| `Medinilla.Adapters.Grpc` | gRPC API for commands and queries |
+| `Medinilla.Sequencing` | Per-socket OCPP-J call queue for the gateway |
+| `Medinilla.Adapters.Grpc` | gRPC API for commands, queries and provisioning |
+| `Medinilla.Adapters.Grpc.Contracts` | gRPC protos |
 | `Medinilla.Transport.Redis` | Connects gateway, core and webhooks across processes |
 | `Medinilla.Transport.InProcess` | Connects the same parts inside one process |
 | `Medinilla.Transport.Webhooks` | Signed webhook delivery |
@@ -72,10 +76,10 @@ See [`docs/documentation/components.md`](docs/documentation/components.md) for e
 ### Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- PostgreSQL
+- PostgreSQL 15 or later (a unique index uses `NULLS NOT DISTINCT`)
 - Redis (distributed setup only)
 
-`src/dev/docker-compose.yml` starts both for local development:
+`src/dev/docker-compose.yml` starts Postgres and Redis for local development:
 
 ```bash
 docker compose -f src/dev/docker-compose.yml up -d
@@ -83,23 +87,25 @@ docker compose -f src/dev/docker-compose.yml up -d
 
 ### Database
 
-Apply the migrations. By default this uses the credentials from the dev compose file. Set `MEDINILLA_CONNECTION_STRING` to target another database.
+From the repository root, apply the migrations. By default this uses the credentials from the dev compose file. Set `MEDINILLA_CONNECTION_STRING` to target another database.
 
 ```bash
 cd src
 dotnet tool restore
-./migrate.sh apply
+bash migrate.sh apply
 ```
 
 ### Run the monolith
+
+From the repository root:
 
 ```bash
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Monolith
 ```
 
-Charging stations connect to `ws://localhost:5033/ws/{chargerId}` and negotiate the OCPP version with the `Sec-WebSocket-Protocol` header. Offer `ocpp2.0.1` for an OCPP 2.0.1 charger or `ocpp1.6` for an OCPP 1.6 charger. The gateway picks the first enabled subprotocol the charger offered; if none matches or none is offered, the handshake completes without a subprotocol and the server closes the socket with `ProtocolError`. The gRPC API listens on port 5005.
+Charging stations connect to `ws://localhost:5033/ws/{clientIdentifier}` and negotiate the OCPP version with the `Sec-WebSocket-Protocol` header. Offer `ocpp2.0.1` for an OCPP 2.0.1 charger or `ocpp1.6` for an OCPP 1.6J charger. The gateway picks the first configured subprotocol the charger offered, in preference order (`ocpp2.0.1`, then `ocpp1.6`); if none matches or none is offered, the handshake completes without a subprotocol and the server closes the socket with `ProtocolError` before creating a session. The gRPC API listens on port 5005.
 
-Chargers authenticate with HTTP Basic: the username is the `{chargerId}` in the URL and the password is the one returned when the charger was provisioned. `appsettings.Development.json` enables plain `ws://` and anonymous auto-registration for local runs; for auto-registration to create stations, seed the development account once with `src/dev/seed.sh` (it wipes the dev database). Production keeps the strict base settings: provision accounts and chargers through the `ProvisioningService` gRPC API, which has no authentication itself and must stay on a private network, and configure `Gateway:TrustedProxies` when TLS is terminated by a reverse proxy. See [Charger Authentication](docs/documentation/charger-authentication.md).
+By default, chargers authenticate with HTTP Basic: the username is the charger identifier in the URL and the password is the one returned when the charger was provisioned. `appsettings.Development.json` enables plain `ws://`, anonymous connections and auto-registration for local runs; for auto-registration to create stations, seed the development account once with `bash src/dev/seed.sh` (it wipes the dev application tables). Production keeps the strict base settings: provision accounts and chargers through the `ProvisioningService` gRPC API, which has no authentication itself and must stay on a private network, and configure `Gateway:TrustedProxies` when TLS is terminated by a reverse proxy. See [Charger Authentication](docs/documentation/charger-authentication.md).
 
 ### Run the distributed services
 
@@ -109,9 +115,19 @@ Chargers authenticate with HTTP Basic: the username is the `{chargerId}` in the 
 | Core | `src/Services/Medinilla.Core.Service` | 5005 (gRPC) |
 | Webhooks | `src/Services/Medinilla.Webhooks.Service` | none |
 
-Set `ASPNETCORE_ENVIRONMENT=Development` on the gateway and core processes to load their development settings.
+Start Postgres and Redis, apply the migrations, then run each process in its own terminal from the repository root:
+
+```bash
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Core.Service
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Core.WebApi
+dotnet run --project src/Services/Medinilla.Webhooks.Service
+```
+
+`ASPNETCORE_ENVIRONMENT=Development` loads the development settings for the gateway and core. Redis defaults to `localhost:6379`.
 
 ### Run with Docker
+
+From the repository root:
 
 ```bash
 docker compose -f docker/monolith/compose.yaml up --build
@@ -121,12 +137,14 @@ The stack applies migrations on startup. See [`docker/README.md`](docker/README.
 
 ## Testing
 
+From the repository root:
+
 ```bash
 cd src
 dotnet test
 ```
 
-The Redis-backed tests run only when `MEDINILLA_REDIS_TEST_URI` is set, for example `MEDINILLA_REDIS_TEST_URI=localhost:6379`.
+The Redis-backed tests run only when `MEDINILLA_REDIS_TEST_URI` is set, for example `MEDINILLA_REDIS_TEST_URI=localhost:6379`. The PostgreSQL tests run only when `MEDINILLA_POSTGRES_TEST_URI` is set to a connection string for a server where the tests can create and drop databases, for example `Host=localhost;Port=5432;Database=postgres;Username=medinilla;Password=medinilla`. Both variables are required in CI.
 
 ## Documentation
 
