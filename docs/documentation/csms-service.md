@@ -6,7 +6,9 @@ sidebar_position: 9
 
 # CSMS Service
 
-Project: `Medinilla.Core.Service` (host); core library `Medinilla.Core.Ocpp201`
+Project: `Medinilla.Core.Service` (host); kernel `Medinilla.Core` and module `Medinilla.Core.Ocpp201`. See
+[Architecture → Kernel and modules](./architecture.md#kernel-and-modules) for the project structure and keyed
+protocol registration.
 
 ## Worker
 
@@ -54,13 +56,13 @@ An envelope without `Payload` is logged and dropped. Exceptions are caught and l
 
 ## Call router
 
-`Medinilla.Core.Abstractions/IOcppCallRouter.cs` and `Medinilla.Core.Ocpp201/v1/OcppCallRouter.cs`
+`Medinilla.Core.Abstractions/IOcppCallRouter.cs` and `src/Core/Medinilla.Core/Routing/OcppCallRouter.cs`
 
-`OcppCallRouter` implements `IOcppCallRouter` and is registered keyed by `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`) by `AddOcpp201()`. The interface lives in `Medinilla.Core.Abstractions`. The router is stateless about sequencing: it keeps no lanes and no queues. Transports, the dispatcher and gRPC call it directly.
+`OcppCallRouter` lives in the kernel namespace `Medinilla.Core.Routing` and implements `IOcppCallRouter`. `AddOcpp201()` registers the 2.0.1 `OcppProtocolProfile` through `AddOcppProtocol`, which registers the profile, `OcppCallRouter`, `IOcppActionsFactory` and `IOcppChargerCommandFactory` keyed by `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`); the module registers its actions and commands under the same key. The interface lives in `Medinilla.Core.Abstractions`. The router is stateless about sequencing: it keeps no lanes and no queues. Transports, the dispatcher and gRPC call it directly.
 
 | Method | Behaviour |
 | --- | --- |
-| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR. An invalid CALL with a readable message id gets a `FormatViolation` CALLERROR; without one it is logged and dropped. Invalid replies are logged and dropped. |
+| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR when `OcppProtocolProfile.ReplyToUnknownMessageType` is true and are ignored otherwise. An invalid CALL with a readable message id gets a `FormatViolation` CALLERROR (using the profile's `IOcppErrorVocabulary`); without one it is logged and dropped. Invalid replies are logged and dropped. |
 | `HandleDisconnectAsync(chargerId, connectionId)` | Does nothing. A disconnect leaves `RegistrationStatus` unchanged, so a charger can reconnect without a new `BootNotification`. |
 | `SubmitCallAsync(chargerId, request)` | Reads the route (`ChargerNotConnectedException` when absent), registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
 
@@ -114,7 +116,7 @@ Replies and outbound calls use the route table's current route for the charger. 
 
 ## Exception
 
-`Medinilla.Core.Ocpp201/v1/Exceptions/ChargerNotConnectedException.cs`
+`src/Core/Medinilla.Core/Exceptions/ChargerNotConnectedException.cs`
 
 ```csharp
 public sealed class ChargerNotConnectedException(string clientIdentifier)
@@ -126,7 +128,7 @@ public sealed class ChargerNotConnectedException(string clientIdentifier)
 
 ## Command execution audit
 
-Outbound calls are audited through `ICommandExecutionService` (`Medinilla.Core.Ocpp201/Interfaces/Services/ICommandExecutionService.cs`):
+Outbound calls are audited through `ICommandExecutionService` (`src/Core/Medinilla.Core/Services/ICommandExecutionService.cs`):
 
 ```csharp
 public interface ICommandExecutionService
@@ -149,10 +151,9 @@ Implementation pieces:
 
 | File | Role |
 | --- | --- |
-| `Medinilla.Core.Ocpp201/DataTypes/Core/ExecutionResult.cs` | `public sealed record ExecutionResult(string MessageId, string ActionName, bool Error, string? ErrorMessage)` |
-| `Medinilla.Core.Ocpp201/DataAccess/Relational/Models/Audit/CommandExecution.cs` | EF entity; mapped to table `core_command_executions` with an index on `MessageId` |
-| `Medinilla.Core.Ocpp201/DataAccess/Relational/UnitOfWork/CommandExecutionUnitOfWork.cs` | `CreateExecution` / `FetchExecution` / `FetchExecutions` |
-| `Medinilla.Core.Ocpp201/v1/Services/CommandExecutionService.cs` | `ICommandExecutionService` implementation |
+| `src/Core/Medinilla.Core/Services/ExecutionResult.cs` | `public sealed record ExecutionResult(string MessageId, string ActionName, bool Error, string? ErrorMessage)` |
+| `src/Core/Medinilla.Core/DataAccess/Relational/Models/Audit/CommandExecution.cs` | EF entity; mapped to table `core_command_executions` with an index on `MessageId` |
+| `src/Core/Medinilla.Core/Services/CommandExecutionService.cs` | `ICommandExecutionService` implementation; reads and writes `CommandExecution` through `MedinillaOcppDbContext` |
 
 ## Registration, tokens and transactions
 
@@ -165,15 +166,15 @@ Implementation pieces:
 
 `Medinilla.Adapters.Grpc/Services/MedinillaQueryGrpc.cs` exposes `GetCharger` and `ListChargers`; `AddGrpcAdapter()` registers the gRPC services (`MedinillaGrpc` and `MedinillaQueryGrpc`) and `MapGrpcAdapter()` maps both.
 
-`IChargerService` returns `ChargerReadModel` / `IReadOnlyList<ChargerReadModel>` from
-`Medinilla.Core.Ocpp201/Contracts`. `ChargerService` (`Medinilla.Core.Ocpp201/v1/Services/ChargerService.cs`) materializes the connector list, including the
+`IChargerService` returns `ChargerReadModel` / `IReadOnlyList<ChargerReadModel>` from `Medinilla.Core/Services/`.
+`ChargerService` (`src/Core/Medinilla.Core/Services/ChargerService.cs`) materializes the connector list, including the
 `ConnectorType` variable, so the read model carries no EF entity, navigation property, or
 deferred query.
 
 `Medinilla.Adapters.Grpc/Mapping/query/ChargerMapping.cs` — `MedinillaMapping.MapCharger` is a pure read-model → protobuf mapper: it
 only converts in-memory values and formats timestamps.
 
-A missing charger surfaces as `ChargerNotFoundException` (owned by `Medinilla.Core.Ocpp201`), which
+A missing charger surfaces as `ChargerNotFoundException` (owned by `Medinilla.Core`), which
 `MedinillaQueryGrpc.GetCharger` translates to an `RpcException` with `StatusCode.NotFound`.
 Blank `client_identifier` remains `InvalidArgument`; `ListChargers` rejects a missing or invalid `account_id` with `InvalidArgument`.
 

@@ -88,13 +88,13 @@ Use `<Name>` as the PascalCase payload name (`BootupEvent`, `FaultEvent`, etc.) 
 | Step | File |
 |---|---|
 | 1. Protobuf payload | `src/Core/Medinilla.Core.Abstractions/Protos/events/<Name>.proto` |
-| 2. Protobuf registration | `src/Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj` |
+| 2. Protobuf registration | None — `src/Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj` globs `Protos\events\*.proto` |
 | 3. Event type constant | `src/Core/Medinilla.Core.Abstractions/Events/WebhookEventTypes.cs` |
-| 4. Materialized snapshot | `src/Core/Medinilla.Core.Ocpp201/Events/CompletionSnapshots.cs` |
-| 5. Pure mapper | `src/Core/Medinilla.Core.Ocpp201/Events/EventMappers.cs` |
-| 6. Mapper registration | `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs` |
-| 7. Emission | The owning service under `src/Core/Medinilla.Core.Ocpp201/v1/Services/` |
-| 8. Tests | `src/Tests/Medinilla.Core.Ocpp201.Tests/` |
+| 4. Materialized snapshot | `src/Core/Medinilla.Core/Events/CompletionSnapshots.cs` |
+| 5. Pure mapper | `src/Core/Medinilla.Core/Events/EventMappers.cs` |
+| 6. Mapper registration | `src/Core/Medinilla.Core/ServiceExtensions.cs` |
+| 7. Emission | The owning service under `src/Core/Medinilla.Core/Services/` (kernel) or `src/Core/Medinilla.Core.Ocpp201/v1/Services/` (module) |
+| 8. Tests | `src/Tests/Medinilla.Core.Tests/` (kernel) or `src/Tests/Medinilla.Core.Ocpp201.Tests/` (module) |
 | 9. Consumer docs | `src/Services/Medinilla.Webhooks.Service/README.md` |
 
 Do not put event contracts in `Medinilla.Core.Ocpp201.DataTypes`. The event protobufs and the
@@ -152,11 +152,10 @@ Contract rules:
 - Do not mirror an OCPP DTO wholesale. Select the processed values consumers need.
 - Use the next unused field number. Do not renumber existing fields. If a field was
   removed from a published contract, reserve its number and name instead of reusing them.
-- Add the proto explicitly to the `Medinilla.Core.Abstractions` project; the event protos are not
-  globbed.
+- The `Medinilla.Core.Abstractions` project already globs this folder; no per-file registration is needed:
 
 ```xml
-<Protobuf Include="Protos\events\<Name>.proto" GrpcServices="None" />
+<Protobuf Include="Protos\events\*.proto" GrpcServices="None" ProtoRoot="Protos" />
 ```
 
 ## 5. Event type constant
@@ -222,13 +221,14 @@ Mapper rules:
 - Preserve optional-field absence with protobuf presence; do not fabricate values.
 - Map repeated values with a deterministic order when order is consumer-visible.
 
-Register the mapper in `AddOcpp201`:
+Register a kernel mapper in `AddMedinillaCore` (`src/Core/Medinilla.Core/ServiceExtensions.cs`):
 
 ```csharp
-serviceCollection.AddScoped<<Name>EventMapper>();
+services.AddScoped<<Name>EventMapper>();
 ```
 
-`IApplicationEventEmitter` is already registered.
+`IApplicationEventEmitter` is already registered there. A mapper owned by a protocol module is registered
+in that module's extension method (for OCPP 2.0.1, `AddOcpp201()`).
 
 ## 8. Service-owned emission
 
@@ -373,6 +373,7 @@ Document:
 From the repository root:
 
 ```bash
+dotnet test src/Tests/Medinilla.Core.Tests/Medinilla.Core.Tests.csproj --no-restore --verbosity minimal
 dotnet test src/Tests/Medinilla.Core.Ocpp201.Tests/Medinilla.Core.Ocpp201.Tests.csproj --no-restore --verbosity minimal
 dotnet test src/Tests/Medinilla.Services.Tests/Medinilla.Services.Tests.csproj --no-restore --verbosity minimal
 dotnet test src/Tests/Medinilla.Transport.Webhooks.Tests/Medinilla.Transport.Webhooks.Tests.csproj --no-restore --verbosity minimal
@@ -387,14 +388,13 @@ an event producer change. Do not run application startup or seed scripts as a sh
 ```
 [ ] Event represents a completed application milestone
 [ ] Exactly one owning service selected
-[ ] Payload proto added under `src/Core/Medinilla.Core.Abstractions/Protos/events`
-[ ] Proto added explicitly to `src/Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj` with GrpcServices="None"
+[ ] Payload proto added under `src/Core/Medinilla.Core.Abstractions/Protos/events` (globbed by the csproj)
 [ ] EventType constant added to WebhookEventTypes
 [ ] Snapshot contains only materialized values, account_id, and the payload timestamp
 [ ] Timestamp source checked against the OCPP 2.0.1 specification for the relevant message/use case
 [ ] Payload has exactly one resource-change timestamp sourced from persisted data, the OCPP event, or operation completion
 [ ] Mapper is synchronous, pure, and has no I/O or clock reads
-[ ] Mapper registered in AddOcpp201
+[ ] Mapper registered in AddMedinillaCore (or the owning module's extension)
 [ ] Service supplies the payload timestamp and emits after commit
 [ ] Envelope DateTimeOffset.UtcNow is captured after commit and kept separate from the payload timestamp
 [ ] account_id comes from the already-loaded ChargingStation (no N+1)
@@ -420,7 +420,7 @@ an event producer change. Do not run application startup or seed scripts as a sh
   without checking what the OCPP specification defines for the message/use case.
 - Adding a per-event `Account` lookup, or querying account inside a mapper.
 - Passing a tracked `ChargingStation` into a mapper.
-- Adding a protobuf file without registering it in the csproj.
+- Putting an event proto outside `Protos/events` (the csproj globs only `Protos\events\*.proto`).
 - Forgetting the `WebhookEventTypes` constant or README mapping.
 - Emitting on an OCPP `Updated` event or a duplicate sequence number.
 - Making the mapper async or letting it read the clock.

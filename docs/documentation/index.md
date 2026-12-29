@@ -12,8 +12,8 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 
 | Page | Contents |
 | --- | --- |
-| [Architecture](./architecture.md) | Processes, queues, naming scheme |
-| [Components](./components.md) | Components, entry points, dependency rules, host compositions |
+| [Architecture](./architecture.md) | Kernel and modules, processes, queues, naming scheme |
+| [Components](./components.md) | Components, entry points, host compositions |
 | [Contracts](./contracts.md) | Proto envelopes and enums |
 | [Transport](./transport.md) | `IMessagePublisher` / `IReceiver`, Redis connections |
 | [Instance Identity](./instance-identity.md) | `IInstanceIdentifier`, delivery channel naming |
@@ -30,7 +30,9 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | Component / host | Role |
 | --- | --- |
 | `Medinilla.Core.Abstractions` | Kernel ports, OCPP-J framing, event protos |
-| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, stateless call router, data access |
+| `Medinilla.Core` | Protocol-free kernel: domain model, DbContext, shared services, events, call router |
+| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, DTOs and module models/services |
+| `Medinilla.Persistence` | EF migrations and design-time factory |
 | `Medinilla.Gateway` | Charger WebSocket endpoint, sockets, connection registry |
 | `Medinilla.Sequencing` | Per-socket OCPP-J message queue and options |
 | `Medinilla.Transport.Redis` | Redis queues, streams, charger routes, routing state and workers |
@@ -43,4 +45,5 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | `Medinilla.Webhooks.Service` | Webhook delivery worker host |
 | `Medinilla.Monolith` | Single-replica host (WebSocket 5033, gRPC 5005) |
 
-See [Components](./components.md) for entry points and host compositions.
+See [Architecture](./architecture.md#kernel-and-modules) for the kernel and module structure and keyed
+protocol registration, and [Components](./components.md) for entry points and host compositions.

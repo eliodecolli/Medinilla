@@ -34,19 +34,24 @@ The libraries live in `src/Core`, and the hosts that compose them live in `src/S
 
 | Component | Responsibility |
 | --- | --- |
-| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 logic, persistence and call sequencing |
+| `Medinilla.Core` | Protocol-free kernel: domain model, persistence context, shared services and call router |
+| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 protocol module: DTOs, actions, commands and module models/services |
+| `Medinilla.Persistence` | EF migrations and design-time factory |
 | `Medinilla.Gateway` | WebSocket endpoint for charging stations |
 | `Medinilla.Adapters.Grpc` | gRPC API for commands and queries |
 | `Medinilla.Transport.Redis` | Connects gateway, core and webhooks across processes |
 | `Medinilla.Transport.InProcess` | Connects the same parts inside one process |
 | `Medinilla.Transport.Webhooks` | Signed webhook delivery |
 
+See [`docs/documentation/architecture.md`](docs/documentation/architecture.md#kernel-and-modules) for the
+kernel and module structure, dependency rules and keyed protocol registration.
+
 There are two ways to deploy it:
 
 - **Monolith** (`Medinilla.Monolith`): everything in one process, with no Redis. It runs as a single replica.
 - **Distributed**: the gateway (`Medinilla.Core.WebApi`), core (`Medinilla.Core.Service`) and webhooks (`Medinilla.Webhooks.Service`) run as separate services over Redis, and each can be scaled on its own.
 
-See [`docs/documentation/components.md`](docs/documentation/components.md) for entry points, dependency rules and host compositions.
+See [`docs/documentation/components.md`](docs/documentation/components.md) for entry points and host compositions.
 
 ## Getting started
 

@@ -12,8 +12,10 @@ Libraries live under `src/Core/`, thin hosts under `src/Services/`, and tests un
 
 | Component (`src/Core/...`) | What it is | Public entry points |
 | --- | --- | --- |
-| `Medinilla.Core.Abstractions` | Kernel: ports (`IOcppCallRouter`, `OcppProtocols`, `Sequencing/*` route table, routing table, transport and constants, `Transport/IChargerIngress`, `IChargerConnections`, `IOcppMessageQueue`/`OcppQueueActions`, `ChargerSession`, `Events/IChargerEventPublisher`, `IChargerEventFeed`), OCPP-J framing (`WAMP/`, `OcppMessageParser`, `OcppPayloadSerializer`), event protos (`Protos/events`) | `AddOcppJson()` |
-| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 business logic. Actions in `Actions/`, commands in `Commands/`, stateless call router in `v1/`, data access in `DataAccess/`, DTOs in `DataTypes/`, EF migrations in `DataAccess/Migrations` | `AddOcpp201(o => o.ConnectionString = …)` |
+| `Medinilla.Core.Abstractions` | Kernel abstractions: ports (`IOcppCallRouter`, `OcppProtocols`, `Sequencing/*` route table, routing table, transport and constants, `Transport/IChargerIngress`, `IChargerConnections`, `IOcppMessageQueue`/`OcppQueueActions`, `ChargerSession`, `Events/IChargerEventPublisher`, `IChargerEventFeed`), OCPP-J framing (`WAMP/`, `OcppMessageParser`, `OcppPayloadSerializer`), event protos (`Protos/events`) | `AddOcppJson()` |
+| `Medinilla.Core` | Protocol-free kernel: domain model and `MedinillaOcppDbContext` (`DataAccess/Relational/`), shared services (`Services/`), authorization (`Authorization/`), events and mappers (`Events/`), shared call router and protocol contracts (`Routing/`) | `AddMedinillaCore(o => o.ConnectionString = …)`, `AddOcppProtocol(profile)` |
+| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 module: DTOs in `DataTypes/`, actions in `Actions/`, commands in `Commands/`, module models and `Ocpp201EntityModelContributor` in `DataAccess/`, module services in `v1/Services/` | `AddOcpp201()` |
+| `Medinilla.Persistence` | EF migrations and design-time factory (`MedinillaOcppDbContextFactory`) | none |
 | `Medinilla.Gateway` | WebSocket gateway: `ChargerSocket` (owns one `IOcppMessageQueue` and does all socket I/O), `ConnectionRegistry : IChargerConnections`, minimal-API endpoint `/ws/{clientIdentifier}`, `GatewayOptions.Protocols`, `IChargerAuthenticator` (allow-all default) | `AddOcppWebSocketGateway(o?)`, `MapOcppWebSocketGateway()` |
 | `Medinilla.Sequencing` | Per-socket OCPP-J call sequencing at the gateway. `OcppJMessageQueue : IOcppMessageQueue` holds in-memory inbound and outbound lanes per socket with FIFOs, hand-over, inbound queue limit and timeouts; it returns `OcppQueueActions` (frames for Core, frames for the charger) and performs no I/O. `ChargerSocket` drives it, including the sweep timer. Registers a transient `IOcppMessageQueue` | `AddOcppJSequencing(o?)` |
 | `Medinilla.Transport.Redis` | Redis transport. `RedisTransportOptions { Uri, WorkQueue, Events { Stream, PayloadField, ConsumerGroup, ConsumerName } }`. Roles: `Gateway/` (`RedisChargerIngress`, `GatewayRouteKeeper`, `InstanceIdentifier`, `RedisDeliveryReader` + worker), `Core/` (`CoreMessageDispatcher`, `RedisCoreMessageSource`, `ChargerTransport`, `RedisRoutingTable`, `RedisChargerRouteTable`, work-queue worker), `Events/` (`RedisChargerEventPublisher`, `RedisChargerEventFeed`). `Messaging/` holds the old RealTime primitives (their namespace is still `Medinilla.RealTime`). Wire protos in `Protos/comms` (C# namespace `Medinilla.Transport.Redis.Comms`) | `AddRedisTransport(o).ForGateway()/.ForCore()/.ForEventPublisher()/.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
@@ -25,29 +27,14 @@ Libraries live under `src/Core/`, thin hosts under `src/Services/`, and tests un
 Hosts (`src/Services/`): each has a `HostComposition.Configure(services, configuration)` with all registrations; `Program.cs` holds only bootstrap, middleware and `Map…()`.
 
 - `Medinilla.Core.WebApi` — gateway host, port 5033 HTTP/1. Gateway + `ForGateway()` + delivery worker + sequencing. Config `Comms:RequestQueue`, `Ocpp:Sequencing`, optional `Redis:Uri`.
-- `Medinilla.Core.Service` — core host, gRPC on 5005 HTTP/2. `AddOcpp201` + `ForCore().ForEventPublisher()` + gRPC adapter + work-queue worker. No sequencing: it has no sockets. Config `ConnectionStrings:MedinillaCore`, `RequestQueue` (embedded `settings.json`), `Webhooks:EventsStream`, `Webhooks:PayloadField`, optional `Redis:Uri`.
+- `Medinilla.Core.Service` — core host, gRPC on 5005 HTTP/2. `AddMedinillaCore` + `AddOcpp201` + `ForCore().ForEventPublisher()` + gRPC adapter + work-queue worker. No sequencing: it has no sockets. Config `ConnectionStrings:MedinillaCore`, `RequestQueue` (embedded `settings.json`), `Webhooks:EventsStream`, `Webhooks:PayloadField`, optional `Redis:Uri`.
 - `Medinilla.Webhooks.Service` — worker host. Webhooks + `ForEventConsumer()` + delivery worker. Config `Webhooks:*` including `RedisUri`, `EventsStream`, `PayloadField`, `ConsumerGroup`, `ConsumerName`, `Secrets`, `Subscriptions`.
-- `Medinilla.Monolith` — one replica, no Redis; WebSocket on 5033, gRPC on 5005. Ocpp201 + Gateway + Webhooks + gRPC + InProcess transport + webhook worker + sequencing. Config `ConnectionStrings:MedinillaCore`, `Ocpp:Sequencing`, `Webhooks` section.
+- `Medinilla.Monolith` — one replica, no Redis; WebSocket on 5033, gRPC on 5005. Kernel + Ocpp201 + Gateway + Webhooks + gRPC + InProcess transport + webhook worker + sequencing. Config `ConnectionStrings:MedinillaCore`, `Ocpp:Sequencing`, `Webhooks` section.
 
 ## Dependency rules
 
-```
-Core.Abstractions  ◄── everything
-Core.Ocpp201       ◄── Adapters.Grpc
-Gateway            ◄── Core.Abstractions only
-Sequencing         ◄── Core.Abstractions only
-Transports         ◄── Core.Abstractions only
-Webhooks           ◄── Core.Abstractions only
-Adapters.Grpc      ◄── Core.Ocpp201 + Core.Abstractions + Adapters.Grpc.Contracts
-Hosts              ◄── whatever they compose
-```
-
-- `Medinilla.Core.Abstractions` references no other project.
-- `Medinilla.Core.Ocpp201` and the transports (`Transport.Redis`, `Transport.InProcess`, `Transport.Webhooks`) reference only `Medinilla.Core.Abstractions`.
-- `Medinilla.Sequencing` references only `Medinilla.Core.Abstractions`.
-- `Medinilla.Adapters.Grpc` references `Medinilla.Core.Ocpp201`, `Medinilla.Core.Abstractions` and `Medinilla.Adapters.Grpc.Contracts`.
-- `Medinilla.Gateway` references only `Medinilla.Core.Abstractions`.
-- Transports, Gateway, Sequencing and Webhooks never reference a core or each other.
+See [Architecture → Kernel and modules](./architecture.md#kernel-and-modules) for the kernel, module and
+project dependency structure, the keyed protocol registration, and the architecture test that enforces it.
 
 ## Background work
 
@@ -87,7 +74,8 @@ public static void Configure(IServiceCollection services, IConfiguration configu
 ```csharp
 public static void Configure(IServiceCollection services, IConfiguration configuration)
 {
-    services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+    services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+    services.AddOcpp201();
     services.AddRedisTransport(o =>
     {
         o.Uri = configuration["Redis:Uri"] ?? o.Uri;
@@ -123,7 +111,8 @@ public static void Configure(IServiceCollection services, IConfiguration configu
 ```csharp
 public static void Configure(IServiceCollection services, IConfiguration configuration)
 {
-    services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+    services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+    services.AddOcpp201();
     services.AddOcppWebSocketGateway();
     services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
     services.AddGrpcAdapter();
@@ -141,4 +130,4 @@ The in-process transport has no work queue and no work-queue worker. `InProcessC
 
 ## Composition tests
 
-Each host's registrations are protected by the composition tests in `src/Tests/Medinilla.Services.Tests` (`GatewayCompositionShould`, `CoreCompositionShould`, `WebhooksCompositionShould`, `MonolithCompositionShould`).
+Each host's registrations are protected by the composition tests in `src/Tests/Medinilla.Services.Tests` (`GatewayCompositionShould`, `CoreCompositionShould`, `WebhooksCompositionShould`, `MonolithCompositionShould`), and `ArchitectureShould` protects the project reference rules.

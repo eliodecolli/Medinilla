@@ -11,7 +11,7 @@ Everything needed to add a new outbound OCPP action (CSMS -> charger):
 3. The `gRPC -> OCPP payload` mapping as a partial `MedinillaMapping` class in `src/Core/Medinilla.Adapters.Grpc/Mapping/ocpp/<CommandName>Mapping.cs`.
 4. The OCPP payload `Request`/`Response` DTOs in `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/` (plus any common types under `Contracts/Common/`).
 5. The command class in `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/` (response handlers only — no mapping, no call-building).
-6. Registration in `AddOcppChargerCommands` and the action constant in `OcppActionNames`.
+6. Keyed registration in `AddOcppChargerCommands` under `OcppProtocols.Ocpp201` and the action constant in `OcppActionNames`.
 
 The skill does **not** implement the rich `HandleResponse` logic — it is left as a minimal stub for the developer to fill in. The handler parses the response and returns an `ExecutionOutcome`; the router writes the audit row from that outcome. The command does **no mapping**: a single `OcppCallRequest` is built in the gRPC service method and handed to the router.
 
@@ -19,12 +19,12 @@ The skill does **not** implement the rich `HandleResponse` logic — it is left 
 
 Every outbound OCPP call (CSMS -> charger) is audited end-to-end via `ICommandExecutionService`, but commands never touch that service themselves:
 
-- When the gRPC method submits the call to the router and the router successfully dispatches it, the router calls `executionService.RegisterExecution(clientIdentifier, messageId, action)` (see `src/Core/Medinilla.Core.Ocpp201/v1/OcppCallRouter.cs`). This writes a `CommandExecution` row (`Completed = false`, `Error = false`) so callers can later correlate the audit by message id.
-- When the charger replies with a CALLRESULT, the router invokes the matching `IOcppChargerCommand.HandleResponse`. The command returns an `ExecutionOutcome` (`src/Core/Medinilla.Core.Ocpp201/DataTypes/Core/ExecutionOutcome.cs`) with `Failed` and `Info`, and the router closes the row from it by calling `executionService.SetExecutionResult(...)` with `new ExecutionResult(messageId, action, outcome.Failed, outcome.Info)` (`Completed = true`, `Error = Failed`, `EndTime = UtcNow`).
+- When the gRPC method submits the call to the router and the router successfully dispatches it, the router calls `executionService.RegisterExecution(clientIdentifier, messageId, action)` (see `src/Core/Medinilla.Core/Routing/OcppCallRouter.cs`). This writes a `CommandExecution` row (`Completed = false`, `Error = false`) so callers can later correlate the audit by message id.
+- When the charger replies with a CALLRESULT, the router invokes the matching `IOcppChargerCommand.HandleResponse`. The command returns an `ExecutionOutcome` (`src/Core/Medinilla.Core/Services/ExecutionOutcome.cs`) with `Failed` and `Info`, and the router closes the row from it by calling `executionService.SetExecutionResult(...)` with `new ExecutionResult(messageId, action, outcome.Failed, outcome.Info)` (`Completed = true`, `Error = Failed`, `EndTime = UtcNow`).
 - Every CALLERROR reply is handled by the router, not by the command: the router logs it and writes a failed row with `ErrorDescription`.
 - If the action has no registered command or `HandleResponse` throws, the router logs it and writes a failed row.
 
-`ExecutionResult` (`src/Core/Medinilla.Core.Ocpp201/DataTypes/Core/ExecutionResult.cs`) is `record ExecutionResult(string MessageId, string ActionName, bool Error, string? ErrorMessage)`. The router builds it with the action from the routing table (the command's own `Action` property, e.g. `OcppActionNames.<NewAction>`).
+`ExecutionResult` (`src/Core/Medinilla.Core/Services/ExecutionResult.cs`) is `record ExecutionResult(string MessageId, string ActionName, bool Error, string? ErrorMessage)`. The router builds it with the action from the routing table (the command's own `Action` property, e.g. `OcppActionNames.<NewAction>`).
 
 Because the router closes the row from the outcome, a command cannot leave a row open. Write the command to compute the right `Failed` and `Info` values (see [Step 5](#step-5--command-skeleton)).
 
@@ -48,7 +48,7 @@ Use `<NewAction>` as the placeholder for the new OCPP action's PascalCase name (
 | 6b. DI registration | `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs` (`AddOcppChargerCommands`) |
 
 ## Interface
-`IOcppChargerCommand` (`src/Core/Medinilla.Core.Ocpp201/Commands/IOcppChargerCommand.cs`):
+`IOcppChargerCommand` (`src/Core/Medinilla.Core/Routing/IOcppChargerCommand.cs`, namespace `Medinilla.Core.Routing`):
 
 ```csharp
 public interface IOcppChargerCommand
@@ -58,17 +58,17 @@ public interface IOcppChargerCommand
 }
 ```
 
-`ExecutionOutcome` (`src/Core/Medinilla.Core.Ocpp201/DataTypes/Core/ExecutionOutcome.cs`) is `sealed record ExecutionOutcome(bool Failed, string? Info)` and exposes `ExecutionOutcome.Unreadable` (`true`, `"Incoming charger response could not be serialized."`).
+`ExecutionOutcome` (`src/Core/Medinilla.Core/Services/ExecutionOutcome.cs`) is `sealed record ExecutionOutcome(bool Failed, string? Info)` and exposes `ExecutionOutcome.Unreadable` (`true`, `"Incoming charger response could not be serialized."`). Both the interface and the outcome type live in the kernel; commands are keyed by protocol name (`OcppProtocols.Ocpp201` for this module).
 
 There is **no `BuildCall`**, **no `HandleError`**, and **no payload mapping** on the command. Commands are thin: they parse the response and return an `ExecutionOutcome`; the router writes the audit row from it (see [CSMS -> charger audit](#csms---charger-audit-mandatory)). If a command ever needs another service, inject it through the constructor.
 
 ## Architecture (outbound flow)
-`gRPC caller -> MedinillaGrpc.<NewAction>(request) -> MedinillaMapping.Map<NewAction>(request) -> OcppCallRequest -> IOcppCallRouter.SubmitCallAsync -> RoutingTable (msgId -> action) -> Charger -> ... -> IOcppCallRouter.HandleFrameAsync -> DispatchCommandReplyAsync -> RoutingTable lookup -> IOcppChargerCommand.HandleResponse (CALLERROR handled by the router)`
+`gRPC caller -> MedinillaGrpc.<NewAction>(request) -> MedinillaMapping.Map<NewAction>(request) -> OcppCallRequest -> IOcppCallRouter.SubmitCallAsync -> RoutingTable (msgId -> action) -> Charger -> ... -> IOcppCallRouter.HandleFrameAsync -> HandleOutboundReplyAsync -> RoutingTable lookup -> IOcppChargerCommand.HandleResponse (CALLERROR handled by the router)`
 
 - The gRPC service method generates a fresh `MessageId`, calls the mapping, serializes the payload (camelCase, enums-as-strings, omit nulls), builds an `OcppCallRequest(messageId, OcppActionNames.<NewAction>, payloadJson)`, and calls `IOcppCallRouter.SubmitCallAsync(clientIdentifier, ocppRequest)`.
-- `OcppCallRouter.HandleFrameAsync` (`src/Core/Medinilla.Core.Ocpp201/v1/OcppCallRouter.cs`) parses each inbound frame and routes CALLRESULT / CALLERROR replies to `DispatchCommandReplyAsync`.
-- `OcppCallRouter.DispatchCommandReplyAsync` looks up the inbound `MessageId` in the routing table, finds the `Action`, removes the entry, and asks `IOcppChargerCommandFactory.GetCommand(action)` for the matching `IOcppChargerCommand`. For a CALLRESULT it invokes `HandleResponse` and closes the audit row from the returned `ExecutionOutcome`. For a CALLERROR it skips the command, logs the error, and writes a failed audit row with `ErrorDescription`. A missing command or a handler that throws also yields a failed row.
-- `OcppChargerCommandsFactory` (`src/Core/Medinilla.Core.Ocpp201/Commands/OcppChargerCommandsFactory.cs`) keys its registry by the command's `Action` string — each `Action` has exactly one command.
+- `OcppCallRouter.HandleFrameAsync` (`src/Core/Medinilla.Core/Routing/OcppCallRouter.cs`) parses each inbound frame and routes CALLRESULT / CALLERROR replies to `HandleOutboundReplyAsync`.
+- `OcppCallRouter.HandleOutboundReplyAsync` looks up the inbound `MessageId` in the routing table, finds the `Action`, removes the entry, and asks `IOcppChargerCommandFactory.GetCommand(action)` for the matching `IOcppChargerCommand`. For a CALLRESULT it invokes `HandleResponse` and closes the audit row from the returned `ExecutionOutcome`. For a CALLERROR it skips the command, logs the error, and writes a failed audit row with `ErrorDescription`. A missing command or a handler that throws also yields a failed row.
+- `OcppChargerCommandsFactory` (`src/Core/Medinilla.Core/Routing/OcppChargerCommandsFactory.cs`) is resolved with the protocol's keyed `IEnumerable<IOcppChargerCommand>` (`[FromKeyedServices]`) and keys its registry by the command's `Action` string — each `Action` has exactly one command per protocol.
 
 ---
 
@@ -76,7 +76,7 @@ There is **no `BuildCall`**, **no `HandleError`**, and **no payload mapping** on
 
 The gRPC project is split by service. Outbound charger commands belong to the **OCPP** tree (`Service/ocpp`, `Contracts/ocpp`) and the existing `OcppService`; do not add them to `Service/query`, `Contracts/query`, or `QueryService`.
 
-There is no shared `Types.proto` anymore. Each operation owns a `<NewAction>API.proto` containing its request and response messages. `Error` remains shared in `Service/ocpp/Error.proto`.
+There is no shared shared-types proto anymore. Each operation owns a `<NewAction>API.proto` containing its request and response messages. `Error` remains shared in `Service/ocpp/Error.proto`.
 
 ### 1a. Create `<NewAction>API.proto`
 Create `src/Core/Medinilla.Adapters.Grpc.Contracts/Service/ocpp/<NewAction>API.proto`:
@@ -199,7 +199,7 @@ private async Task SubmitAsync(string clientIdentifier, OcppCallRequest request)
 }
 ```
 
-The required usings already in the file: `Grpc.Core`, `Medinilla.Adapters.Grpc.Contracts` (only if the request uses shared sub-messages), `Medinilla.Adapters.Grpc.Contracts.Service`, `Medinilla.Core.Ocpp201.Interfaces`, `Medinilla.Adapters.Grpc.Mapping`, `Medinilla.Core.Abstractions`, `Medinilla.Core.Abstractions.WAMP`, `Microsoft.Extensions.DependencyInjection`, `Microsoft.Extensions.Logging`, `System.Text` (for `Encoding.UTF8`). Don't add duplicates — `System.Text.Json` and `System.Text.Json.Serialization` are **not** needed because the helper uses `OcppPayloadSerializer`.
+The required usings already in the file: `Grpc.Core`, `Medinilla.Adapters.Grpc.Contracts` (only if the request uses shared sub-messages), `Medinilla.Adapters.Grpc.Contracts.Service`, `Medinilla.Core.Services`, `Medinilla.Core.Exceptions`, `Medinilla.Core.DataAccess.Exceptions`, `Medinilla.Adapters.Grpc.Mapping`, `Medinilla.Core.Abstractions`, `Medinilla.Core.Abstractions.WAMP`, `Microsoft.Extensions.DependencyInjection`, `Microsoft.Extensions.Logging`, `System.Text` (for `Encoding.UTF8`). Don't add duplicates — `System.Text.Json` and `System.Text.Json.Serialization` are **not** needed because the helper uses `OcppPayloadSerializer`.
 
 ---
 
@@ -225,7 +225,7 @@ public partial class MedinillaMapping
 
 Rules:
 
-- Reuse existing common types under `Medinilla.Core.Ocpp201.DataTypes.Contracts.Common/` — don't redefine them.
+- Reuse existing common types under `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/Common/` (namespace `Medinilla.Core.Ocpp201.DataTypes.Contracts.Common`) — don't redefine them.
 - Be tolerant of null collections (`?.Where(x => x is not null).Select(...).ToList() ?? []`).
 - For enum strings, use `Enum.TryParse<TEnum>(s, out var v) ? v : null` (or a sensible default).
 
@@ -272,8 +272,9 @@ Status-based response skeleton:
 ```csharp
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
-using Medinilla.Core.Ocpp201.DataTypes.Core;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Core.Ocpp201.Commands.Ocpp201;
@@ -327,7 +328,10 @@ public const string <NewAction> = "<NewAction>";
 ```csharp
 private static void AddOcppChargerCommands(IServiceCollection services)
 {
-    services.AddScoped<IOcppChargerCommand, <NewAction>Command>();
+    services.AddKeyedScoped<IOcppChargerCommand, <NewAction>Command>(OcppProtocols.Ocpp201);
     // ...existing registrations...
 }
 ```
+
+Do not add an unkeyed `IOcppChargerCommand` registration; each protocol's command factory only receives the
+commands registered under its own key.

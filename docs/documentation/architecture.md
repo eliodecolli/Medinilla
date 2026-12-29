@@ -16,12 +16,55 @@ including between services, but must never reach an outside component.
 
 | Layer | Assemblies / folders | May see DB models? |
 | --- | --- | --- |
-| Service layer (owns data) | `Medinilla.Core.Ocpp201` (`DataAccess/`, `DataTypes/`, `v1/Services`, `Actions`, `Commands`, `Events`) | Yes |
+| Kernel | `Medinilla.Core` (`DataAccess/`, `Services/`, `Authorization/`, `Events/`, `Routing/`) | Yes |
+| Protocol modules | `Medinilla.Core.Ocpp201` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `v1/Services`) | Yes |
+| Persistence | `Medinilla.Persistence` (`Migrations/`, design-time factory) | Yes |
 | Outside components | `Medinilla.Gateway`, `Medinilla.Sequencing`, `Medinilla.Transport.Redis`, `Medinilla.Transport.InProcess`, `Medinilla.Transport.Webhooks`, `Medinilla.Adapters.Grpc`, hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`, `Medinilla.Webhooks.Service`, `Medinilla.Monolith`) | No |
 | Transport contracts | `Medinilla.Adapters.Grpc.Contracts` protos, `Medinilla.Transport.Redis` `Protos/comms` protos | n/a |
 
-Read models produced for outside components live in `Medinilla.Core.Ocpp201/Contracts/`. Transport
-adapters perform exactly one hop (`DTO → proto` or `proto → DTO`).
+Read models produced for outside components live in `Medinilla.Core/Services/` (`ChargerReadModel`,
+`ConnectorReadModel`). Transport adapters perform exactly one hop (`DTO → proto` or `proto → DTO`).
+
+## Kernel and modules
+
+`Medinilla.Core` is the protocol-free kernel. It owns the domain model and `MedinillaOcppDbContext`
+(`DataAccess/Relational/`), authorization, charger boot/status/heartbeat/id-token/tariff/command-audit/query
+services (`Services/`, `Authorization/`), application events and mappers (`Events/`), and the shared
+`OcppCallRouter` and protocol contracts (`Routing/`).
+
+`Medinilla.Core.Abstractions` holds the OCPP-J framing, transport and routing contracts, and webhook
+protos; it references no other project.
+
+Protocol modules match the project name pattern `Medinilla.Core.Ocpp*`. Each module owns its protocol's
+DTOs, actions, commands, entity models and module services, and registers a protocol profile.
+
+| Project | Owns | References |
+| --- | --- | --- |
+| `Medinilla.Core.Abstractions` | OCPP-J framing, transport and routing contracts, webhook protos | none |
+| `Medinilla.Core` | Domain model, `MedinillaOcppDbContext`, shared services, events, call router | Abstractions |
+| `Medinilla.Core.Ocpp201` | OCPP 2.0.1 DTOs, actions, commands, module models and services | Core, Abstractions |
+| `Medinilla.Persistence` | Migrations and design-time factory | Core and every module |
+| `Medinilla.Adapters.Grpc` | gRPC services and mappings | Core, every module, Adapters.Grpc.Contracts, Abstractions |
+
+Gateway, sequencing and transports reference `Medinilla.Core.Abstractions` only and never reference a
+protocol module. Protocol modules never reference one another. The architecture test in
+`src/Tests/Medinilla.Services.Tests/ArchitectureShould.cs` checks the `.csproj` project references for
+these rules and discovers modules by the `Medinilla.Core.Ocpp*` name pattern.
+
+Models are contributed to the single `MedinillaOcppDbContext` in the kernel through
+`IEntityModelContributor`, so one migration history in `Medinilla.Persistence` sees every table.
+
+### Keyed protocol registration
+
+`AddMedinillaCore(options)` registers the shared kernel services once, including `AddOcppJson()`. Each
+module registers its protocol through `AddOcppProtocol(profile)`; for OCPP 2.0.1, `AddOcpp201()` registers an
+`OcppProtocolProfile` for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`).
+
+The profile, `IOcppCallRouter`, `IOcppActionsFactory`, `IOcppChargerCommandFactory`, every `IOcppAction`
+and every `IOcppChargerCommand` are keyed services under the protocol name. No unkeyed registration of
+those types remains, so two protocols cannot collide on an action or command name. The profile carries the
+wire differences (`IOcppErrorVocabulary.FormatViolation`, `IOcppErrorVocabulary.OccurrenceConstraintViolation`,
+and `ReplyToUnknownMessageType`).
 
 ### Boundary inventory
 
@@ -32,9 +75,9 @@ adapters perform exactly one hop (`DTO → proto` or `proto → DTO`).
 | B3 | `Medinilla.Core.Service` (hosting `Medinilla.Adapters.Grpc`) | gRPC consumers | gRPC `OcppService` + `QueryService` | `Medinilla.Adapters.Grpc.Contracts` protos; query calls return `ChargerReadModel` / `ConnectorReadModel` | Good — no DB model |
 | B4 | `Medinilla.Core.Service` | `Medinilla.Webhooks.Service` | Redis stream (default `medinilla:{webhooks}:events`, key `Webhooks:EventsStream`) | `MedinillaHttpEvent` + event payload protos | Good — reference pattern |
 | B5 | `Medinilla.Gateway` / `Medinilla.Core.Service` | `Medinilla.Transport.Redis` state stores | Redis keys `medinilla.ocpp.route.{chargerId}`, `routing:out:{messageId}` | `ChargerRoute`, action strings | Good |
-| B6 | `Medinilla.Core.Ocpp201` app service | `Medinilla.Core.Ocpp201` app service (callee) | in-process | public `I*Service` interfaces | Good — in-layer call, DB models allowed |
-| B7 | `Medinilla.Core.Ocpp201` | `Medinilla.Core.Abstractions` | in-process | OCPP envelope types and `RpcResult` | Good — no DB model |
-| B8 | `Medinilla.Adapters.Grpc` (composed by `Medinilla.Core.Service`) | `Medinilla.Core.Ocpp201` | direct project reference | `MedinillaMapping` (`Mapping/query/ChargerMapping.cs`) consumes read models only | Good — no EF entity in the mapper |
+| B6 | Kernel or module app service | Kernel or module app service (callee) | in-process | public `I*Service` interfaces | Good — in-layer call, DB models allowed |
+| B7 | Protocol module | `Medinilla.Core.Abstractions` | in-process | OCPP envelope types and `RpcResult` | Good — no DB model |
+| B8 | `Medinilla.Adapters.Grpc` (composed by `Medinilla.Core.Service`) | `Medinilla.Core` and `Medinilla.Core.Ocpp201` | direct project reference | `MedinillaMapping` (`Mapping/query/ChargerMapping.cs`) consumes read models from `Medinilla.Core.Services` only | Good — no EF entity in the mapper |
 | B9 | `Medinilla.Webhooks.Service` | webhook subscriber | HTTP POST, `application/protobuf` | `MedinillaHttpEvent` protobuf bytes (sent verbatim) | Good |
 
 ## Processes
@@ -109,4 +152,4 @@ leaked entries. Charger-initiated traffic carries its fallback reply address on 
 | Charger-initiated | `IChargerRouteTable.GetAsync(chargerId)` returns the current `ChargerRoute`; only when the table has no entry, fall back to `QueuedMessageRequest.RoutingKey` (carried as `IngressFrame.RoutingKey`) plus `ConnectionIdentifier` to match the owning socket |
 | CSMS-initiated | `IChargerRouteTable.GetAsync(chargerId)` returns the current `ChargerRoute` (`RoutingKey`, `ConnectionId`) |
 
-A missing route on the submit path (`OcppCallRouter.SubmitCallAsync`) throws `ChargerNotConnectedException`. A submit that fails while adding the routing entry or sending the frame records `"Error contacting charging station"` and rethrows. An outbound call that times out or is cut off by a disconnect reaches Core as a synthetic CALLERROR with `"Timed out"` or `"Error contacting charging station"` and fails the audit row through the normal reply path. `OcppCallRouter.HandleDisconnectAsync` marks the charger offline only when the route is gone or still belongs to the disconnecting connection. Deliveries whose connection id does not match the live socket are dropped by `ConnectionRegistry.SendAsync`.
+A missing route on the submit path (`OcppCallRouter.SubmitCallAsync`) throws `ChargerNotConnectedException`. A submit that fails while adding the routing entry or sending the frame records `"Error contacting charging station"` and rethrows. An outbound call that times out or is cut off by a disconnect reaches Core as a synthetic CALLERROR with `"Timed out"` or `"Error contacting charging station"` and fails the audit row through the normal reply path. `OcppCallRouter.HandleDisconnectAsync` does nothing: disconnect leaves the stored registration status unchanged, and `connected` comes from the route table. Deliveries whose connection id does not match the live socket are dropped by `ConnectionRegistry.SendAsync`.

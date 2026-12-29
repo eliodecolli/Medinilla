@@ -48,7 +48,7 @@ sidebar_position: 11
 
 | Key | Read by | Missing |
 | --- | --- | --- |
-| `ConnectionStrings:MedinillaCore` | `HostComposition.Configure` → `Ocpp201Options.ConnectionString` | Passed as `null`; Npgsql fails when the context is used |
+| `ConnectionStrings:MedinillaCore` | `HostComposition.Configure` → `MedinillaCoreOptions.ConnectionString` | Passed as `null`; Npgsql fails when the context is used |
 | `RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.WorkQueue` | Falls back to the option default |
 | `Webhooks:EventsStream` | `HostComposition.Configure` → `RedisTransportOptions.Events.Stream` | Falls back to `medinilla:{webhooks}:events` |
 | `Webhooks:PayloadField` | `HostComposition.Configure` → `RedisTransportOptions.Events.PayloadField` | Falls back to `payload` |
@@ -56,17 +56,19 @@ sidebar_position: 11
 
 `appsettings.json` also holds Serilog settings, the `Webhooks:EventsStream` and `Webhooks:PayloadField` values, and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2). It has no `Ocpp:Sequencing` section: the core host has no sockets and does not register sequencing.
 
-`Ocpp201Options` (`src/Core/Medinilla.Core.Ocpp201/Ocpp201Options.cs`) is passed to `AddOcpp201`:
+`MedinillaCoreOptions` (`src/Core/Medinilla.Core/Configuration/MedinillaCoreOptions.cs`) is passed to `AddMedinillaCore`:
 
 ```csharp
-public sealed class Ocpp201Options
+public sealed class MedinillaCoreOptions
 {
     public string? ConnectionString { get; set; }
     public Action<DbContextOptionsBuilder>? ConfigureDbContext { get; set; }
 }
 ```
 
-`AddOcpp201` registers the `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Core.Ocpp201`), actions, commands, services, and the keyed `IOcppCallRouter` (`OcppCallRouter`) for `ocpp2.0.1`. `ICommandExecutionService` (the command audit service) is registered by `AddOcpp201()` as a scoped dependency. It depends on the transient `CommandExecutionUnitOfWork`, which uses `MedinillaOcppDbContext` and a `GenericRepository<CommandExecution>` (`IRepository<CommandExecution>`). The `CommandExecution` entity is mapped to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`. Without `AddOcpp201()` the audit pipeline will fail at runtime.
+`AddMedinillaCore` registers `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Persistence`), `AddOcppJson()`, authorization algorithms, kernel services (including the scoped `ICommandExecutionService`, backed directly by `MedinillaOcppDbContext`), event emitter/mappers and `AuthorizationAlgorithmFactory`. The kernel maps `CommandExecution` to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`.
+
+`AddOcpp201()` registers the OCPP 2.0.1 profile with `AddOcppProtocol`: the keyed `OcppProtocolProfile`, `IOcppCallRouter` (`OcppCallRouter`), `IOcppActionsFactory` (`OcppActionsFactory`) and `IOcppChargerCommandFactory` (`OcppChargerCommandsFactory`) for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`), plus the keyed 2.0.1 actions and commands, `Ocpp201EntityModelContributor` and module services. No unkeyed registration of the router, factories, actions, commands or profile remains. See [Architecture → Kernel and modules](./architecture.md#kernel-and-modules).
 
 ### Call sequencing options
 
@@ -149,7 +151,8 @@ services.AddOcppJSequencing();
 `src/Services/Medinilla.Core.Service/HostComposition.cs`
 
 ```csharp
-services.AddOcpp201(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+services.AddOcpp201();
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
@@ -167,14 +170,15 @@ services.AddRedisWorkQueueWorker();
 
 `src/Services/Medinilla.Webhooks.Service/HostComposition.cs` registers `AddWebhooks(...)`, `AddRedisTransport(...).ForEventConsumer()`, and `AddWebhookDeliveryWorker()`.
 
-`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddOcpp201(...)`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
+`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddMedinillaCore(...)`, `AddOcpp201()`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
 
 ## Extension methods
 
 | Component | Extensions |
 | --- | --- |
-| `Medinilla.Core.Abstractions` | `AddOcppJson()` (called by `AddOcpp201`) |
-| `Medinilla.Core.Ocpp201` | `AddOcpp201(Action<Ocpp201Options>?)` |
+| `Medinilla.Core.Abstractions` | `AddOcppJson()` (called by `AddMedinillaCore`) |
+| `Medinilla.Core` | `AddMedinillaCore(Action<MedinillaCoreOptions>?)`, `AddOcppProtocol(OcppProtocolProfile)` |
+| `Medinilla.Core.Ocpp201` | `AddOcpp201()` |
 | `Medinilla.Gateway` | `AddOcppWebSocketGateway(Action<GatewayOptions>?)`, `MapOcppWebSocketGateway(pattern)` |
 | `Medinilla.Sequencing` | `AddOcppJSequencing(Action<OcppJSequencingOptions>?)` |
 | `Medinilla.Transport.Redis` | `AddRedisTransport(Action<RedisTransportOptions>?)` → `.ForGateway()` / `.ForCore()` / `.ForEventPublisher()` / `.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
