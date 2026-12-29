@@ -44,11 +44,12 @@ services.AddRedisDeliveryWorker();
 | --- | --- |
 | `RedisChargerIngress` | `RoutingKey` in the `ChargerRoute` written to the route table, and `QueuedMessageRequest.RoutingKey` on `OcppFrame` and `ClientDisconnect` envelopes |
 | `RedisChargerCredentialSource` | `QueuedMessageRequest.RoutingKey` on credential request envelopes; see [Charger Authentication](./charger-authentication.md) |
-| `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync`; reads frame replies and credential replies |
+| `RedisChargerCredentialLoginReporter` | `QueuedMessageRequest.RoutingKey` on key login report envelopes; see [Charger Authentication](./charger-authentication.md) |
+| `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync`; reads frame deliveries and credential replies |
 | `RedisDeliveryWorker` | Logs `instance.RoutingKey` at startup and on read errors |
 
 ## Properties
 
 - Not configurable. Config would collide across replicas.
 - Not persisted. A restarted process gets a new ID and a new delivery channel. `GatewayRouteKeeper` refreshes tracked routes every `OcppSequencing.RouteRefreshInterval` (30 seconds); after the process stops, charger route entries written by it expire within `OcppSequencing.RouteTtl` (90 seconds) of their last refresh.
-- Not sent to chargers; it appears only in Redis transport metadata. The CSMS receives it in the `QueuedMessageRequest.RoutingKey` envelope field on inbound frames and credential requests. Outbound messages and replies to inbound CALLs use `ChargerRoute.RoutingKey` from the route table; a reply to an inbound CALL falls back to the envelope's `RoutingKey` only when the route table has no entry. Credential replies are published to the request's `RoutingKey`.
+- Not sent to chargers; it appears only in Redis transport metadata and logs. The CSMS receives it in the `QueuedMessageRequest.RoutingKey` envelope field on inbound frames, credential requests and key login reports. Outbound messages and replies to inbound CALLs use `ChargerRoute.RoutingKey` from the route table; a reply to an inbound CALL falls back to the envelope's `RoutingKey` only when the route table has no entry. Credential replies are published to the request's `RoutingKey`.

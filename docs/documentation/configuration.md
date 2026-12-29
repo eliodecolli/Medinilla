@@ -40,7 +40,7 @@ sidebar_position: 11
 | `Gateway:Protocols` | `["ocpp2.0.1", "ocpp1.6"]` | Accepted subprotocols in preference order. Configuring the list replaces the default list; the endpoint picks the first configured protocol the charger offered. Without a common subprotocol it accepts without a subprotocol header, closes the socket with `ProtocolError`, and creates no session. |
 | `Gateway:AllowAnonymous` | `false` | Uses `AllowAllChargerAuthenticator` instead of `BasicChargerAuthenticator`. Development only; the host refuses to start outside Development. |
 | `Gateway:AllowInsecureTransport` | `false` | Allows plain `ws://` without a trusted proxy reporting TLS. Development only; the host refuses to start outside Development. |
-| `Gateway:TrustedProxies` | `[]` | IP addresses or CIDR networks trusted for `X-Forwarded-For` and `X-Forwarded-Proto`. Empty ignores forwarded headers. An invalid entry fails at startup. |
+| `Gateway:TrustedProxies` | `[]` | IP addresses or CIDR networks trusted for `X-Forwarded-For` and `X-Forwarded-Proto`. Empty ignores forwarded headers. An entry that is neither an IP address nor a CIDR network fails at startup; blank entries are ignored. |
 
 The default `BasicChargerAuthenticator` requires HTTP Basic credentials for the URL identity. See
 [Charger Authentication](./charger-authentication.md).
@@ -81,13 +81,15 @@ public sealed class MedinillaCoreOptions
 }
 ```
 
-`AddMedinillaCore` registers `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Persistence`), `AddOcppJson()`, authorization algorithms, kernel services (including the scoped `ICommandExecutionService`, backed directly by `MedinillaOcppDbContext`), event emitter/mappers and `AuthorizationAlgorithmFactory`. The kernel maps `CommandExecution` to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`.
+When `ConfigureDbContext` is set, it replaces the default Npgsql configuration.
 
-`AddOcpp201()` registers the OCPP 2.0.1 profile with `AddOcppProtocol`: the keyed `OcppProtocolProfile`, `IOcppCallRouter` (`OcppCallRouter`), `IOcppActionsFactory` (`OcppActionsFactory`) and `IOcppChargerCommandFactory` (`OcppChargerCommandsFactory`) for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`), plus the keyed 2.0.1 actions and commands, `Ocpp201EntityModelContributor`, `ChargerOperations` as keyed `IChargerOperations` and module services. `AddOcpp16()` registers the same keyed profile, router and factories for `OcppProtocols.Ocpp16` (`"ocpp1.6"`), plus the 1.6 `BootNotification`, `Heartbeat`, `StatusNotification`, `DataTransfer`, `Authorize`, `StartTransaction`, `MeterValues` and `StopTransaction` actions. No unkeyed registration of the router, factories, actions, commands or profile remains. See [Architecture → Kernel and modules](./architecture.md#kernel-and-modules).
+`AddMedinillaCore` registers `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Persistence`), `AddOcppJson()`, authorization algorithms, kernel services (including `ChargerProvisioningService`, exposed as `IChargerProvisioningService` and `IChargerCredentialRotationService`, and the scoped `ICommandExecutionService`, backed directly by `MedinillaOcppDbContext`), event emitter/mappers and `AuthorizationAlgorithmFactory`. The kernel maps `CommandExecution` to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`.
+
+`AddOcpp201()` registers the OCPP 2.0.1 profile with `AddOcppProtocol`: the keyed `OcppProtocolProfile`, `IOcppCallRouter` (`OcppCallRouter`), `IOcppActionsFactory` (`OcppActionsFactory`) and `IOcppChargerCommandFactory` (`OcppChargerCommandsFactory`) for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`), plus the keyed 2.0.1 actions and commands, `Ocpp201EntityModelContributor`, `ChargerOperations` as keyed `IChargerOperations` and module services. `AddOcpp16()` registers the same keyed profile, router and factories for `OcppProtocols.Ocpp16` (`"ocpp1.6"`), plus `Ocpp16EntityModelContributor`, the keyed 1.6 actions (`BootNotification`, `Heartbeat`, `StatusNotification`, `DataTransfer`, `Authorize`, `StartTransaction`, `MeterValues`, `StopTransaction`), the keyed 1.6 commands (`RemoteStartTransaction`, `RemoteStopTransaction`, `Reset`, `GetConfiguration`, `ChangeConfiguration`, `UnlockConnector`, `ChangeAvailability`, `ClearCache`), `ChargerOperations` as keyed `IChargerOperations`, `ITransactionService` (`TransactionService`), `IOcpp16ConfigurationStore` (`Ocpp16ConfigurationStore`) and `IOcpp16ConfigurationOperations` (`Ocpp16ConfigurationOperations`). The 1.6 configuration operations and `ChangeConfiguration` command use the shared `IChargerCredentialRotationService` for `AuthorizationKey` rotation. No unkeyed registration of the router, factories, actions, commands, `IChargerOperations` or profile remains. See [Architecture → Kernel and modules](./architecture.md#kernel-and-modules).
 
 ### Call sequencing options
 
-`OcppJSequencingOptions` (`src/Core/Medinilla.Sequencing/OcppJSequencingOptions.cs`) is bound from `Ocpp:Sequencing` by `AddOcppJSequencing()` when an `IConfiguration` is available. It is used in the gateway hosts (`Medinilla.Core.WebApi` and `Medinilla.Monolith`).
+`OcppJSequencingOptions` (`src/Core/Medinilla.Sequencing/OcppJSequencingOptions.cs`) is bound from `Ocpp:Sequencing` by `AddOcppJSequencing()` when an `IConfiguration` is available; an optional `configure` delegate is applied after binding. It is used in the gateway hosts (`Medinilla.Core.WebApi` and `Medinilla.Monolith`).
 
 ```json
 {
@@ -104,10 +106,10 @@ public sealed class MedinillaCoreOptions
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `InboundQueueLimit` | 3 | Max queued inbound CALLs per socket, not counting the one in flight. When full, the socket's queue returns `CALLERROR` (`GenericError`, `"Inbound queue full."`) for the socket to write. |
-| `CallTimeout` | 90 seconds (`00:01:30`) | How long an inbound or outbound lane may stay busy before `Sweep` clears it. |
+| `CallTimeout` | 90 seconds (`00:01:30`) | Lifetime of a busy inbound or outbound lane. `Sweep` expires the lane at `CallTimeout` and advances to the next queued CALL. |
 | `SweepInterval` | 5 seconds (`00:00:05`) | How often each socket's sweep timer calls `Sweep`. |
 
-The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla.Core.Abstractions/Sequencing/SequencingTypes.cs`): `RoutingEntryTtl` (1 hour), `RouteTtl` (90 seconds) and `RouteRefreshInterval` (30 seconds).
+The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla.Core.Abstractions/Sequencing/SequencingTypes.cs`): `RoutingEntryTtl` (1 hour), `RouteTtl` (90 seconds) and `RouteRefreshInterval` (30 seconds). See [Sequencing](./sequencing.md) for lane behavior, timeout errors and disconnect handling.
 
 ## Webhooks host (`Medinilla.Webhooks.Service`)
 
@@ -120,10 +122,10 @@ The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla
 | `Webhooks:PayloadField` | `HostComposition.Configure` → `RedisTransportOptions.Events.PayloadField` | Stream field holding the payload (fallback `payload`) |
 | `Webhooks:ConsumerGroup` | `HostComposition.Configure` → `RedisTransportOptions.Events.ConsumerGroup` | Consumer group (fallback `medinilla.webhooks`) |
 | `Webhooks:ConsumerName` | `HostComposition.Configure` → `RedisTransportOptions.Events.ConsumerName` | Optional stable consumer name; unset generates one per process |
-| `Webhooks:ReadBatchSize`, `IdleReadDelayMilliseconds`, `ErrorBackoffSeconds`, `MaxConcurrency`, `HttpTimeoutSeconds` | `WebhookOptions` | Worker and HTTP client tuning |
+| `Webhooks:ReadBatchSize`, `IdleReadDelayMilliseconds`, `ErrorBackoffSeconds`, `MaxConcurrency`, `HttpTimeoutSeconds` | `WebhookOptions` | Worker and HTTP client tuning (defaults `10`, `500`, `5`, `8`, `10`) |
 | `Webhooks:Secrets`, `Webhooks:Subscriptions` | `WebhookOptions` | Signing secrets and delivery endpoints |
 
-`WebhookOptions` (`Medinilla.Transport.Webhooks/Configuration/WebhookOptions.cs`) binds `SectionName = "Webhooks"`. Signing secrets come from `WebhookOptions.Secrets` (bound from `Webhooks:Secrets:<ref>`, with case-insensitive keys); when a subscription's `SigningSecretRef` has no configured secret, it falls back to the `MEDINILLA_WEBHOOK_SECRET_<REF>` environment variable (non-alphanumeric characters in the reference become `_` and letters are uppercased). A missing secret for an enabled subscription fails startup.
+`WebhookOptions` (`Medinilla.Transport.Webhooks/Configuration/WebhookOptions.cs`) binds `SectionName = "Webhooks"`. Signing secrets come from `WebhookOptions.Secrets` (bound from `Webhooks:Secrets:<ref>`, with case-insensitive keys); when a subscription's `SigningSecretRef` has no configured secret, it falls back to the `MEDINILLA_WEBHOOK_SECRET_<REF>` environment variable (non-alphanumeric characters in the reference become `_` and letters are uppercased). A missing secret, missing or duplicate `Id`, or invalid absolute HTTP(S) `Url` for an enabled subscription fails startup; disabled entries are skipped.
 
 ## Monolith host (`Medinilla.Monolith`)
 
@@ -136,7 +138,7 @@ The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `Uri` | `localhost:6379` | Redis endpoint |
-| `WorkQueue` | `medinilla.core.request` | Work queue list consumed by the core (renamed from the old ingress name; list name unchanged) |
+| `WorkQueue` | `medinilla.core.request` | Work queue list consumed by the core |
 | `Events.Stream` | `medinilla:{webhooks}:events` | Event stream |
 | `Events.PayloadField` | `payload` | Stream entry payload field |
 | `Events.ConsumerGroup` | `medinilla.webhooks` | Event consumer group |
@@ -161,7 +163,7 @@ services.AddRedisDeliveryWorker();
 services.AddOcppJSequencing();
 ```
 
-`AddOcppJSequencing()` registers the transient `IOcppMessageQueue` (`OcppJMessageQueue`) used by `ChargerSocket` and binds `Ocpp:Sequencing`; a gateway host without it fails at startup because `ChargerSocket` cannot be resolved. `Program.cs` also calls `app.UseWebSockets()` and `app.MapOcppWebSocketGateway()`.
+`AddOcppJSequencing()` registers the transient `IOcppMessageQueue` (`OcppJMessageQueue`) used by `ChargerSocket`, registers `TimeProvider.System` when no `TimeProvider` is registered, and binds `Ocpp:Sequencing` when an `IConfiguration` is registered. A gateway host without it cannot resolve `ChargerSocket`: it fails at startup only if the container validates on build, otherwise the first connection that resolves the socket fails. `Program.cs` also calls `app.UseWebSockets()` and `app.MapOcppWebSocketGateway()`.
 
 ## DI — Core host
 
@@ -179,7 +181,7 @@ services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
     o.WorkQueue = configuration["RequestQueue"] ?? o.WorkQueue;
-    if (TimeSpan.TryParse(configuration["Redis:CredentialTtl"], out var credentialTtl))
+    if (TimeSpan.TryParse(configuration["Redis:CredentialTtl"], CultureInfo.InvariantCulture, out var credentialTtl))
     {
         o.CredentialTtl = credentialTtl;
     }
@@ -213,14 +215,17 @@ services.AddRedisWorkQueueWorker();
 | `Medinilla.Transport.Webhooks` | `AddWebhooks(Action<WebhookOptions>)`, `AddWebhookDeliveryWorker()` |
 | `Medinilla.Adapters.Grpc` | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
 
-Add-role methods register services and do not start background work themselves. `ForGateway()` registers the `GatewayRouteKeeper` hosted service (started by host startup), and each `ChargerSocket` runs its queue sweep timer. `AddOcppJSequencing()` registers only the transient `IOcppMessageQueue`. See [Components](./components.md).
+Registration methods do not start background work themselves; hosted services start with the host. `ForGateway()` registers `GatewayRouteKeeper` and `RedisCredentialDisconnectSubscriber` as hosted services, and each `ChargerSocket` runs its queue sweep timer. `AddOcppJSequencing()` registers the transient `IOcppMessageQueue`, registers `TimeProvider.System` when no `TimeProvider` is registered, binds `Ocpp:Sequencing` when an `IConfiguration` is registered, and registers no hosted service. See [Components](./components.md).
 
 ## Development settings
 
-The Web SDK hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service` and `Medinilla.Monolith`) load
-`appsettings.json` followed by `appsettings.{Environment}.json`; the webhooks worker loads the same
-pair with `Webhooks.Service/appsettings.Development.json`. Base `appsettings.json` files keep the
-strict defaults. Development-only switches live in `appsettings.Development.json`:
+The hosts built with `WebApplication.CreateBuilder` (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`
+and `Medinilla.Monolith`) load `appsettings.json` followed by `appsettings.{Environment}.json`. The
+webhooks worker (`Host.CreateApplicationBuilder`) loads `Medinilla.Webhooks.Service/appsettings.json`
+followed by its `appsettings.{Environment}.json`; its `appsettings.Development.json` only sets logging.
+Base
+`appsettings.json` files keep the strict defaults. Development-only switches live in
+`appsettings.Development.json`:
 
 | File | Settings |
 | --- | --- |

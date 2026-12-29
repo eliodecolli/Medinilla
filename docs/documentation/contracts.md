@@ -7,18 +7,18 @@ sidebar_position: 4
 # Contracts
 
 Project: `Medinilla.Transport.Redis` (protos in `Protos/comms/`)
-Proto package: `medinilla.core.SharedContracts.comms` (unchanged wire name)
+Proto package: `medinilla.core.SharedContracts.comms`
 C# namespace: `Medinilla.Transport.Redis.Comms`
 
 ## `comms/CommunicationMessage.proto`
 
 ```proto
 enum CommsMessageType {
-    OcppRequest      = 0;   // legacy
-    OcppResponse     = 1;   // legacy
+    OcppRequest      = 0;   // legacy, not dispatched
+    OcppResponse     = 1;   // legacy, not dispatched
     ClientDisconnect = 2;
     OcppFrame        = 3;   // CALL, CALLRESULT or CALLERROR
-    ClientConnect    = 4;   // unused; accepted from old gateways and ignored by Core
+    ClientConnect    = 4;   // unused, ignored after the protocol check
 }
 
 message Comms {
@@ -31,14 +31,27 @@ message Comms {
 }
 ```
 
-`Comms.Payload` is the raw OCPP-J array as UTF-8 bytes for `OcppFrame`; it has no proto schema.
+`Comms.Payload` is the raw OCPP-J array as UTF-8 bytes for `OcppFrame`; it has no proto
+schema. `ClientDisconnect` carries an empty payload. OCPP 2.0.1 and OCPP 1.6J frames both use
+`OcppFrame`.
+
 `Comms.ConnectionIdentifier` is the WebApi socket's Guid, always set on charger envelopes and
-delivery; WebApi drops a delivery whose value is not its own socket's. Field 5 is reserved.
-`Protocol` carries the negotiated subprotocol (`ocpp2.0.1` or `ocpp1.6`). `CoreMessageDispatcher`
-logs and drops an envelope whose protocol is empty or has no registered router; there is no default.
-`OcppRequest`, `OcppResponse` and `ClientDisconnect` keep their existing numbers and
-meaning. New code uses `OcppFrame`; `ClientConnect` is unused (the gateway no longer sends it and
-Core ignores it from old gateways), and the legacy values stay until the old hosts are retired.
+delivery. The gateway's `ConnectionRegistry` drops a delivery whose charger has no connection or
+whose connection id is not the charger's latest registered connection.
+
+`Comms.Protocol` carries the negotiated subprotocol (`ocpp2.0.1` or `ocpp1.6`).
+`RedisChargerIngress` sets it on work-queue envelopes; `ChargerTransport` leaves it empty on
+delivery envelopes. `CoreMessageDispatcher` handles credential request and login report envelopes
+before the protocol check; for a `Comms` payload it logs and drops an envelope whose protocol is
+empty or has no registered router. There is no default router.
+
+| Value | Name | Behaviour |
+| --- | --- | --- |
+| 0 | `OcppRequest` | Legacy type; `CoreMessageDispatcher` logs and drops it |
+| 1 | `OcppResponse` | Legacy type; `CoreMessageDispatcher` logs and drops it |
+| 2 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; dispatched to `IOcppCallRouter.HandleDisconnectAsync` |
+| 3 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
+| 4 | `ClientConnect` | Not published; `CoreMessageDispatcher` logs at debug and ignores it when the protocol resolves |
 
 ## `comms/QueuedMessage.proto`
 
@@ -47,81 +60,167 @@ message QueuedMessageRequest {
     string ClientIdentifier = 1;
     string RoutingKey       = 2;
     Comms  Payload          = 3;
+    ChargerCredentialRequest CredentialRequest = 4;
+    ChargerKeyLoginReport    KeyLoginReport    = 5;
 }
 
 message QueuedMessageResponse {
     string ClientIdentifier = 1;
     Comms  Payload          = 2;
+    ChargerCredentialReply CredentialReply = 3;
 }
 ```
 
+`QueuedMessageRequest` carries one of three kinds of work:
+
+- `Payload`: a `Comms` envelope with an OCPP frame or a disconnect.
+- `CredentialRequest`: a gateway lookup for a charger credential. `RedisCredentialRequestHandler`
+  looks it up through `IChargerCredentialSource`, writes the cache on `Found`, and publishes a
+  `QueuedMessageResponse` with `CredentialReply` on the request's `RoutingKey`.
+- `KeyLoginReport`: a pending-key login report. `CoreMessageDispatcher` calls
+  `IChargerCredentialRotationService.PromotePendingKeyAsync(ClientIdentifier, KeyVersion)` when that
+  service is registered; there is no reply.
+
+`CoreMessageDispatcher` checks `CredentialRequest` first, then `KeyLoginReport`, then `Payload`.
+`QueuedMessageResponse` carries either a `Payload` delivery or a `CredentialReply`.
+`RedisDeliveryReader` handles `CredentialReply` first and completes the pending request matched by
+`RequestId`; it sends nothing to a charger. Otherwise it requires `Payload` and forwards it to
+`IChargerConnections`.
+
 `QueuedMessageRequest.RoutingKey` is the publishing WebApi instance's delivery channel
-(`medinilla.ws.{instanceId}.response`).
+(`medinilla.ws.{instanceId}.response`). Credential replies are published directly to it. A
+`QueuedMessageResponse` has no routing key; the delivery list it is read from selects the gateway.
+
+## `comms/Credential.proto`
+
+```proto
+message ChargerCredentialRecord {
+    int32  Version           = 1;
+    bool   Revoked           = 2;
+    bytes  Salt              = 3;
+    bytes  Hash              = 4;
+    int32  Iterations        = 5;
+    int32  KeyVersion        = 6;
+    int32  PendingKeyVersion = 7;
+    bytes  PendingSalt       = 8;
+    bytes  PendingHash       = 9;
+    int32  PendingIterations = 10;
+}
+
+enum CredentialLookupStatus {
+    Found       = 0;
+    Unknown     = 1;
+    Unavailable = 2;
+}
+
+message ChargerCredentialRequest {
+    string RequestId = 1;
+    bool   Refresh   = 2;
+}
+
+message ChargerCredentialReply {
+    string                RequestId = 1;
+    CredentialLookupStatus Status   = 2;
+    ChargerCredentialRecord Record  = 3;
+}
+
+message ChargerCredentialDisconnect {
+    string ClientIdentifier = 1;
+    bool   Revoked          = 2;
+    int32  KeyVersion       = 3;
+}
+
+message ChargerKeyLoginReport {
+    int32 KeyVersion = 1;
+}
+```
+
+- `ChargerCredentialRecord` holds the current key's hash fields (`Salt`, `Hash`, `Iterations`) and
+  the optional pending rotation fields (`PendingKeyVersion`, `PendingSalt`, `PendingHash`,
+  `PendingIterations`). The pending fields are unset (`PendingKeyVersion = 0`, empty bytes) when no
+  rotation is pending. On decode, `KeyVersion` falls back to `Version` when 0. The same record is
+  stored in the Redis cache field `r`; see [Charger Authentication](./charger-authentication.md#credential-lookup-and-the-redis-cache).
+- `CredentialLookupStatus` is `Found` (0), `Unknown` (1) or `Unavailable` (2).
+- `ChargerCredentialRequest.RequestId` correlates the reply. The gateway sets `Refresh` to skip its
+  Redis cache and ask Core.
+- `ChargerCredentialReply.Record` is set only when `Status` is `Found` and a record exists. A
+  delivery reader matches the reply to the waiting request by `RequestId`.
+- `ChargerCredentialDisconnect` is published as raw protobuf on the Redis pub/sub channel
+  `medinilla.ocpp.credential.disconnect`. The gateway subscriber closes the charger's sockets with
+  `Credential revoked` when `Revoked` is true. Otherwise it closes sockets with no stored key version
+  or a stored key version lower than `KeyVersion` with `Credential changed`; `KeyVersion <= 0` closes
+  all of the charger's sockets. See [Charger Authentication](./charger-authentication.md#live-connections).
+- `ChargerKeyLoginReport` is carried in `QueuedMessageRequest.KeyLoginReport` and reports the key
+  version that logged in. It has no reply; see [Charger Authentication](./charger-authentication.md#key-rotation-ocpp-16).
 
 ## Envelope usage
 
 | Envelope | Queue | Written by | Read by |
 | --- | --- | --- | --- |
-| `QueuedMessageRequest` | `medinilla.core.request` (work queue) | `RedisChargerIngress` | `RedisCoreMessageSource` → `CoreMessageDispatcher` |
-| `QueuedMessageResponse` | `medinilla.ws.{instanceId}.response` | `ChargerTransport` | `RedisDeliveryReader` |
+| `QueuedMessageRequest` | `medinilla.core.request` (work queue, `RedisTransportOptions.WorkQueue`) | `RedisChargerIngress` (`Payload`), `RedisChargerCredentialSource` (`CredentialRequest`), `RedisChargerCredentialLoginReporter` (`KeyLoginReport`) | `RedisCoreMessageSource` → `CoreMessageDispatcher` |
+| `QueuedMessageResponse` | `medinilla.ws.{instanceId}.response` (`IInstanceIdentifier.RoutingKey`) | `ChargerTransport` (`Payload`), `RedisCredentialRequestHandler` (`CredentialReply`) | `RedisDeliveryReader` |
 
-The work queue was renamed from the old ingress name; the list name `medinilla.core.request` is
-unchanged. Outbound CSMS calls do not travel on the work queue: `SubmitCallAsync` sends them
-directly through `IChargerTransport` to the delivery list. Queued outbound calls are held per
-socket in gateway memory by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
+The work queue is one shared list. Each gateway instance has its own delivery list; see
+[Instance Identity](./instance-identity.md) and [Configuration](./configuration.md). Outbound CSMS
+calls do not travel on the work queue: `OcppCallRouter.SubmitCallAsync` sends them directly through
+`IChargerTransport` to the delivery list. Queued outbound calls are held per socket in gateway memory
+by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
 
 ## Sequencing flow
 
-- Per-socket sequencing lives at the gateway in `Medinilla.Sequencing`. `AddOcppJSequencing()`
-  registers a transient `IOcppMessageQueue` (`OcppJMessageQueue`), and each `ChargerSocket` owns one
-  queue during its lifetime: charger frames go through `FromCharger`, deliveries from Core through
-  `FromCore`, a timer calls `Sweep`, and `Close` runs before the disconnect is sent to Core. The
-  queue returns `OcppQueueActions` (`ToCore` frames to send through the ingress, `ToCharger` frames
-  to write to the socket); it performs no I/O. Each queue keeps one in-memory lane per direction:
-  one CALL in flight in each direction and FIFOs with hand-over in the same locked step, with no
-  distributed state. Extra inbound CALLs queue up to `InboundQueueLimit`; when full the queue
-  returns an OCPP `CALLERROR` (`GenericError`, `"Inbound queue full."`) in `ToCharger` for the
-  socket to write and drops the frame. Outbound CALLs from Core queue without a length limit.
-- The queue matches inbound CALLRESULT/CALLERROR replies to the in-flight outbound id and
-  outbound replies to the in-flight inbound id. Replies that do not match are logged and dropped.
-  A timed-out inbound lane hands over the next buffered inbound CALL to Core. A timed-out outbound
-  lane returns a synthetic `[4,id,"GenericError","Timed out",{}]` in `ToCore` and the next buffered
-  outbound CALL in `ToCharger`. `Close` returns `[4,id,"GenericError","Error contacting charging
-  station",{}]` in `ToCore` for the in-flight and queued outbound CALLs and drops the in-flight
-  and queued inbound CALLs.
-- Core handles traffic statelessly through the keyed `IOcppCallRouter` with three methods:
-  `HandleFrameAsync`, `HandleDisconnectAsync`, `SubmitCallAsync`. On a CALL frame the router
-  validates, executes the action and sends the reply using the route table, falling back to the
-  frame's routing key and connection id. Replies, including the synthetic CALLERRORs, never write
-  the route table. `HandleDisconnectAsync` does nothing: a disconnect does not change the charger's
-  registration, and `connected` comes from the route table.
-- `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent), refuses a
-  route whose protocol differs from the router profile (records the failure and throws
-  `OcppProtocolNotSupportedException`), opens the command audit row, adds the routing-table entry,
-  and sends the CALL through `IChargerTransport`. A failure records `"Error contacting charging station"`, removes the
-  routing entry and rethrows. The routing table maps `messageId → action` with a 1-hour TTL
+- At the gateway, each `ChargerSocket` owns one transient `IOcppMessageQueue` (`OcppJMessageQueue`,
+  registered by `AddOcppJSequencing()`). The queue keeps one CALL in flight per direction and one
+  FIFO per direction with hand-over in the same locked step, with no distributed state. It returns
+  `OcppQueueActions` (`ToCore` frames for the ingress, `ToCharger` frames for the socket) and does no
+  I/O. Extra inbound CALLs queue up to `InboundQueueLimit`; when full the queue returns an OCPP
+  `CALLERROR` (`GenericError`, `"Inbound queue full."`) in `ToCharger` and drops the frame. Outbound
+  CALLs from Core queue without a length limit. Unmatched replies are logged and dropped. An
+  outbound timeout and a disconnect produce synthetic `CALLERROR`s (`"Timed out"` and `"Error
+  contacting charging station"`). See [Sequencing](./sequencing.md).
+- Core handles traffic statelessly through the keyed `IOcppCallRouter`. It has four methods:
+  `HandleFrameAsync`, `HandleDisconnectAsync`, `EnsureReachableAsync` and `SubmitCallAsync`.
+  `HandleDisconnectAsync` does nothing: a disconnect does not change the charger's registration.
+  On a CALL frame `HandleFrameAsync` validates, executes the action and sends the reply using the
+  route table, falling back to the frame's routing key and connection id with the router's own
+  protocol only when the table has no entry. Replies, including synthetic CALLERRORs, never write the
+  route table. `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent),
+  refuses a route whose protocol differs from the router profile (records the failure and throws
+  `OcppProtocolNotSupportedException`), opens the command audit row, adds the routing-table entry and
+  sends the CALL through `IChargerTransport`. A failure records `"Error contacting charging station"`,
+  removes the routing entry and rethrows. `EnsureReachableAsync` performs the same route and protocol
+  check without sending. See [CSMS Service](./csms-service.md) and [Routing Table](./routing-table.md).
+- The routing table maps `messageId → action` with a 1-hour TTL
   (`OcppSequencing.RoutingEntryTtl`) and is cleaned on reply or failure.
 - The gateway owns the route key `medinilla.ocpp.route.{chargerId}`
-  (`routingKey|connectionId|protocol`, 90-second TTL, refreshed every 30 seconds) and Core only reads
-  it. Values that do not parse as three non-empty parts count as no route. Replies use the route
-  table's current route for the charger; only when the table has no entry do replies to inbound CALLs
-  fall back to the frame's routing key and connection id, with the router's own protocol.
+  (`routingKey|connectionId|protocol`, 90-second TTL `OcppSequencing.RouteTtl`, refreshed every 30
+  seconds `OcppSequencing.RouteRefreshInterval`) and Core only reads it. A value that does not split
+  at the last two `|` into three non-empty parts counts as no route.
 
 ## Field notes
 
-- `ClientIdentifier` appears on both the envelope and the inner `Comms`. The envelope copy is the routing key; consumers read that one.
-- `RoutingKey` exists only on `QueuedMessageRequest`. It tells the CSMS where the reply may go; the route table takes precedence and `RoutingKey` is only a fallback.
-- There is no correlation-id or lane field on the envelope. OCPP frames correlate by the OCPP message ID inside `Comms.Payload` and the connection id on `Comms`; the outbound routing table maps the message id to its command action.
+- `ClientIdentifier` appears on both the envelope and the inner `Comms`. Consumers read the envelope
+  copy; credential-only requests and replies have only that copy.
+- `RoutingKey` exists only on `QueuedMessageRequest`. Credential replies are published directly to
+  it. For OCPP replies the route table takes precedence and `RoutingKey` is only the fallback when
+  the table has no entry. A `KeyLoginReport` has no reply.
+- There is no correlation-id or lane field on the envelope. OCPP frames correlate by the OCPP message
+  ID inside `Comms.Payload` and the connection id on `Comms`; the outbound routing table maps the
+  message id to its command action. Credential requests and replies correlate by `RequestId`.
 
 ## Wire compatibility
 
-`QueuedMessageRequest` and `QueuedMessageResponse` are not interchangeable. Field 2 is a `string` in one and a `Comms` in the other; both are wire type 2 (length-delimited), so the wire gives no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for example invalid UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type matching the queue.
+`QueuedMessageRequest` and `QueuedMessageResponse` are not interchangeable. Field 2 is a `string` in
+one and a `Comms` in the other, and field 3 is a `Comms` in the request and a
+`ChargerCredentialReply` in the response. All are wire type 2 (length-delimited), so the wire gives
+no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for example invalid
+UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type
+matching the queue.
 
-`OcppFrame`, `ClientConnect` and the extra `Comms` fields are additive and safe for old readers,
-and the removed field 5 is reserved so old payloads still parse, but old workers only understand
-the legacy types. A cut-over needs a coordinated migration and reconnect that is not implemented
-here.
+`OcppFrame`, `ClientConnect`, `Protocol` and the credential fields are additive; proto3 readers
+ignore unknown fields. Field 5 of `Comms` is reserved. A reader that only understands the legacy
+message types does not dispatch `OcppFrame`, and no mixed-version conversion layer exists.
 
-The work queue is consumed with a destructive `BLPOP`, so a raw frame popped but not yet handled is
-unrecoverable. Delivery is at-most-once: delivery items are popped with `BLPOP` before the socket
-write and are not retried.
+The work queue and delivery lists are consumed with a destructive `BLPOP`. A work queue frame popped
+but not yet handled is unrecoverable. Delivery is at-most-once: delivery items are popped before the
+socket write and are not retried. See [Transport](./transport.md#redis-implementations) and
+[Redis Delivery](./redis-delivery.md).
