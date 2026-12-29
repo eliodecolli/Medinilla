@@ -75,15 +75,17 @@ public class GatewayEndpointShould
         Assert.Contains("401", ex.Message);
     }
 
-    [Fact]
-    public async Task ConnectWithTheRequestedSubprotocolAndChargerId()
+    [Theory]
+    [InlineData(OcppProtocols.Ocpp201)]
+    [InlineData(OcppProtocols.Ocpp16)]
+    public async Task ConnectWithTheRequestedSubprotocolAndChargerId(string protocol)
     {
         var ingress = new FakeChargerIngress();
         using var server = CreateServer(ingress);
 
         var wsClient = server.CreateWebSocketClient();
         wsClient.ConfigureRequest = request =>
-            request.Headers["Sec-WebSocket-Protocol"] = OcppProtocols.Ocpp201;
+            request.Headers["Sec-WebSocket-Protocol"] = protocol;
 
         using var ws = await wsClient.ConnectAsync(
             new Uri(server.BaseAddress, $"/ws/{TEST_CLIENT_ID}"), CancellationToken.None);
@@ -92,7 +94,7 @@ public class GatewayEndpointShould
 
         var session = Assert.Single(ingress.Connects);
         Assert.Equal(TEST_CLIENT_ID, session.ChargerId);
-        Assert.Equal(OcppProtocols.Ocpp201, session.Protocol);
+        Assert.Equal(protocol, session.Protocol);
 
         await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
     }
@@ -129,7 +131,7 @@ public class GatewayEndpointShould
 
         var wsClient = server.CreateWebSocketClient();
         wsClient.ConfigureRequest = request =>
-            request.Headers["Sec-WebSocket-Protocol"] = OcppProtocols.Ocpp16;
+            request.Headers["Sec-WebSocket-Protocol"] = "ocpp9.9";
 
         using var ws = await wsClient.ConnectAsync(
             new Uri(server.BaseAddress, $"/ws/{TEST_CLIENT_ID}"), CancellationToken.None);

@@ -28,6 +28,7 @@ public class CoreCompositionShould
         using var provider = services.BuildProvider();
 
         services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp201);
+        services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp16);
         services.AssertNoUnkeyed<IOcppCallRouter>();
         services.AssertSingle<IChargerTransport>();
         services.AssertSingle<IChargerRouteTable>();
@@ -55,6 +56,7 @@ public class CoreCompositionShould
         using var scope = provider.CreateScope();
 
         scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
+        scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp16);
         scope.ServiceProvider.GetRequiredService<IChargerTransport>();
         scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
         scope.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>();

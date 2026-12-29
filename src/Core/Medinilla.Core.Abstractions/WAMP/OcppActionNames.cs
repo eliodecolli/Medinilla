@@ -8,6 +8,8 @@ public static class OcppActionNames
     
     public const string Heartbeat = "Heartbeat";
 
+    public const string DataTransfer = "DataTransfer";
+
     public const string SecurityEventNotification = "SecurityEventNotification";
 
     public const string StatusNotification = "StatusNotification";

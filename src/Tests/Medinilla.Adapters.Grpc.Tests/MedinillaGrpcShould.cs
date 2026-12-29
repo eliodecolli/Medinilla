@@ -2,6 +2,8 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Adapters.Grpc.Services;
+using Medinilla.Core.Abstractions.Sequencing;
+using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Exceptions;
@@ -20,6 +22,7 @@ public class MedinillaGrpcShould : IDisposable
     private readonly Mock<IChargerCommandService> _commands = new(MockBehavior.Strict);
     private readonly Mock<IDisposable> _disposableCommands;
     private readonly Mock<ILogger<MedinillaGrpc>> _logger = new();
+    private readonly ThrowingCallRouter _router = new();
     private readonly ServiceProvider _provider;
     private readonly MedinillaGrpc _service;
 
@@ -29,6 +32,7 @@ public class MedinillaGrpcShould : IDisposable
         _disposableCommands.Setup(s => s.Dispose());
         var services = new ServiceCollection();
         services.AddScoped(_ => _commands.Object);
+        services.AddKeyedSingleton<IOcppCallRouter>(OcppProtocols.Ocpp201, _router);
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         _service = new MedinillaGrpc(_logger.Object, _provider);
     }
@@ -187,6 +191,48 @@ public class MedinillaGrpcShould : IDisposable
     }
 
     [Fact]
+    public async Task ReturnTheProtocolErrorMessageForStartStopResetVariablesAndBaseReport()
+    {
+        const string message = "Charger operations are not supported for OCPP protocol 'ocpp1.6'.";
+        var exception = new OcppProtocolNotSupportedException(OcppProtocols.Ocpp16, message);
+        _commands.Setup(c => c.StartAsync(It.IsAny<ChargerStartCommand>())).ThrowsAsync(exception);
+        _commands.Setup(c => c.StopAsync(It.IsAny<ChargerStopRequest>())).ThrowsAsync(exception);
+        _commands.Setup(c => c.ResetAsync(It.IsAny<ChargerResetRequest>())).ThrowsAsync(exception);
+        _router.Exception = exception;
+
+        var start = await _service.RequestStartTransaction(CreateRequest(), null!);
+        var stop = await _service.RequestStopTransaction(new RequestStopTransactionRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            TransactionId = "tx-stop",
+        }, null!);
+        var reset = await _service.Reset(new ResetRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            Type = ResetType.Immediate,
+        }, null!);
+        var set = await _service.SetVariables(new SetVariablesRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+        var get = await _service.GetVariables(new GetVariablesRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+        var report = await _service.GetBaseReport(new GetBaseReportRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+
+        AssertFailure(start, message);
+        Assert.Equal(message, stop.Error.Message);
+        Assert.Equal(message, reset.Error.Message);
+        Assert.Equal(message, set.Error.Message);
+        Assert.Equal(message, get.Error.Message);
+        Assert.Equal(message, report.Error.Message);
+    }
+
+    [Fact]
     public async Task MapTheStopRequest()
     {
         ChargerStopRequest? submitted = null;
@@ -303,4 +349,18 @@ public class MedinillaGrpcShould : IDisposable
         It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
 
     public void Dispose() => _provider.Dispose();
+
+    private sealed class ThrowingCallRouter : IOcppCallRouter
+    {
+        public Exception? Exception { get; set; }
+
+        public Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default) =>
+            Task.CompletedTask;
+
+        public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default) =>
+            Task.CompletedTask;
+
+        public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default) =>
+            Exception is null ? Task.CompletedTask : Task.FromException(Exception);
+    }
 }

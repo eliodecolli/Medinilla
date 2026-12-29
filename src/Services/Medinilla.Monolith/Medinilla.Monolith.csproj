@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Core\Medinilla.Core.Ocpp201\Medinilla.Core.Ocpp201.csproj" />
+    <ProjectReference Include="..\..\Core\Medinilla.Core.Ocpp16\Medinilla.Core.Ocpp16.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Gateway\Medinilla.Gateway.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Sequencing\Medinilla.Sequencing.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Transport.InProcess\Medinilla.Transport.InProcess.csproj" />

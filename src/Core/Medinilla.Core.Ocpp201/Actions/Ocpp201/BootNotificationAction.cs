@@ -39,7 +39,7 @@ public sealed class BootNotificationAction(
             _logger.LogError($"[{clientIdentifier}]: Error while processing BootNotification request: {ex}");
             return new RpcResult()
             {
-                Result = call.CreateResult(new BootNotificationResponse(60, RegistrationStatusEnum.Rejected, new StatusInfo()
+                Result = call.CreateResult(new BootNotificationResponse(ChargerBootDefaults.IntervalSeconds, RegistrationStatusEnum.Rejected, new StatusInfo()
                 {
                     ReasonCode = BootReasonCode.BootError.Code,
                     AdditionalInfo = BootReasonCode.BootError.Detail,
@@ -51,7 +51,7 @@ public sealed class BootNotificationAction(
 
         return new RpcResult()
         {
-            Result = call.CreateResult(new BootNotificationResponse(60, RegistrationStatusEnum.Accepted, new StatusInfo()
+            Result = call.CreateResult(new BootNotificationResponse(ChargerBootDefaults.IntervalSeconds, RegistrationStatusEnum.Accepted, new StatusInfo()
             {
                 ReasonCode = BootReasonCode.BootOk.Code,
                 AdditionalInfo = BootReasonCode.BootOk.Detail,

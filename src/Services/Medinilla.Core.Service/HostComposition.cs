@@ -1,5 +1,6 @@
 using Medinilla.Adapters.Grpc;
 using Medinilla.Core;
+using Medinilla.Core.Ocpp16;
 using Medinilla.Core.Ocpp201;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Core;
@@ -14,6 +15,7 @@ public static class HostComposition
     {
         services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
         services.AddOcpp201();
+        services.AddOcpp16();
         services.AddRedisTransport(o =>
         {
             o.Uri = configuration["Redis:Uri"] ?? o.Uri;

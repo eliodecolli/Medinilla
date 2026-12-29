@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Exceptions;
@@ -124,7 +125,7 @@ public class ChargerCommandServiceShould
         using var scope = provider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
 
-        var start = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(new ChargerStartCommand(
+        var start = await Assert.ThrowsAsync<OcppProtocolNotSupportedException>(() => service.StartAsync(new ChargerStartCommand(
             ClientIdentifier,
             EvseId: null,
             ConnectorId: null,
@@ -132,14 +133,34 @@ public class ChargerCommandServiceShould
             AuthorizationUserId,
             DurationSeconds: 3600,
             MessageId: "msg-1")));
-        var stop = await Assert.ThrowsAsync<InvalidOperationException>(
+        var stop = await Assert.ThrowsAsync<OcppProtocolNotSupportedException>(
             () => service.StopAsync(new ChargerStopRequest(ClientIdentifier, "tx-1", "msg-2")));
-        var reset = await Assert.ThrowsAsync<InvalidOperationException>(
+        var reset = await Assert.ThrowsAsync<OcppProtocolNotSupportedException>(
             () => service.ResetAsync(new ChargerResetRequest(ClientIdentifier, ChargerResetMode.Graceful, null, "msg-3")));
 
         Assert.Contains("ocpp-missing", start.Message);
         Assert.Contains("ocpp-missing", stop.Message);
         Assert.Contains("ocpp-missing", reset.Message);
+        Assert.Contains("not supported", start.Message);
+        Assert.Equal("ocpp-missing", start.Protocol);
+        tokens.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ReportOcpp16OperationsAsNotSupported()
+    {
+        var tokens = new Mock<IIdTokenService>(MockBehavior.Strict);
+        var routes = RoutesReturning(OcppProtocols.Ocpp16);
+        using var provider = BuildProvider(tokens.Object, routes.Object, []);
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+
+        var exception = await Assert.ThrowsAsync<OcppProtocolNotSupportedException>(
+            () => service.ResetAsync(new ChargerResetRequest(ClientIdentifier, ChargerResetMode.Graceful, null, "msg-1")));
+
+        Assert.Equal(OcppProtocols.Ocpp16, exception.Protocol);
+        Assert.Contains(OcppProtocols.Ocpp16, exception.Message);
+        Assert.Contains("not supported", exception.Message);
         tokens.VerifyNoOtherCalls();
     }
 

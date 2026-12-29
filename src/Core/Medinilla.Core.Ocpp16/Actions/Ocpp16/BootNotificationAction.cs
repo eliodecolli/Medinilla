@@ -1,0 +1,66 @@
+using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Ocpp16.DataTypes.Contracts;
+using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
+using Medinilla.Core.Routing;
+using Medinilla.Core.Services;
+using Microsoft.Extensions.Logging;
+
+namespace Medinilla.Core.Ocpp16.Actions.Ocpp16;
+
+public sealed class BootNotificationAction(
+    IChargingStationBootingService service,
+    ILogger<BootNotificationAction> logger,
+    TimeProvider timeProvider) : IOcppAction
+{
+    public string ActionName => OcppActionNames.BootNotification;
+
+    public async Task<RpcResult> Execute(OcppCallRequest call, string clientIdentifier)
+    {
+        var notification = call.As<BootNotificationRequest>();
+        logger.LogInformation(
+            "Received boot notification from {ClientIdentifier}. Vendor: {Vendor} Model: {Model}",
+            clientIdentifier,
+            notification.ChargePointVendor,
+            notification.ChargePointModel);
+
+        try
+        {
+            var boot = new ChargerBoot(
+                Reason: null,
+                notification.ChargePointVendor,
+                notification.ChargePointModel,
+                string.IsNullOrEmpty(notification.ChargePointSerialNumber)
+                    ? notification.ChargeBoxSerialNumber
+                    : notification.ChargePointSerialNumber,
+                notification.FirmwareVersion);
+            await service.ProcessBootup(clientIdentifier, boot);
+
+            return new RpcResult
+            {
+                Result = call.CreateResult(new BootNotificationResponse
+                {
+                    Status = RegistrationStatusEnum.Accepted,
+                    CurrentTime = timeProvider.GetUtcNow().UtcDateTime,
+                    Interval = ChargerBootDefaults.IntervalSeconds,
+                }),
+                Error = null,
+                ReturnToCS = true,
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "[{ClientIdentifier}]: Error while processing BootNotification request", clientIdentifier);
+            return new RpcResult
+            {
+                Result = call.CreateResult(new BootNotificationResponse
+                {
+                    Status = RegistrationStatusEnum.Rejected,
+                    CurrentTime = timeProvider.GetUtcNow().UtcDateTime,
+                    Interval = ChargerBootDefaults.IntervalSeconds,
+                }),
+                Error = null,
+                ReturnToCS = true,
+            };
+        }
+    }
+}

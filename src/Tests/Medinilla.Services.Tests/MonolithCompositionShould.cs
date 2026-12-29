@@ -37,6 +37,7 @@ public class MonolithCompositionShould
         services.AssertSingle<IChargerAuthenticator>();
         services.AssertSingle<IOcppMessageQueue>();
         services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp201);
+        services.AssertSingleKeyed<IOcppCallRouter>(OcppProtocols.Ocpp16);
         services.AssertNoUnkeyed<IOcppCallRouter>();
         services.AssertSingle<IChargerTransport>();
         services.AssertSingle<IChargerRouteTable>();
@@ -63,6 +64,7 @@ public class MonolithCompositionShould
         CompositionTestHelpers.AssertSequencingRegistered(provider);
         scope.ServiceProvider.GetRequiredService<IChargerAuthenticator>();
         scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
+        scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp16);
         scope.ServiceProvider.GetRequiredService<IChargerTransport>();
         scope.ServiceProvider.GetRequiredService<IChargerRouteTable>();
         scope.ServiceProvider.GetRequiredService<BaseOcppRoutingTable>();

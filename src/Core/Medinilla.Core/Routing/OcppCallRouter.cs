@@ -1,4 +1,5 @@
 using Medinilla.Core.Abstractions;
+using Medinilla.Core.Abstractions.Exceptions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Exceptions;
@@ -130,7 +131,7 @@ public class OcppCallRouter(
             await executionService.SetExecutionResult(
                 chargerId,
                 new ExecutionResult(request.MessageId, request.Action, true, message)).ConfigureAwait(false);
-            throw new InvalidOperationException(message);
+            throw new OcppProtocolNotSupportedException(route.Protocol, message);
         }
 
         await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
@@ -277,6 +278,20 @@ public class OcppCallRouter(
         try
         {
             return await ocppAction.Execute(ocppCall, clientIdentifier);
+        }
+        catch (InvalidOcppPayloadException ex)
+        {
+            _logger.LogError(ex, "Error while parsing OCPP payload for CALL {Action}: Client {Client}", ocppCall.Action, clientIdentifier);
+            return new RpcResult
+            {
+                Error = new OcppCallError(
+                    ocppCall.MessageId,
+                    profile.Errors.FormatViolation,
+                    "Invalid OCPP payload.",
+                    "{}"),
+                Result = null,
+                ReturnToCS = true,
+            };
         }
         catch (Exception ex)
         {

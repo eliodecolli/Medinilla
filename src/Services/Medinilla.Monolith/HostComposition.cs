@@ -1,5 +1,6 @@
 using Medinilla.Adapters.Grpc;
 using Medinilla.Core;
+using Medinilla.Core.Ocpp16;
 using Medinilla.Core.Ocpp201;
 using Medinilla.Gateway;
 using Medinilla.Sequencing;
@@ -17,6 +18,7 @@ public static class HostComposition
     {
         services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
         services.AddOcpp201();
+        services.AddOcpp16();
         services.AddOcppWebSocketGateway();
         services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
         services.AddGrpcAdapter();

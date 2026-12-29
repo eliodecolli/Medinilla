@@ -62,6 +62,18 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 Error = NotConnectedError(e, OcppActionNames.SetVariables)
             };
         }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.SetVariables, e.Message);
+            return new SetVariablesResponse()
+            {
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
+            };
+        }
         catch (Exception e)
         {
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.SetVariables, e.Message);
@@ -103,6 +115,18 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             return new GetVariablesResponse()
             {
                 Error = NotConnectedError(e, OcppActionNames.GetVariables)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.GetVariables, e.Message);
+            return new GetVariablesResponse()
+            {
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -148,6 +172,18 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 Error = NotConnectedError(e, OcppActionNames.GetBaseReport)
             };
         }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.GetBaseReport, e.Message);
+            return new GetBaseReportResponse()
+            {
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
+            };
+        }
         catch (Exception e)
         {
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.GetBaseReport, e.Message);
@@ -188,6 +224,18 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             return new ResetResponse()
             {
                 Error = NotConnectedError(e, OcppActionNames.Reset)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.Reset, e.Message);
+            return new ResetResponse()
+            {
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -272,6 +320,11 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 Error = NotConnectedError(e, OcppActionNames.RequestStartTransaction)
             };
         }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.RequestStartTransaction, e.Message);
+            return StartTransactionError(messageId, e.Message);
+        }
         catch (Exception e)
         {
             log.LogError(e, "{ci}: {an}: Failed to start transaction msgId={mi}",
@@ -306,6 +359,18 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             return new RequestStopTransactionResponse()
             {
                 Error = NotConnectedError(e, OcppActionNames.RequestStopTransaction)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.RequestStopTransaction, e.Message);
+            return new RequestStopTransactionResponse()
+            {
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)

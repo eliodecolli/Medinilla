@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions.Exceptions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.DataAccess.Relational;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System.Text;
+using System.Text.Json;
 using DbChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 
 namespace Medinilla.Core.Tests;
@@ -184,6 +186,54 @@ public class OcppCallRouterShould
             CLIENT_ID,
             Route,
             It.Is<byte[]>(b => Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.InternalError)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleFrameAsync_WhenActionThrowsInvalidPayload_UsesProfileFormatViolation()
+    {
+        var fakeAction = new FakeAction
+        {
+            ActionName = KNOWN_ACTION,
+            ThrowOnExecute = new InvalidOcppPayloadException(typeof(object)),
+        };
+        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(fakeAction);
+
+        var (sut, _) = CreateSut(CreateProfile(formatViolation: "FormationViolation"));
+        var frame = CreateFrame(BuildCall("msg-1", KNOWN_ACTION, "{}"));
+
+        await sut.HandleFrameAsync(frame);
+
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            Route,
+            It.Is<byte[]>(b =>
+                Encoding.UTF8.GetString(b).Contains("\"FormationViolation\"") &&
+                !Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.InternalError)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleFrameAsync_WhenActionThrowsJsonException_SendsInternalError()
+    {
+        var fakeAction = new FakeAction
+        {
+            ActionName = KNOWN_ACTION,
+            ThrowOnExecute = new JsonException("own data failed"),
+        };
+        _actionsFactoryMock.Setup(f => f.GetAction(KNOWN_ACTION)).Returns(fakeAction);
+
+        var (sut, _) = CreateSut();
+        var frame = CreateFrame(BuildCall("msg-1", KNOWN_ACTION, "{}"));
+
+        await sut.HandleFrameAsync(frame);
+
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            Route,
+            It.Is<byte[]>(b =>
+                Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.InternalError) &&
+                !Encoding.UTF8.GetString(b).Contains("FormatViolation")),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -580,9 +630,10 @@ public class OcppCallRouterShould
         var request = new OcppCallRequest("Reset-1", "Reset", "{}");
         var (sut, table) = CreateSut();
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+        var exception = await Assert.ThrowsAsync<OcppProtocolNotSupportedException>(
             () => sut.SubmitCallAsync(CLIENT_ID, request));
 
+        Assert.Equal("ocpp1.6", exception.Protocol);
         Assert.Contains("ocpp1.6", exception.Message);
         Assert.Contains(PROTOCOL, exception.Message);
         _executionServiceMock.Verify(

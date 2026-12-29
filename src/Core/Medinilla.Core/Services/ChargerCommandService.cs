@@ -41,7 +41,8 @@ public sealed class ChargerCommandService(
             ?? throw new ChargerNotConnectedException(clientIdentifier);
 
         return serviceProvider.GetKeyedService<IChargerOperations>(route.Protocol)
-            ?? throw new InvalidOperationException(
-                $"No charger operations are registered for OCPP protocol '{route.Protocol}'.");
+            ?? throw new OcppProtocolNotSupportedException(
+                route.Protocol,
+                $"Charger operations are not supported for OCPP protocol '{route.Protocol}'.");
     }
 }
