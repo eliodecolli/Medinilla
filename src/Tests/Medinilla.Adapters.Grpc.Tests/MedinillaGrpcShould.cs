@@ -1,16 +1,15 @@
 using Medinilla.Core.Abstractions;
 using Medinilla.Adapters.Grpc.Contracts.Service;
-using Medinilla.Core.Ocpp201.Interfaces;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Adapters.Grpc.Services;
-using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.Exceptions;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
-using OcppIdToken = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdToken;
 using OcppIdTokenType = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdTokenType;
 
 namespace Medinilla.Adapters.Grpc.Tests;
@@ -147,8 +146,7 @@ public class MedinillaGrpcShould : IDisposable
         Assert.False(response.Error.HasError);
         Assert.Equal(token.Token, response.Token.Token);
         Assert.Equal("Central", response.Token.Type);
-        Assert.Equal(token.AdditionalInfo!.AdditionalIdToken, response.Token.AdditionalInfo.AdditionalIdToken);
-        Assert.Equal(token.AdditionalInfo.Type, response.Token.AdditionalInfo.Type);
+        Assert.Null(response.Token.AdditionalInfo);
         Assert.True(Guid.TryParse(response.CorrelationId, out _));
         _tokens.Verify(s => s.GenerateCentralToken(
             ClientIdentifier, AuthorizationUserId, 3600, response.CorrelationId), Times.Once);
@@ -202,18 +200,12 @@ public class MedinillaGrpcShould : IDisposable
             .ThrowsAsync(exception);
     }
 
-    private OcppIdToken GivenGeneratedToken()
+    private IssuedToken GivenGeneratedToken()
     {
-        var token = new OcppIdToken
-        {
-            Token = "generated-central-token",
-            Type = OcppIdTokenType.Central,
-            AdditionalInfo = new Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.AdditionalTokenInfo
-            {
-                AdditionalIdToken = "additional-token",
-                Type = "custom-type",
-            },
-        };
+        var token = new IssuedToken(
+            "generated-central-token",
+            IdTokenType.Central,
+            new DateTime(2026, 1, 2, 15, 0, 0, DateTimeKind.Utc));
         _tokens.Setup(s => s.GenerateCentralToken(
                 ClientIdentifier, AuthorizationUserId, 3600, It.IsAny<string>()))
             .ReturnsAsync(token);

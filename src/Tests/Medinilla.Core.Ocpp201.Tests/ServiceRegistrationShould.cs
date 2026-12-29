@@ -1,8 +1,11 @@
+using Medinilla.Core;
 using Medinilla.Core.Ocpp201;
+using Medinilla.Core.Services;
 using Medinilla.Core.Ocpp201.Actions;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Ocpp201.Interfaces;
+using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
 using Medinilla.Core.Abstractions.WAMP;
@@ -19,8 +22,9 @@ public class ServiceRegistrationShould
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddScoped<IChargerEventPublisher, NoOpEventPublisher>();
-        services.AddOcpp201(o =>
+        services.AddMedinillaCore(o =>
             o.ConfigureDbContext = b => b.UseInMemoryDatabase(Guid.NewGuid().ToString()));
+        services.AddOcpp201();
 
         using var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true });
@@ -50,6 +54,36 @@ public class ServiceRegistrationShould
 
         Assert.Equal(ServiceLifetime.Scoped, router.Lifetime);
         Assert.Equal(typeof(OcppCallRouter), router.KeyedImplementationType);
+    }
+
+    [Fact]
+    public void KeepKernelAndModuleServiceRegistrationsSeparate()
+    {
+        var module = new ServiceCollection();
+        module.AddOcpp201();
+
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IAuthorizationService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IChargerService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(ICommandExecutionService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IHeartbeatService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IIdTokenService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IRouterServices));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IChargingStationBootingService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(IStatusNotificationService));
+        Assert.DoesNotContain(module, d => d.ServiceType == typeof(ITariffService));
+        Assert.Contains(module, d => d.ServiceType == typeof(ITransactionService));
+        Assert.Contains(module, d => d.ServiceType == typeof(IConsumptionService));
+        Assert.Contains(module, d => d.ServiceType == typeof(IChargerConfigService));
+        Assert.Contains(module, d => d.ServiceType == typeof(ISecurityEventNotificationService));
+
+        var core = new ServiceCollection();
+        core.AddMedinillaCore(o =>
+            o.ConfigureDbContext = b => b.UseInMemoryDatabase(Guid.NewGuid().ToString()));
+
+        Assert.DoesNotContain(core, d => d.ServiceType == typeof(ITransactionService));
+        Assert.DoesNotContain(core, d => d.ServiceType == typeof(IConsumptionService));
+        Assert.DoesNotContain(core, d => d.ServiceType == typeof(IChargerConfigService));
+        Assert.DoesNotContain(core, d => d.ServiceType == typeof(ISecurityEventNotificationService));
     }
 
     private sealed class NoOpEventPublisher : IChargerEventPublisher

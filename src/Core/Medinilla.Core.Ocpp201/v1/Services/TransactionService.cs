@@ -1,9 +1,10 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Medinilla.Core.Ocpp201.Events;
+using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.Events;
-using Medinilla.Core.Ocpp201.Logic.Authorization;
+using Medinilla.Core.Authorization;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
@@ -231,13 +232,13 @@ public class TransactionService(
         {
             var authContext = AuthUtils.GenerateAuthContext(chargingStation, request.Evse?.Id, token);
             var authResult = await authFactory.RunAuthorization(authContext);
-            @event.AuthorizationStatus = authResult;
+            @event.AuthorizationStatus = authResult.ToString();
             result.IdTokenInfo = new IdTokenInfo
             {
-                Status = authResult,
+                Status = authResult.ToString(),
             };
 
-            if (authResult != AuthorizeStatus.Accepted)
+            if (authResult != TokenAuthorizationStatus.Accepted)
             {
                 logger.LogError(
                     "{ci}: Transaction Event: Authorization failed for tx={tx} status={authResult}",

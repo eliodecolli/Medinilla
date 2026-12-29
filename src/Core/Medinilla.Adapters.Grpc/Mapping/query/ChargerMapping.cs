@@ -1,5 +1,5 @@
 using Google.Protobuf.WellKnownTypes;
-using Medinilla.Core.Ocpp201.Contracts;
+using Medinilla.Core.Services;
 using Medinilla.Adapters.Grpc.Contracts.Query;
 
 namespace Medinilla.Adapters.Grpc.Mapping;

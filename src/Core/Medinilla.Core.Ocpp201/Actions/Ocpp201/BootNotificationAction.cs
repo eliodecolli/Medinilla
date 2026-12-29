@@ -1,7 +1,7 @@
-using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.Logging;
 
@@ -25,7 +25,13 @@ public sealed class BootNotificationAction(
 
         try
         {
-            await service.ProcessBootup(clientIdentifier, notification);
+            var boot = new ChargerBoot(
+                Enum.GetName(notification.Reason) ?? "UnkownReason",
+                notification.ChargingStation.VendorName,
+                notification.ChargingStation.Model,
+                notification.ChargingStation.SerialNumber,
+                notification.ChargingStation.FirmwareVersion);
+            await service.ProcessBootup(clientIdentifier, boot);
         }
         catch (Exception ex)
         {

@@ -1,9 +1,11 @@
-﻿using Grpc.Core;
+using Grpc.Core;
 using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Service;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.Exceptions;
+using Medinilla.Core.Services;
+using OcppIdToken = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdToken;
+using OcppIdTokenType = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdTokenType;
 using Medinilla.Adapters.Grpc.Mapping;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
@@ -240,11 +242,16 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             var router = scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
 
             var payload = MedinillaMapping.MapRequestStartTransaction(request);
-            payload.IdToken = await tokenService.GenerateCentralToken(
+            var issuedToken = await tokenService.GenerateCentralToken(
                 request.ClientIdentifier,
                 authUserId,
                 request.DurationSeconds,
                 messageId);
+            payload.IdToken = new OcppIdToken
+            {
+                Token = issuedToken.Token,
+                Type = Enum.Parse<OcppIdTokenType>(issuedToken.Type.ToString()),
+            };
 
             var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.RequestStartTransaction, OcppPayloadSerializer.SerializePayload(payload));
             await SubmitAsync(request.ClientIdentifier, ocppRequest, router);

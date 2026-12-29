@@ -1,9 +1,8 @@
 using Medinilla.Core.Ocpp201.Actions.Ocpp201;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
-using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,7 +26,9 @@ public class BootNotificationActionShould
     [Fact]
     public async Task ReturnAcceptedWhenTheServiceProcessesTheBoot()
     {
-        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<BootNotificationRequest>()))
+        ChargerBoot? captured = null;
+        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))
+            .Callback<string, ChargerBoot>((_, boot) => captured = boot)
             .ReturnsAsync(BootupResult.Ok);
 
         var result = await CreateAction().Execute(CreateCall(), "station-1");
@@ -38,12 +39,18 @@ public class BootNotificationActionShould
         Assert.Equal(RegistrationStatusEnum.Accepted, response.Status);
         Assert.Equal(BootReasonCode.BootOk.Code, response.StatusInfo.ReasonCode);
         Assert.Contains("\"currentTime\":\"2026-01-02T15:00:00Z\"", result.Result.Payload);
+        Assert.NotNull(captured);
+        Assert.Equal("PowerUp", captured.Reason);
+        Assert.Equal("Vendor", captured.Vendor);
+        Assert.Equal("Model", captured.Model);
+        Assert.Equal("serial-1", captured.SerialNumber);
+        Assert.Null(captured.FirmwareVersion);
     }
 
     [Fact]
     public async Task ReturnRejectedWhenTheServiceFailsToProcessTheBoot()
     {
-        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<BootNotificationRequest>()))
+        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))
             .ThrowsAsync(new InvalidOperationException("boot failed"));
 
         var result = await CreateAction().Execute(CreateCall(), "station-1");

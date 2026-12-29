@@ -1,6 +1,6 @@
-using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.Logging;
 
@@ -18,7 +18,12 @@ public sealed class StatusNotificationAction(
 
         try
         {
-            await service.ProcessNotification(clientIdentifier, request);
+            var report = new ConnectorStatusReport(
+                request.EvseId,
+                request.ConnectorId,
+                request.ConnectorStatus.ToString(),
+                request.Timestamp);
+            await service.ProcessNotification(clientIdentifier, report);
 
             return new RpcResult()
             {

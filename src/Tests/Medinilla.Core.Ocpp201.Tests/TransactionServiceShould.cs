@@ -1,10 +1,9 @@
 using System.Globalization;
-using Medinilla.Core.Ocpp201.Events;
-using Medinilla.Core.Ocpp201.Interfaces;
+using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.Events;
-using Medinilla.Core.Ocpp201.Logic.Authorization;
-using Medinilla.Core.Ocpp201.Logic.Authorization.Algorithms;
+using Medinilla.Core.Authorization;
 using Medinilla.Core.Ocpp201.v1.Services;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational;
@@ -47,7 +46,7 @@ public class TransactionServiceShould : IDisposable
         _authorization.SetupGet(a => a.Algorithm).Returns(AuthorizationAlgorithm.Default);
         _authorization.SetupGet(a => a.Priority).Returns(0);
         _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>()))
-            .ReturnsAsync(AuthorizeStatus.Accepted);
+            .ReturnsAsync(TokenAuthorizationStatus.Accepted);
         _service = CreateService(_authorization.Object);
     }
 
@@ -441,7 +440,7 @@ public class TransactionServiceShould : IDisposable
             .ReturnsAsync(8m);
         _tokenService.Setup(s => s.ReleaseCentralToken(token)).Returns(Task.CompletedTask);
         await _service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Started, 0, token));
-        _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>())).ReturnsAsync(status);
+        _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>())).ReturnsAsync(Enum.Parse<TokenAuthorizationStatus>(status));
 
         var ingestion = await _service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Ended, 1, token));
 
@@ -485,7 +484,7 @@ public class TransactionServiceShould : IDisposable
     {
         var station = await AddStation();
         var token = AddToken(station);
-        _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>())).ReturnsAsync(status);
+        _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>())).ReturnsAsync(Enum.Parse<TokenAuthorizationStatus>(status));
         var request = CreateRequest(token: token);
         request.MeterValue = [CreateMeter(EventTimestamp, new SampledValue { Value = 10m })];
 

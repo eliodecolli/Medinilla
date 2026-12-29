@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using Medinilla.Core.Ocpp201.Events;
+using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.DataAccess.Exceptions;

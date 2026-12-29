@@ -1,8 +1,8 @@
 using Medinilla.Core.Ocpp201.Actions.Ocpp201;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,7 +17,9 @@ public class StatusNotificationActionShould
     [Fact]
     public async Task DelegateTheNotificationAndReturnAnAcknowledgement()
     {
-        _service.Setup(s => s.ProcessNotification("station-1", It.IsAny<StatusNotificationRequest>()))
+        ConnectorStatusReport? captured = null;
+        _service.Setup(s => s.ProcessNotification("station-1", It.IsAny<ConnectorStatusReport>()))
+            .Callback<string, ConnectorStatusReport>((_, report) => captured = report)
             .Returns(Task.CompletedTask);
 
         var result = await CreateAction().Execute(CreateCall(), "station-1");
@@ -27,15 +29,20 @@ public class StatusNotificationActionShould
         Assert.NotNull(result.Result);
         var response = result.Result.As<StatusNotificationResponse>();
         Assert.NotNull(response);
+        Assert.NotNull(captured);
+        Assert.Equal(2, captured.EvseId);
+        Assert.Equal(1, captured.ConnectorId);
+        Assert.Equal("Available", captured.Status);
+        Assert.Equal(new DateTime(2026, 11, 14, 10, 30, 0, DateTimeKind.Utc), captured.Timestamp);
         _service.Verify(
-            s => s.ProcessNotification("station-1", It.IsAny<StatusNotificationRequest>()),
+            s => s.ProcessNotification("station-1", It.IsAny<ConnectorStatusReport>()),
             Times.Once);
     }
 
     [Fact]
     public async Task ReturnTheExistingErrorWhenTheChargingStationIsMissing()
     {
-        _service.Setup(s => s.ProcessNotification("station-1", It.IsAny<StatusNotificationRequest>()))
+        _service.Setup(s => s.ProcessNotification("station-1", It.IsAny<ConnectorStatusReport>()))
             .ThrowsAsync(new AggregateRootNotFoundException("missing"));
 
         var result = await CreateAction().Execute(CreateCall(), "station-1");
