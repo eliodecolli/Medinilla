@@ -241,3 +241,9 @@ Behavior notes:
   `HttpTimeoutSeconds` timeout is a failed attempt.
 - When no enabled subscription matches an event, the stream entry is acknowledged without
   an HTTP request.
+
+## Logging
+
+The service uses the shared `Medinilla.Logging` Serilog setup. Its `appsettings.json` overrides the default level to `Information` and adds a daily `logs/webhooks-<date>.log` file sink, keeping 14 files; the console sink and level overrides such as `Microsoft.Hosting.Lifetime` (`Information`) and `System.Net.Http.HttpClient` (`Warning`) come from the shared `logging.json` defaults. In the container the working directory is `/app`, so the file is `/app/logs/webhooks-<date>.log`; it is not on a volume and is lost when the container is recreated.
+
+Logs also go to the Loki sink from the shared defaults, with the labels `app=Medinilla.Webhooks.Service` and `env=<lower-case hosting environment>`. Override its address with `Serilog:WriteTo:Loki:Args:uri`.

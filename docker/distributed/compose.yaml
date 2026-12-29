@@ -50,6 +50,7 @@ services:
     environment:
       ConnectionStrings__MedinillaCore: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
       Redis__Uri: redis:6379
+      Serilog__WriteTo__Loki__Args__uri: ${LOKI_URI:-http://loki:3100}
     ports:
       - "${GRPC_PORT:-5005}:5005"
     # Redis healthcheck ordering makes a fail-fast-on-connect client safe.
@@ -71,6 +72,7 @@ services:
       Gateway__AllowInsecureTransport: "true"
       Gateway__AllowAnonymous: "false"
       Redis__Uri: redis:6379
+      Serilog__WriteTo__Loki__Args__uri: ${LOKI_URI:-http://loki:3100}
     ports:
       - "${GATEWAY_PORT:-5033}:5033"
     depends_on:
@@ -87,6 +89,7 @@ services:
       Webhooks__RedisUri: redis:6379
       Webhooks__Subscriptions__0__Url: ${WEBHOOK_URL:-http://host.docker.internal:9977/api/v1/webhooks/medinilla}
       Webhooks__Secrets__LocalConnectorSigning: ${WEBHOOK_SECRET:-dev-secret}
+      Serilog__WriteTo__Loki__Args__uri: ${LOKI_URI:-http://loki:3100}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -94,6 +97,32 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  loki:
+    image: mirror.gcr.io/grafana/loki:3.5.8
+    profiles: [observability]
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3101}:3100"
+    volumes:
+      - ../observability/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - medinilla-lokidata:/loki
+    restart: unless-stopped
+
+  grafana:
+    image: mirror.gcr.io/grafana/grafana:12.0.0
+    profiles: [observability]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
 volumes:
   medinilla-pgdata:
   medinilla-redisdata:
+  medinilla-lokidata:

@@ -54,3 +54,16 @@ In case of regular initiatives:
 
 ### Plans for very long initiatives
 Sometimes the user might want to action huge initiatives, like adding a new OCPP version, implementing OCPI, etc. In such cases before you start researching we need to split the work into manageable milestones. Each milestone (think of it as a User Story of sorts), will be a brief description on what needs to be built. You will still need to run the first research step above, but before you move on to an implementation plan (step 2), you need to agree on milestones and save them in `docs/plans/<initiative/plan-name>/milestones/`.
+
+## Refinement workflow
+The loop that improves our prompts and process from subagent mistakes. It applies to every subagent run, inside a plan or not.
+
+1. When a subagent finishes, review its transcript and diff against your intent (skill: `orchestrator-feedback`).
+2. If something missed the intent because of the prompt or the way we organize work, log it with `.agents/refinement/logs/log-append.py`.
+3. Search earlier entries with `.agents/refinement/logs/feedback-search.py`. When a failure has happened more than twice, raise a refinement request in `.agents/refinement/requests/<TOPIC_NAME>.md` with the issue and a proposed solution, unless an open one already covers it.
+4. If a failure comes back after its request was actioned, mark that request `failed` and raise a new one.
+5. After implementing a request, mark it complete. Do not implement one unless the user asks.
+
+When a task or milestone is completed and reviewed, update the plan docs (skill: `orchestrator-signoff`).
+
+Do not report a plan as done until steps 1 to 3 and the sign-off have run.

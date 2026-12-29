@@ -43,6 +43,7 @@ services:
       ConnectionStrings__MedinillaCore: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
       Webhooks__Subscriptions__0__Url: ${WEBHOOK_URL:-http://host.docker.internal:9977/api/v1/webhooks/medinilla}
       Webhooks__Secrets__LocalConnectorSigning: ${WEBHOOK_SECRET:-dev-secret}
+      Serilog__WriteTo__Loki__Args__uri: ${LOKI_URI:-http://loki:3100}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -53,5 +54,31 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  loki:
+    image: mirror.gcr.io/grafana/loki:3.5.8
+    profiles: [observability]
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3101}:3100"
+    volumes:
+      - ../observability/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - medinilla-lokidata:/loki
+    restart: unless-stopped
+
+  grafana:
+    image: mirror.gcr.io/grafana/grafana:12.0.0
+    profiles: [observability]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
 volumes:
   medinilla-pgdata:
+  medinilla-lokidata:

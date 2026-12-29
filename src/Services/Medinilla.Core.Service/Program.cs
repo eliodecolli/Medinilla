@@ -1,8 +1,8 @@
 ﻿using Medinilla.Adapters.Grpc;
+using Medinilla.Logging;
 using Medinilla.Services.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
-using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -15,7 +15,10 @@ var config = cfgBuilder.Build();
 // Insert first so appsettings, environment variables and command line override embedded defaults.
 builder.Configuration.Sources.Insert(0, new ChainedConfigurationSource { Configuration = config });
 
-builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
+builder.Services.AddMedinillaLogging(
+    builder.Configuration,
+    builder.Environment,
+    "Medinilla.Core.Service");
 
 HostComposition.Configure(builder.Services, builder.Configuration, builder.Environment);
 

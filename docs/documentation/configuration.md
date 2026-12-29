@@ -68,7 +68,7 @@ The default `BasicChargerAuthenticator` requires HTTP Basic credentials for the 
 | `Redis:CredentialTtl` | `HostComposition.Configure` → `RedisTransportOptions.CredentialTtl` | Falls back to the option default (`00:10:00`); ignored when unparseable |
 | `Provisioning:AutoRegisterAccountName` | `HostComposition.Configure` → `MedinillaCoreOptions.AutoRegisterAccountName` | `null` (auto-registration off). Development only; the host refuses to start outside Development |
 
-`appsettings.json` also holds Serilog settings, the `Webhooks:EventsStream` and `Webhooks:PayloadField` values, and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2). It has no `Ocpp:Sequencing` section: the core host has no sockets and does not register sequencing. `appsettings.Development.json` enables `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` for local runs.
+`appsettings.json` holds the `Webhooks:EventsStream` and `Webhooks:PayloadField` values and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2). It has no `Serilog` section: logging uses the shared defaults. It has no `Ocpp:Sequencing` section: the core host has no sockets and does not register sequencing. `appsettings.Development.json` enables `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` for local runs.
 
 `MedinillaCoreOptions` (`src/Core/Medinilla.Core/Configuration/MedinillaCoreOptions.cs`) is passed to `AddMedinillaCore`:
 
@@ -127,13 +127,65 @@ The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla
 
 `WebhookOptions` (`Medinilla.Transport.Webhooks/Configuration/WebhookOptions.cs`) binds `SectionName = "Webhooks"`. Signing secrets come from `WebhookOptions.Secrets` (bound from `Webhooks:Secrets:<ref>`, with case-insensitive keys); when a subscription's `SigningSecretRef` has no configured secret, it falls back to the `MEDINILLA_WEBHOOK_SECRET_<REF>` environment variable (non-alphanumeric characters in the reference become `_` and letters are uppercased). A missing secret, missing or duplicate `Id`, or invalid absolute HTTP(S) `Url` for an enabled subscription fails startup; disabled entries are skipped.
 
-The worker uses the default console logger. `appsettings.json` limits `System.Net.Http.HttpClient` logs to `Warning` and above.
+The worker uses the shared `Medinilla.Logging` Serilog setup. Its `appsettings.json` overrides the default level to `Information` and adds a daily `logs/webhooks-<date>.log` file sink (14 kept) alongside the inherited console sink, relative to the working directory (in the Docker image `/app/logs`); shared level overrides, including `System.Net.Http.HttpClient` at `Warning`, apply. See [Logging](#logging).
 
 ## Monolith host (`Medinilla.Monolith`)
 
-`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, the `Webhooks` section and the `Serilog` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2). The monolith binds the same `Gateway` section as the gateway host (`Gateway:Protocols`, `Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport`, `Gateway:TrustedProxies`) and reads `Provisioning:AutoRegisterAccountName`; its `appsettings.Development.json` turns on development anonymous access, insecure transport and auto-registration for `MedinillaTest-Core`.
+`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, the `Webhooks` section and the `Serilog` section (sink overrides and additions only; levels come from the shared defaults). No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2). The monolith binds the same `Gateway` section as the gateway host (`Gateway:Protocols`, `Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport`, `Gateway:TrustedProxies`) and reads `Provisioning:AutoRegisterAccountName`; its `appsettings.Development.json` turns on development anonymous access, insecure transport and auto-registration for `MedinillaTest-Core`.
 
-`Serilog` sends logs whose `SourceContext` starts with `Medinilla.Transport.Webhooks` only to `logs/webhooks-<date>.log`, relative to the working directory: one file per day, 14 kept, `Information` and above. All other logs go to the console. A failed webhook delivery logs one `Warning` line with the status or error message and no stack trace. `System.Net.Http.HttpClient` is limited to `Warning` and above. In the monolith Docker image the working directory is `/app`, so these files are under `/app/logs` inside the container and do not appear in `docker logs`.
+The monolith's `Serilog` section overrides the default `Console` sink so logs whose `SourceContext` starts with `Medinilla.Transport.Webhooks` are excluded, and adds a `Webhooks` sink that sends them to `logs/webhooks-<date>.log` instead, relative to the working directory: one file per day, 14 kept, `Information` and above. All other logs go to the console. A failed webhook delivery logs one `Warning` line with the status or error message and no stack trace. In the monolith Docker image the working directory is `/app`, so these files are under `/app/logs` inside the container and do not appear in `docker logs`.
+
+## Logging
+
+All hosts register the shared `Medinilla.Logging` setup in `Program.cs` with
+`AddMedinillaLogging(configuration, environment, appName)`. `WithLoggingDefaults`
+layers the embedded `logging.json` resource under the host configuration, so host
+`appsettings.json` and environment variables override it key by key. It provides `Console`
+and `Loki` sinks, `Enrich: [ "FromLogContext" ]`, and these levels:
+
+- Default `Debug`
+- `Microsoft`, `Microsoft.AspNetCore`, `Microsoft.EntityFrameworkCore` and `System.Net.Http.HttpClient` at `Warning`
+- `Microsoft.EntityFrameworkCore.Database.Command` at `Error`
+- `Microsoft.Hosting.Lifetime` at `Information`
+
+The defaults live in
+`src/Core/Medinilla.Logging/logging.json`, which is embedded in the binaries: editing it requires
+a rebuild and redeploy.
+
+A host extends or overrides the defaults in its own `appsettings.json` or environment variables.
+Sinks are keyed by name, not listed (`Serilog:WriteTo:Console`, `:Loki`, `:File`, `:Webhooks`), so a host
+can override a sink or add another without depending on its position; a sink cannot be removed.
+JSON arrays merge by position, so a later element overrides the default at the same index. For
+example, this adds a `File` sink while keeping the default `Console` and `Loki` sinks and changes only the
+default level:
+
+```json
+{
+  "Serilog": {
+    "MinimumLevel": { "Default": "Information" },
+    "WriteTo": {
+      "File": { "Name": "File", "Args": { "path": "logs/app-.log" } }
+    }
+  }
+}
+```
+
+After merging, the effective configuration per host is:
+
+| Host | Effective sinks | Effective levels |
+| --- | --- | --- |
+| `Medinilla.Core.WebApi` | Default `Console` and `Loki` | Default `Debug`; shared overrides unchanged |
+| `Medinilla.Core.Service` | Default `Console` and `Loki` | Default `Debug`; shared overrides unchanged |
+| `Medinilla.Monolith` | Default `Loki`; `Console` overridden to exclude `Medinilla.Transport.Webhooks`, plus `Webhooks` writing daily `logs/webhooks-<date>.log` (`Information` and above, 14 kept) | Default `Debug`; shared overrides unchanged; `Medinilla.Transport.Webhooks` logs excluded from `Console` |
+| `Medinilla.Webhooks.Service` | Default `Console` and `Loki`, plus `File` writing daily `logs/webhooks-<date>.log` (`Information` and above, 14 kept) | Default `Information`; shared overrides unchanged |
+
+The `Loki` sink sends to `http://localhost:3101`. Change it for every host in `logging.json`, or for one
+host with `Serilog:WriteTo:Loki:Args:uri` (env `Serilog__WriteTo__Loki__Args__uri`); other sink
+arguments, such as `tenant`, work the same way. `AddMedinillaLogging` fills in the labels `app`
+(`Medinilla.Core.Service`, `Medinilla.WebApi`, `Medinilla.Monolith` or
+`Medinilla.Webhooks.Service`) and `env` (lower-case hosting environment name). Loki receives all
+entries at the host's global minimum levels, including the monolith's webhook logs. If Loki is
+unreachable, the other sinks keep working.
 
 ## Redis
 
@@ -212,6 +264,7 @@ services.AddRedisWorkQueueWorker();
 | `Medinilla.Core` | `AddMedinillaCore(Action<MedinillaCoreOptions>?)`, `AddOcppProtocol(OcppProtocolProfile)` |
 | `Medinilla.Core.Ocpp201` | `AddOcpp201()` |
 | `Medinilla.Core.Ocpp16` | `AddOcpp16()` |
+| `Medinilla.Logging` | `WithLoggingDefaults(IConfiguration, IHostEnvironment, string appName)`, `AddMedinillaLogging(IConfiguration, IHostEnvironment, string appName)` |
 | `Medinilla.Gateway` | `AddOcppWebSocketGateway(IConfiguration, IHostEnvironment?)`, `AddOcppWebSocketGateway(Action<GatewayOptions>?)`, `MapOcppWebSocketGateway(pattern)`, `UseOcppGatewayForwardedHeaders()` |
 | `Medinilla.Sequencing` | `AddOcppJSequencing(Action<OcppJSequencingOptions>?)` |
 | `Medinilla.Transport.Redis` | `AddRedisTransport(Action<RedisTransportOptions>?)` → `.ForGateway()` / `.ForCore()` / `.ForEventPublisher()` / `.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
@@ -226,7 +279,7 @@ Registration methods do not start background work themselves; hosted services st
 The hosts built with `WebApplication.CreateBuilder` (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`
 and `Medinilla.Monolith`) load `appsettings.json` followed by `appsettings.{Environment}.json`. The
 webhooks worker (`Host.CreateApplicationBuilder`) loads `Medinilla.Webhooks.Service/appsettings.json`
-followed by its `appsettings.{Environment}.json`; its `appsettings.Development.json` only sets logging.
+followed by its `appsettings.{Environment}.json`; its `appsettings.Development.json` is empty.
 Base
 `appsettings.json` files keep the strict defaults. Development-only switches live in
 `appsettings.Development.json`:

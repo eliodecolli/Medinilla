@@ -1,4 +1,5 @@
 using Medinilla.Core.Services;
+using Medinilla.Logging;
 using Medinilla.Transport.Webhooks.Delivery;
 using Microsoft.Extensions.Configuration;
 using Serilog;
@@ -21,13 +22,15 @@ public class MonolithLoggingShould
                 .AddJsonFile(MonolithSettings())
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    [$"{Loggers}:0:{Sink}:Name"] = "File",
-                    [$"{Loggers}:0:{Sink}:Args:path"] = Path.Combine(folder, "console.log"),
-                    [$"{Loggers}:1:{Sink}:Args:path"] = Path.Combine(folder, "webhooks-.log"),
+                    [$"{Loggers}:Console:{Sink}:Name"] = "File",
+                    [$"{Loggers}:Console:{Sink}:Args:path"] = Path.Combine(folder, "console.log"),
+                    [$"{Loggers}:Loki:Args:uri"] = "http://127.0.0.1:1",
+                    [$"{Loggers}:Webhooks:{Sink}:Args:path"] = Path.Combine(folder, "webhooks-.log"),
                 })
                 .Build();
 
-            using (var logger = new LoggerConfiguration().ReadFrom.Configuration(configuration).CreateLogger())
+            using (var logger = new LoggerConfiguration().ReadFrom.Configuration(MedinillaLogging.WithLoggingDefaults(
+                configuration, new LoggingShould.TestHostEnvironment(), "Medinilla.Monolith")).CreateLogger())
             {
                 var webhooks = logger.ForContext<WebhookDispatcher>();
                 webhooks.Warning("webhook failure");

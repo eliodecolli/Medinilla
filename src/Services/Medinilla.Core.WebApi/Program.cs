@@ -1,10 +1,13 @@
 using Medinilla.Gateway;
+using Medinilla.Logging;
 using Medinilla.Services.Gateway;
-using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
+builder.Services.AddMedinillaLogging(
+    builder.Configuration,
+    builder.Environment,
+    "Medinilla.WebApi");
 
 builder.WebHost.ConfigureKestrel(options =>
 {

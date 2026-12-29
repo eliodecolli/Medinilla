@@ -5,6 +5,7 @@ WORKDIR /src
 
 COPY global.json dotnet-tools.json ./
 COPY Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj Core/Medinilla.Core.Abstractions/
+COPY Core/Medinilla.Logging/Medinilla.Logging.csproj Core/Medinilla.Logging/
 COPY Core/Medinilla.Transport.Redis/Medinilla.Transport.Redis.csproj Core/Medinilla.Transport.Redis/
 COPY Core/Medinilla.Transport.Webhooks/Medinilla.Transport.Webhooks.csproj Core/Medinilla.Transport.Webhooks/
 COPY Services/Medinilla.Webhooks.Service/Medinilla.Webhooks.Service.csproj Services/Medinilla.Webhooks.Service/
@@ -19,5 +20,6 @@ ENV ASPNETCORE_ENVIRONMENT=Production
 ENV DOTNET_ENVIRONMENT=Production
 WORKDIR /app
 COPY --from=build --chown=app:app /app/publish ./
+RUN mkdir logs && chown app:app logs
 USER app
 ENTRYPOINT ["dotnet", "Medinilla.Webhooks.Service.dll"]
