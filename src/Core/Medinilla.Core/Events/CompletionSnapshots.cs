@@ -27,7 +27,8 @@ public sealed record TransactionLifecycleSnapshot(
     Guid AccountId,
     string TransactionId,
     decimal? ConsumptionWh,
-    DateTime TimestampUtc);
+    DateTime TimestampUtc,
+    string? ReviewReason = null);
 
 /// <summary>
 /// Fully materialized registration inventory snapshot prepared from the charger's stored

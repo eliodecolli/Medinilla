@@ -10,4 +10,5 @@ message TransactionLifecycleEvent {
   optional double consumption_wh = 3;
   string account_id = 4;
   google.protobuf.Timestamp timestamp = 5;
+  optional string review_reason = 6;
 }

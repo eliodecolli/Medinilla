@@ -1,4 +1,4 @@
-namespace Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+namespace Medinilla.Core.DataAccess.Relational.Enums;
 
 public enum Measurand
 {
@@ -25,6 +25,8 @@ public enum Measurand
     PowerOffered,
     PowerReactiveExport,
     PowerReactiveImport,
+    RPM,
     SoC,
+    Temperature,
     Voltage,
 }

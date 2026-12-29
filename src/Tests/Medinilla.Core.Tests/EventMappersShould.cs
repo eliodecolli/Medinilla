@@ -61,12 +61,18 @@ public class EventMappersShould
             new TransactionLifecycleSnapshot("station-1", AccountId, "transaction-1", null, Timestamp));
         var withConsumption = mapper.Map(
             new TransactionLifecycleSnapshot("station-1", AccountId, "transaction-1", 12.5m, Timestamp));
+        var reviewed = mapper.Map(
+            new TransactionLifecycleSnapshot(
+                "station-1", AccountId, "transaction-1", null, Timestamp, "UnknownTransactionId"));
 
         Assert.Equal(AccountId.ToString("D"), withoutConsumption.AccountId);
         Assert.False(withoutConsumption.HasConsumptionWh);
+        Assert.False(withoutConsumption.HasReviewReason);
         Assert.True(withConsumption.HasConsumptionWh);
         Assert.Equal(12.5, withConsumption.ConsumptionWh);
         Assert.Equal(Timestamp, withConsumption.Timestamp.ToDateTime());
+        Assert.True(reviewed.HasReviewReason);
+        Assert.Equal("UnknownTransactionId", reviewed.ReviewReason);
     }
 
     [Fact]

@@ -112,6 +112,11 @@ public sealed class TransactionLifecycleEventMapper
             @event.ConsumptionWh = (double)snapshot.ConsumptionWh.Value;
         }
 
+        if (!string.IsNullOrWhiteSpace(snapshot.ReviewReason))
+        {
+            @event.ReviewReason = snapshot.ReviewReason;
+        }
+
         return @event;
     }
 }

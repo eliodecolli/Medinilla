@@ -66,6 +66,8 @@ public static class ServiceExtensions
         services.AddScoped<BootupEventMapper>();
         services.AddScoped<StatusNotificationEventMapper>();
         services.AddScoped<TransactionLifecycleEventMapper>();
+        services.AddScoped<ITransactionRecorder, TransactionRecorder>();
+        services.AddScoped<ConflictRetry>();
         services.AddScoped<ChargerRegistrationCompletedEventMapper>();
         services.AddScoped<AuthorizationAlgorithmFactory>();
 

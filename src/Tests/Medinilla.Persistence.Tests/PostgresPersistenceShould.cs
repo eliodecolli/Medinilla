@@ -17,7 +17,6 @@ using Medinilla.Core.Ocpp201.v1.Services;
 using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using Npgsql;
 using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
 using Transaction = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.Transaction;
@@ -212,10 +211,7 @@ public class PostgresPersistenceShould : IAsyncLifetime
             CaptureAsync(async () => await secondService.IngestEvent(
                 "station-1", CreateTransactionEvent(TransactionEventEnum.Updated, 1))));
 
-        Assert.Contains(errors, error => error is null);
-        Assert.All(
-            errors.Where(error => error is not null),
-            error => Assert.True(IsUniqueViolation(error!)));
+        Assert.All(errors, Assert.Null);
 
         await using var verify = _database.CreateContext();
         Assert.Equal(1, await verify.Set<TransactionEvent>().CountAsync(
@@ -244,7 +240,9 @@ public class PostgresPersistenceShould : IAsyncLifetime
         new UnusedTokenService(),
         new ConsumptionService(),
         new NoOpEventEmitter(),
-        new TransactionLifecycleEventMapper());
+        new TransactionLifecycleEventMapper(),
+        new TransactionRecorder(context, NullLogger<TransactionRecorder>.Instance),
+        new ConflictRetry(context));
 
     private static TransactionEventRequest CreateTransactionEvent(
         TransactionEventEnum eventType,
@@ -283,19 +281,6 @@ public class PostgresPersistenceShould : IAsyncLifetime
         {
             return exception;
         }
-    }
-
-    private static bool IsUniqueViolation(Exception exception)
-    {
-        for (var inner = exception.InnerException; inner is not null; inner = inner.InnerException)
-        {
-            if (inner is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static ChargerCredentialRecord ToRecord(ChargerCredential row) =>

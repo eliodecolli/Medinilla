@@ -1,18 +1,21 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
-using Medinilla.Core.Events;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Services;
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Authorization;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
+using Medinilla.Core.Ocpp201.Interfaces.Services;
+using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
@@ -28,7 +31,9 @@ public class TransactionService(
     IIdTokenService tokenService,
     IConsumptionService consumptionService,
     IApplicationEventEmitter eventEmitter,
-    TransactionLifecycleEventMapper lifecycleEventMapper)
+    TransactionLifecycleEventMapper lifecycleEventMapper,
+    ITransactionRecorder recorder,
+    ConflictRetry conflictRetry)
     : ITransactionService
 {
     private TransactionEvent MapEvent(TransactionEventRequest request)
@@ -37,7 +42,7 @@ public class TransactionService(
         {
             TransactionId = request.TransactionInfo.TransactionId,
             EventType = Enum.Parse<TransactionEventType>(request.EventType.ToString()),
-            Timestamp = request.Timestamp.ToUniversalTime(),
+            Timestamp = TimestampPrecision.TruncateToMicroseconds(request.Timestamp.ToUniversalTime()),
             TriggerReason = Enum.Parse<TransactionTriggerReason>(request.TriggerReason.ToString()),
             SeqNo = request.SeqNo,
             Offline = request.Offline,
@@ -56,21 +61,7 @@ public class TransactionService(
             ConnectorId = request.Evse?.ConnectorId,
         };
     }
-    
-    private decimal NormalizeSampleValue(SampledValue sample)
-    {
-        var multiplier = sample.UnitOfMeasure?.Multiplier ?? 0;
-        var unitFactor = sample.UnitOfMeasure?.Unit == "kWh" ? 1000m : 1m;
-        var value = sample.Value;
-        // The charger controls the multiplier. 57 steps take any decimal to zero or overflow.
-        var steps = Math.Min(Math.Abs((long)multiplier), 57);
-        for (var i = 0; i < steps; i++)
-        {
-            value = multiplier > 0 ? value * 10m : value / 10m;
-        }
-        return value * unitFactor;
-    }
-    
+
     private HashSet<Measurand>? ParseAllowedMeasurands(AccountSettings? settings)
     {
         var allowed = new HashSet<Measurand>();
@@ -98,9 +89,7 @@ public class TransactionService(
         return allowed;
     }
 
-    private ICollection<TransactionSample> MapSamples(
-        ChargingStation chargingStation,
-        string transactionId,
+    private List<SampleReading> MapSamples(
         IEnumerable<MeterValue>? meterValues,
         AccountSettings? settings)
     {
@@ -113,23 +102,21 @@ public class TransactionService(
             Measurand = Enum.Parse<Measurand>(
                 (sample.Measurand ?? MeasurandEnum.EnergyActiveImportRegister).ToString()),
         }))
-            .Where(x => allowedMeasurands?.Contains(x.Measurand) ?? true )
-            .Select(x => new TransactionSample
-            {
-                TransactionId = transactionId,
-                Timestamp = x.Meter.Timestamp.ToUniversalTime(),
-                Measurand = x.Measurand,
-                Location = Enum.Parse<MeasurementLocation>(
+            .Where(x => allowedMeasurands?.Contains(x.Measurand) ?? true)
+            .Select(x => new SampleReading(
+                x.Meter.Timestamp.ToUniversalTime(),
+                x.Measurand,
+                Enum.Parse<MeasurementLocation>(
                     (x.Sample.Location ?? LocationEnum.Outlet).ToString()),
-                Context = Enum.Parse<ReadingContext>(
+                Enum.Parse<ReadingContext>(
                     (x.Sample.Context ?? ReadingContextEnum.SamplePeriodic).ToString()),
-                Phase = x.Sample.Phase.HasValue
+                x.Sample.Phase.HasValue
                     ? Enum.Parse<MeasurementPhase>(x.Sample.Phase.Value.ToString())
                     : null,
-                Value = NormalizeSampleValue(x.Sample),
-                ChargingStation = chargingStation,
-                ChargingStationId = chargingStation.Id
-            }).ToList() ?? [];
+                x.Sample.Value,
+                x.Sample.UnitOfMeasure?.Unit,
+                x.Sample.UnitOfMeasure?.Multiplier ?? 0))
+            .ToList() ?? [];
     }
 
     private async Task<List<TransactionEvent>> LoadEvents(Guid chargingStationId, string transactionId)
@@ -145,21 +132,7 @@ public class TransactionService(
         return stored.Concat(local.Where(x => !stored.Contains(x))).ToList();
     }
 
-    private async Task<TransactionSnapshot?> FindSnapshot(Guid chargingStationId, string transactionId)
-    {
-        context.ChangeTracker.DetectChanges();
-        var local = context.Set<TransactionSnapshot>().Local
-            .FirstOrDefault(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId);
-        if (local is not null)
-        {
-            return local;
-        }
-
-        return await context.Set<TransactionSnapshot>()
-            .FirstOrDefaultAsync(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId);
-    }
-
-    private async Task<List<TransactionSample>> LoadSamples(Guid chargingStationId, string transactionId)
+    private async Task<List<TransactionSample>> LoadSamples(Guid chargingStationId, Guid transactionId)
     {
         context.ChangeTracker.DetectChanges();
         var stored = await context.Set<TransactionSample>()
@@ -186,28 +159,55 @@ public class TransactionService(
                txes.Any(tx => tx.EventType == TransactionEventType.Ended) &&
                isContinuous;
     }
-    
+
+    private static TransactionStopReason MapStopReason(TransactionStoppedReason reason) =>
+        Enum.TryParse<TransactionStopReason>(reason.ToString(), out var mapped)
+            ? mapped
+            : TransactionStopReason.Other;
+
     public async Task<TransactionIngestionResult> IngestEvent(string clientIdentifier, TransactionEventRequest request)
+    {
+        var outcome = await conflictRetry.RunAsync(() => IngestAsync(clientIdentifier, request));
+
+        if (outcome.WebhookEventType is not null && outcome.LifecycleSnapshot is not null)
+        {
+            var completedAtUtc = DateTimeOffset.UtcNow;
+            await eventEmitter.TryEmitAsync(
+                outcome.WebhookEventType,
+                completedAtUtc,
+                () => lifecycleEventMapper.Map(outcome.LifecycleSnapshot));
+        }
+
+        return outcome.Ingestion;
+    }
+
+    private async Task<IngestionWorkResult> IngestAsync(
+        string clientIdentifier,
+        TransactionEventRequest request)
     {
         TransactionEventResponse result = new();
         ChargingStation chargingStation;
         AccountSettings? settings;
-        
+
         try
         {
-            chargingStation = await context.GetChargingStation(clientIdentifier);
+            chargingStation = await context.GetChargingStation(
+                clientIdentifier,
+                query => query
+                    .Include(station => station.IdTokens)
+                    .Include(station => station.Account)
+                    .ThenInclude(account => account.Settings));
             settings = chargingStation.Account?.Settings;
         }
-        catch (AggregateRootNotFoundException e)
+        catch (AggregateRootNotFoundException)
         {
             logger.LogError("Transaction Event Error: Could not find charging station with id {ci}", clientIdentifier);
-            throw; // just let the caller take care of this
+            throw;
         }
 
         var transactionId = request.TransactionInfo.TransactionId;
         var transactionEvents = await LoadEvents(chargingStation.Id, transactionId);
 
-        // first validate for double events
         if (IsEventPresent(transactionEvents, transactionId, request.SeqNo))
         {
             logger.LogInformation(
@@ -215,11 +215,16 @@ public class TransactionService(
                 clientIdentifier,
                 request.SeqNo,
                 transactionId);
-            return new TransactionIngestionResult(result, WasNewlyIngested: false);
+            return new IngestionWorkResult(
+                new TransactionIngestionResult(result, WasNewlyIngested: false),
+                null,
+                null);
         }
-        
+
         var @event = MapEvent(request);
-        
+        var isStarted = @event.EventType == TransactionEventType.Started;
+        var isEnded = @event.EventType == TransactionEventType.Ended;
+
         var isTokenPresent = request.IdToken is not null;
         IdToken? token = isTokenPresent
             ? chargingStation.IdTokens.FindByToken(request.IdToken!.Token)
@@ -259,46 +264,44 @@ public class TransactionService(
         {
             @event.IdToken = token;
         }
-        
-        @event.Samples = MapSamples(chargingStation, transactionId, request.MeterValue, settings);
+
         @event.ChargingStation = chargingStation;
         @event.ChargingStationId = chargingStation.Id;
         context.Set<TransactionEvent>().Add(@event);
         transactionEvents.Add(@event);
 
+        var startOutcome = await recorder.StartAsync(new TransactionStarted(
+            chargingStation.Id,
+            OcppProtocols.Ocpp201,
+            transactionId,
+            null,
+            request.Evse?.Id,
+            request.Evse?.ConnectorId,
+            isEnded ? null : request.IdToken?.Token,
+            token?.Id,
+            isEnded ? null : @event.AuthorizationStatus,
+            isStarted ? @event.Timestamp : null,
+            null));
+        var transaction = startOutcome.Transaction;
+        var wasEnded = transaction.EndedAt is not null;
+
+        var samples = MapSamples(request.MeterValue, settings);
+        await recorder.RecordSamplesAsync(new SamplesReported(
+            chargingStation.Id,
+            transaction.Id,
+            request.Evse?.Id,
+            request.Evse?.ConnectorId,
+            samples));
+
         decimal? lifecycleConsumptionWh = null;
-        var snapshot = await FindSnapshot(chargingStation.Id, transactionId);
-        var wasEnded = snapshot?.EndedAt is not null;
-
-        if (snapshot is null)
+        if (isEnded || wasEnded)
         {
-            snapshot = new TransactionSnapshot
+            var transactionSamples = await LoadSamples(chargingStation.Id, transaction.Id);
+            var consumption = await consumptionService.TryComputeConsumption(transactionSamples);
+
+            if (isEnded)
             {
-                TransactionId = transactionId,
-                ChargingStationId = chargingStation.Id,
-                ChargingStation = chargingStation,
-            };
-            context.Set<TransactionSnapshot>().Add(snapshot);
-        }
-
-        if (@event.EventType == TransactionEventType.Started)
-        {
-            snapshot.StartedAt = @event.Timestamp;
-        }
-        else if (@event.EventType == TransactionEventType.Ended)
-        {
-            snapshot.EndedAt = @event.Timestamp;
-        }
-
-        if (@event.EventType == TransactionEventType.Ended || wasEnded)
-        {
-            var samples = await LoadSamples(chargingStation.Id, transactionId);
-
-            snapshot.Consumption = await consumptionService.TryComputeConsumption(samples);
-
-            if (@event.EventType == TransactionEventType.Ended)
-            {
-                lifecycleConsumptionWh = snapshot.Consumption;
+                lifecycleConsumptionWh = consumption;
 
                 #if DEBUG
                 if (lifecycleConsumptionWh < 0)
@@ -307,20 +310,37 @@ public class TransactionService(
                     {
                         Directory.CreateDirectory("transactions");
                     }
-                    File.WriteAllText(Path.Combine("transactions", $"tx_{snapshot.TransactionId}.txt"), JsonSerializer.Serialize(request));
+                    File.WriteAllText(Path.Combine("transactions", $"tx_{transactionId}.txt"), JsonSerializer.Serialize(request));
                 }
                 #endif
 
                 logger.LogInformation(
                     "{ci}: Transaction Event: Computed final consumption {cp} Wh for tx={tx}",
                     clientIdentifier,
-                    snapshot.Consumption,
+                    consumption,
                     request.TransactionInfo.TransactionId);
             }
+
+            await recorder.StopAsync(new TransactionStopped(
+                chargingStation.Id,
+                transaction.Id,
+                null,
+                null,
+                null,
+                null,
+                isEnded ? @event.Timestamp : null,
+                null,
+                consumption,
+                isEnded && @event.StoppedReason.HasValue
+                    ? MapStopReason(@event.StoppedReason.Value)
+                    : null,
+                isEnded ? @event.StoppedReason?.ToString() : null,
+                isEnded ? request.IdToken?.Token : null,
+                null,
+                false,
+                null));
         }
-        
-        
-        // if this is the end then we should free the token now
+
         // one caveat: there's nothing guaranteeing us that the Ended event will come last
         // thus the check should be: ALL SEQUENCE NUMBERS PRESENT + "Ended" EVENT PRESENT + TOKEN IS TYPE "Central"
         if (IsTransactionComplete(transactionEvents, transactionId)
@@ -329,30 +349,34 @@ public class TransactionService(
         {
             await tokenService.ReleaseCentralToken(token);
         }
-        
-        await context.SaveChangesAsync();
 
-        if (@event.EventType == TransactionEventType.Started
-            || (@event.EventType == TransactionEventType.Ended && !wasEnded))
+        string? webhookEventType = null;
+        TransactionLifecycleSnapshot? lifecycleSnapshot = null;
+        if (isStarted || (isEnded && !wasEnded))
         {
-            var eventType = @event.EventType == TransactionEventType.Started
+            webhookEventType = isStarted
                 ? WebhookEventTypes.TransactionStarted
                 : WebhookEventTypes.TransactionEnded;
-
-            var lifecycleSnapshot = new TransactionLifecycleSnapshot(
+            var publicId = string.IsNullOrEmpty(transaction.WireId)
+                ? transaction.Number.ToString(CultureInfo.InvariantCulture)
+                : transaction.WireId;
+            lifecycleSnapshot = new TransactionLifecycleSnapshot(
                 clientIdentifier,
                 chargingStation.AccountId,
-                request.TransactionInfo.TransactionId,
-                lifecycleConsumptionWh,
-                @event.Timestamp);
-
-            var completedAtUtc = DateTimeOffset.UtcNow;
-            await eventEmitter.TryEmitAsync(
-                eventType,
-                completedAtUtc,
-                () => lifecycleEventMapper.Map(lifecycleSnapshot));
+                publicId,
+                isStarted ? null : lifecycleConsumptionWh,
+                @event.Timestamp,
+                transaction.ReviewReason?.ToString());
         }
-        
-        return new TransactionIngestionResult(result, WasNewlyIngested: true);
+
+        return new IngestionWorkResult(
+            new TransactionIngestionResult(result, WasNewlyIngested: true),
+            webhookEventType,
+            lifecycleSnapshot);
     }
+
+    private sealed record IngestionWorkResult(
+        TransactionIngestionResult Ingestion,
+        string? WebhookEventType,
+        TransactionLifecycleSnapshot? LifecycleSnapshot);
 }

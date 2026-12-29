@@ -1,4 +1,4 @@
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
+using Medinilla.Core.DataAccess.Relational.Models;
 
 namespace Medinilla.Core.Ocpp201.Interfaces.Services;
 

@@ -146,6 +146,21 @@ public class IdTokenServiceShould : IDisposable
     }
 
     [Fact]
+    public async Task ReleaseCentralTokenMarksItBlockedWithoutSaving()
+    {
+        var (station, user) = await AddStation();
+        var token = new DbIdToken { Token = "central-token", IdType = DbIdTokenType.Central, User = user };
+        station.IdTokens.Add(token);
+        await _context.SaveChangesAsync();
+        var saveCalls = _context.SaveChangesCalls;
+
+        await _service.ReleaseCentralToken(token);
+
+        Assert.True(token.Blocked);
+        Assert.Equal(saveCalls, _context.SaveChangesCalls);
+    }
+
+    [Fact]
     public async Task PropagatePersistenceFailuresInsteadOfReturningAToken()
     {
         var (_, user) = await AddStation();

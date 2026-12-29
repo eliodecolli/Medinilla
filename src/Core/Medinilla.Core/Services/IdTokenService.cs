@@ -69,9 +69,9 @@ public class IdTokenService(
         return new IssuedToken(token.Token, token.IdType, expiry);
     }
 
-    public async Task ReleaseCentralToken(DbToken token)
+    public Task ReleaseCentralToken(DbToken token)
     {
         token.Blocked = true;
-        await context.SaveChangesAsync();
+        return Task.CompletedTask;
     }
 }
