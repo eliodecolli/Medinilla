@@ -8,4 +8,6 @@ public sealed class MedinillaCoreOptions
 
     // Overrides the default Npgsql setup, e.g. for in-memory tests.
     public Action<DbContextOptionsBuilder>? ConfigureDbContext { get; set; }
+
+    public string? AutoRegisterAccountName { get; set; }
 }

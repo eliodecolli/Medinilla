@@ -15,6 +15,7 @@
     <Protobuf Include="Contracts\ocpp\UserGetVariablesRequest.proto" />
     <Protobuf Include="Contracts\query\Charger.proto" />
     <Protobuf Include="Contracts\query\Connector.proto" />
+    <Protobuf Include="Contracts\provisioning\PasswordFormat.proto" />
     <Protobuf Include="Service\ocpp\Error.proto" />
     <Protobuf Include="Service\ocpp\SetVariablesAPI.proto" />
     <Protobuf Include="Service\ocpp\GetVariablesAPI.proto" />
@@ -27,6 +28,11 @@
     <Protobuf Include="Service\query\GetChargerAPI.proto" />
     <Protobuf Include="Service\query\ListChargersAPI.proto" />
     <Protobuf Include="Service\query\QueryService.proto" />
+    <Protobuf Include="Service\provisioning\CreateAccountAPI.proto" />
+    <Protobuf Include="Service\provisioning\CreateChargerAPI.proto" />
+    <Protobuf Include="Service\provisioning\SetChargerPasswordAPI.proto" />
+    <Protobuf Include="Service\provisioning\RevokeChargerCredentialAPI.proto" />
+    <Protobuf Include="Service\provisioning\ProvisioningService.proto" />
   </ItemGroup>
 
   <ItemGroup>

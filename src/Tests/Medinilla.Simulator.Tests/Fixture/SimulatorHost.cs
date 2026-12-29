@@ -64,6 +64,8 @@ internal sealed class SimulatorHost : IAsyncDisposable
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:MedinillaCore"] = "Host=unused",
+                ["ASPNETCORE_ENVIRONMENT"] = "Development",
+                ["Provisioning:AutoRegisterAccountName"] = "MedinillaTest-Core",
                 ["Ocpp:Sequencing:InboundQueueLimit"] = "10",
                 ["Ocpp:Sequencing:CallTimeout"] = "00:00:20",
                 ["Ocpp:Sequencing:SweepInterval"] = "00:00:01",

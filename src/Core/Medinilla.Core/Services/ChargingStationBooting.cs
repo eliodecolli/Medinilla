@@ -4,11 +4,9 @@ using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models;
-using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using System.Text.Json;
 
 namespace Medinilla.Core.Services;
 
@@ -16,6 +14,7 @@ public class ChargingStationBooting(
     MedinillaOcppDbContext context,
     IApplicationEventEmitter eventEmitter,
     BootupEventMapper bootupEventMapper,
+    MedinillaCoreOptions options,
     ILogger<ChargingStationBooting> log) : IChargingStationBootingService
 {
     private static ChargingStation GetChargingStation(string clientIdentifier, ChargerBoot boot)
@@ -29,75 +28,28 @@ public class ChargingStationBooting(
         };
     }
 
-    private async Task TryBootstrapChargingStatation(ChargingStation chargingStation)
-    {
-        var medinillaSettings = CentralConfig.GetMedinillaConfiguration();
-
-        chargingStation.Account.Settings ??= new AccountSettings
-        {
-            AccountId = chargingStation.AccountId,
-            Account = chargingStation.Account,
-            AllowedMeasurands = medinillaSettings.DefaultAllowedMeasurands,
-        };
-
-        if (chargingStation.Tariffs.Count == 0)
-        {
-            // get default unit price
-            var defaultUnit = medinillaSettings.DefaultUnit;
-
-            chargingStation.Tariffs.Add(new Tariff()
-            {
-                Id = Guid.NewGuid(),
-                UnitName = defaultUnit.Name,
-                UnitPrice = (decimal)defaultUnit.Price,
-            });
-        }
-
-        if (chargingStation.AuthorizationDetails is null)
-        {
-            chargingStation.AuthorizationDetails = new AuthorizationDetails()
-            {
-                AuthBlob = JsonDocument.Parse(medinillaSettings.DefaultAuthDetails ?? "{}"),
-            };
-        }
-
-        if (chargingStation.IdTokens.Count == 0 && medinillaSettings.UseDefaultUser)
-        {
-            var defaultUser = medinillaSettings.DefaultUser;
-            var entityUser = new AuthorizationUser()
-            {
-                ActiveCredit = (decimal)defaultUser.ActiveCredit,
-                DisplayName = defaultUser.DisplayName,
-                IsActive = true
-            };
-            chargingStation.AuthorizationUsers.Add(entityUser);
-
-            chargingStation.IdTokens.Add(new IdToken()
-            {
-                User = entityUser,
-                Token = defaultUser.Token,
-                CreatedDate = DateTime.UtcNow,
-                ExpiryDate = DateTime.UtcNow.AddDays(100000),
-                IdType = IdTokenType.ISO14443
-            });
-        }
-    }
-
     public async Task<BootupResult> ProcessBootup(string clientIdentifier, ChargerBoot boot)
     {
-        var bootStatus = BootupResult.Ok;
+        BootupResult bootStatus;
         Guid accountId;
         DateTime bootTimestampUtc;
+
         try
         {
             var chargingStation = await context.GetChargingStation(clientIdentifier);
             accountId = chargingStation.AccountId;
             chargingStation.LatestBootNotificationReason = boot.Reason;
+            chargingStation.Vendor = boot.Vendor;
+            chargingStation.Model = boot.Model;
             chargingStation.RegistrationStatus = RegistrationStatus.Accepted;
 
             if (chargingStation.ModifiedAt is null)
             {
                 bootStatus = BootupResult.FirstBoot;
+            }
+            else
+            {
+                bootStatus = BootupResult.Ok;
             }
 
             chargingStation.ModifiedAt = DateTime.UtcNow;
@@ -106,18 +58,34 @@ public class ChargingStationBooting(
         }
         catch (AggregateRootNotFoundException)
         {
+            if (string.IsNullOrWhiteSpace(options.AutoRegisterAccountName))
+            {
+                log.LogWarning(
+                    "Rejected BootNotification from unknown charging station {ClientIdentifier}.",
+                    clientIdentifier);
+                return BootupResult.Rejected;
+            }
+
             var entity = GetChargingStation(clientIdentifier, boot);
             await context.Set<ChargingStation>().AddAsync(entity);
 
             var account = await context.Set<Account>()
                 .Include(c => c.Settings)
-                .Where(c => c.Name == "MedinillaTest-Core")
+                .Where(c => c.Name == options.AutoRegisterAccountName)
                 .FirstOrDefaultAsync()
                 .ConfigureAwait(false);
 
-            // let account throw here agin if it's not found
-            // this logic will be replaced in https://github.com/eliodecolli/Medinilla/issues/24
-            entity.AccountId = account!.Id;
+            if (account is null)
+            {
+                log.LogError(
+                    "Rejected BootNotification from {ClientIdentifier}: auto-registration account '{AccountName}' does not exist.",
+                    clientIdentifier,
+                    options.AutoRegisterAccountName);
+                context.ChangeTracker.Clear();
+                return BootupResult.Rejected;
+            }
+
+            entity.AccountId = account.Id;
             entity.Account = account;
             accountId = entity.AccountId;
             var bootedAt = DateTime.UtcNow;
@@ -126,11 +94,32 @@ public class ChargingStationBooting(
             entity.LatestBootNotificationReason = boot.Reason;
             entity.RegistrationStatus = RegistrationStatus.Accepted;
 
-            await TryBootstrapChargingStatation(entity);
-            await context.SaveChangesAsync();
-            bootTimestampUtc = entity.ModifiedAt.Value;
-
-            bootStatus = BootupResult.FirstBoot;
+            ChargingStationDefaults.Apply(entity);
+            try
+            {
+                await context.SaveChangesAsync();
+                bootTimestampUtc = entity.ModifiedAt.Value;
+                bootStatus = BootupResult.FirstBoot;
+            }
+            catch (DbUpdateException ex) when (DatabaseErrors.IsUniqueViolation(ex))
+            {
+                context.ChangeTracker.Clear();
+                var existing = await context.Set<ChargingStation>()
+                    .FirstOrDefaultAsync(c => c.ClientIdentifier == clientIdentifier);
+                if (existing is null)
+                {
+                    throw;
+                }
+                accountId = existing.AccountId;
+                existing.LatestBootNotificationReason = boot.Reason;
+                existing.Vendor = boot.Vendor;
+                existing.Model = boot.Model;
+                existing.RegistrationStatus = RegistrationStatus.Accepted;
+                bootStatus = existing.ModifiedAt is null ? BootupResult.FirstBoot : BootupResult.Ok;
+                existing.ModifiedAt = DateTime.UtcNow;
+                await context.SaveChangesAsync();
+                bootTimestampUtc = existing.ModifiedAt.Value;
+            }
         }
 
         var completedAtUtc = DateTimeOffset.UtcNow;

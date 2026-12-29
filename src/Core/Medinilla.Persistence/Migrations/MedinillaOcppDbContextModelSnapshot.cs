@@ -193,6 +193,34 @@ namespace Medinilla.Persistence.Migrations
                     b.ToTable("core_id_token", (string)null);
                 });
 
+            modelBuilder.Entity("Medinilla.Core.DataAccess.Relational.Models.ChargerCredential", b =>
+                {
+                    b.Property<Guid>("ChargingStationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Hash")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("Iterations")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Revoked")
+                        .HasColumnType("boolean");
+
+                    b.Property<byte[]>("Salt")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("ChargingStationId");
+
+                    b.ToTable("core_charger_credential", (string)null);
+                });
+
             modelBuilder.Entity("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -258,7 +286,8 @@ namespace Medinilla.Persistence.Migrations
 
                     b.HasIndex("AccountId");
 
-                    b.HasIndex("ClientIdentifier");
+                    b.HasIndex("ClientIdentifier")
+                        .IsUnique();
 
                     b.ToTable("core_charging_station", (string)null);
                 });
@@ -651,6 +680,17 @@ namespace Medinilla.Persistence.Migrations
                     b.Navigation("ChargingStation");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Medinilla.Core.DataAccess.Relational.Models.ChargerCredential", b =>
+                {
+                    b.HasOne("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", "ChargingStation")
+                        .WithOne()
+                        .HasForeignKey("Medinilla.Core.DataAccess.Relational.Models.ChargerCredential", "ChargingStationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ChargingStation");
                 });
 
             modelBuilder.Entity("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", b =>

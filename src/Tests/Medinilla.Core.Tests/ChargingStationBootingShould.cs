@@ -1,4 +1,5 @@
 using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Configuration;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Enums;
@@ -8,6 +9,8 @@ using Medinilla.Core.Events;
 using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using System.Text;
 using DbChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 
 namespace Medinilla.Core.Tests;
@@ -40,7 +43,7 @@ public class ChargingStationBootingShould
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
 
-        var service = CreateService(context, new FakeApplicationEventEmitter());
+        var service = CreateService(context, new FakeApplicationEventEmitter(), "MedinillaTest-Core");
         var request = CreateRequest();
 
         var result = await service.ProcessBootup("station-1", request);
@@ -71,7 +74,7 @@ public class ChargingStationBootingShould
         await context.SaveChangesAsync();
 
         var emitter = new FakeApplicationEventEmitter();
-        var service = CreateService(context, emitter);
+        var service = CreateService(context, emitter, "MedinillaTest-Core");
 
         await service.ProcessBootup("station-1", CreateRequest());
 
@@ -101,7 +104,7 @@ public class ChargingStationBootingShould
         await context.SaveChangesAsync();
 
         var emitter = new FakeApplicationEventEmitter();
-        var service = CreateService(context, emitter);
+        var service = CreateService(context, emitter, "MedinillaTest-Core");
 
         await service.ProcessBootup("station-1", new ChargerBoot(null, "Vendor", "Model"));
 
@@ -141,6 +144,141 @@ public class ChargingStationBootingShould
     }
 
     [Fact]
+    public async Task RejectAnUnknownChargerWithoutStoringAnythingWhenAutoRegistrationIsOff()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var context = new TestDbContext(options);
+        context.Add(new Account { Id = Guid.NewGuid(), Name = "MedinillaTest-Core" });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var emitter = new FakeApplicationEventEmitter();
+        var service = CreateService(context, emitter);
+
+        var result = await service.ProcessBootup("station-1", CreateRequest());
+
+        Assert.Equal(BootupResult.Rejected, result);
+        Assert.Empty(context.Set<DbChargingStation>());
+        Assert.Empty(emitter.Events);
+    }
+
+    [Fact]
+    public async Task CreateAnUnknownChargerUnderTheConfiguredAccountWhenAutoRegistrationIsOn()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var context = new TestDbContext(options);
+        var account = new Account { Id = Guid.NewGuid(), Name = "AutoAccount" };
+        context.Add(account);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var emitter = new FakeApplicationEventEmitter();
+        var service = CreateService(context, emitter, "AutoAccount");
+
+        var result = await service.ProcessBootup("station-1", CreateRequest());
+
+        Assert.Equal(BootupResult.FirstBoot, result);
+        context.ChangeTracker.Clear();
+        var stored = context.Set<DbChargingStation>().Single();
+        Assert.Equal(account.Id, stored.AccountId);
+        Assert.Equal("Vendor", stored.Vendor);
+        Assert.Equal("Model", stored.Model);
+        Assert.Equal(RegistrationStatus.Accepted, stored.RegistrationStatus);
+        Assert.NotNull(stored.ModifiedAt);
+        Assert.Single(emitter.Events);
+    }
+
+    [Fact]
+    public async Task ReportFirstBootAndUpdateVendorAndModelForAProvisionedCharger()
+    {
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var context = new TestDbContext(options);
+        var notifier = new NoOpNotifier();
+        var provisioning = new ChargerProvisioningService(
+            context,
+            notifier,
+            NullLogger<ChargerProvisioningService>.Instance);
+        var accountId = await provisioning.CreateAccountAsync("Account");
+        var password = Encoding.UTF8.GetBytes("0123456789abcdef");
+        await provisioning.CreateChargerAsync(accountId, "station-1", password);
+        context.ChangeTracker.Clear();
+
+        var emitter = new FakeApplicationEventEmitter();
+        var service = CreateService(context, emitter);
+
+        var first = await service.ProcessBootup("station-1", CreateRequest());
+        Assert.Equal(BootupResult.FirstBoot, first);
+        context.ChangeTracker.Clear();
+        var stored = context.Set<DbChargingStation>().Single();
+        Assert.Equal("Vendor", stored.Vendor);
+        Assert.Equal("Model", stored.Model);
+        Assert.Equal(RegistrationStatus.Accepted, stored.RegistrationStatus);
+        Assert.NotNull(stored.ModifiedAt);
+        var credential = context.Set<ChargerCredential>().Single();
+        Assert.Equal(1, credential.Version);
+        Assert.False(credential.Revoked);
+
+        var second = await service.ProcessBootup("station-1", new ChargerBoot("PowerUp", "NewVendor", "NewModel"));
+        Assert.Equal(BootupResult.Ok, second);
+        context.ChangeTracker.Clear();
+        stored = context.Set<DbChargingStation>().Single();
+        Assert.Equal("NewVendor", stored.Vendor);
+        Assert.Equal("NewModel", stored.Model);
+    }
+
+    [Fact]
+    public async Task ReadTheStationAgainWhenAutoRegistrationLosesTheUniqueIndexRace()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
+            .UseInMemoryDatabase(databaseName)
+            .Options;
+        Guid accountId;
+        using (var seed = new TestDbContext(options))
+        {
+            var account = new Account { Id = Guid.NewGuid(), Name = "AutoAccount" };
+            accountId = account.Id;
+            seed.Add(account);
+            await seed.SaveChangesAsync();
+        }
+
+        using var context = new UniqueViolationOnceDbContext(options, async () =>
+        {
+            await using var other = new TestDbContext(options);
+            other.Add(new DbChargingStation
+            {
+                Id = Guid.NewGuid(),
+                AccountId = accountId,
+                ClientIdentifier = "station-1",
+                Vendor = "OldVendor",
+                Model = "OldModel",
+                RegistrationStatus = RegistrationStatus.Pending,
+                CreatedAt = DateTime.UtcNow,
+                ModifiedAt = DateTime.UtcNow,
+            });
+            await other.SaveChangesAsync();
+        });
+        var emitter = new FakeApplicationEventEmitter();
+        var service = CreateService(context, emitter, "AutoAccount");
+
+        var result = await service.ProcessBootup("station-1", CreateRequest());
+
+        Assert.Equal(BootupResult.Ok, result);
+        context.ChangeTracker.Clear();
+        var stored = context.Set<DbChargingStation>().Single();
+        Assert.Equal("Vendor", stored.Vendor);
+        Assert.Equal("Model", stored.Model);
+        Assert.Equal(RegistrationStatus.Accepted, stored.RegistrationStatus);
+        Assert.Single(emitter.Events);
+    }
+
+    [Fact]
     public async Task NotEmitBootupWhenPersistenceFails()
     {
         var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
@@ -169,10 +307,12 @@ public class ChargingStationBootingShould
 
     private static ChargingStationBooting CreateService(
         MedinillaOcppDbContext context,
-        FakeApplicationEventEmitter emitter) => new(
+        FakeApplicationEventEmitter emitter,
+        string? autoRegisterAccountName = null) => new(
         context,
         emitter,
         new BootupEventMapper(),
+        new MedinillaCoreOptions { AutoRegisterAccountName = autoRegisterAccountName },
         NullLogger<ChargingStationBooting>.Instance);
 
     private static ChargerBoot CreateRequest() => new(
@@ -180,7 +320,16 @@ public class ChargingStationBootingShould
         Vendor: "Vendor",
         Model: "Model");
 
-    private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
+    private sealed class NoOpNotifier : IChargerCredentialNotifier
+    {
+        public Task ChangedAsync(
+            string chargerId,
+            ChargerCredentialRecord record,
+            bool disconnect,
+            CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
         : MedinillaOcppDbContext(options, [])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -190,8 +339,33 @@ public class ChargingStationBootingShould
         }
     }
 
+    private sealed class UniqueViolationOnceDbContext(
+        DbContextOptions<MedinillaOcppDbContext> options,
+        Func<Task> onConflict) : TestDbContext(options)
+    {
+        private bool _thrown;
+
+        public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (!_thrown)
+            {
+                _thrown = true;
+                await onConflict();
+                throw new DbUpdateException(
+                    "duplicate key value violates unique constraint",
+                    new PostgresException(
+                        "duplicate key value violates unique constraint",
+                        "ERROR",
+                        "ERROR",
+                        PostgresErrorCodes.UniqueViolation));
+            }
+
+            return await base.SaveChangesAsync(cancellationToken);
+        }
+    }
+
     private sealed class FailingDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options, [])
+        : TestDbContext(options)
     {
         public bool FailSaves { get; set; }
 
@@ -199,11 +373,5 @@ public class ChargingStationBootingShould
             FailSaves
                 ? throw new InvalidOperationException("Simulated persistence failure")
                 : base.SaveChangesAsync(cancellationToken);
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            base.OnModelCreating(modelBuilder);
-            modelBuilder.Entity<AuthorizationDetails>().Ignore(details => details.AuthBlob);
-        }
     }
 }

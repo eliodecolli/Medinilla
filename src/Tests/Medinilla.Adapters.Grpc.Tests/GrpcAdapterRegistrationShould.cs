@@ -7,7 +7,7 @@ namespace Medinilla.Adapters.Grpc.Tests;
 public class GrpcAdapterRegistrationShould
 {
     [Fact]
-    public void ResolveBothGrpcServices()
+    public void ResolveAllGrpcServices()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -16,6 +16,7 @@ public class GrpcAdapterRegistrationShould
 
         Assert.NotNull(provider.GetRequiredService<MedinillaGrpc>());
         Assert.NotNull(provider.GetRequiredService<MedinillaQueryGrpc>());
+        Assert.NotNull(provider.GetRequiredService<ProvisioningGrpc>());
     }
 
     [Fact]

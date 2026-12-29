@@ -1,4 +1,5 @@
 using Medinilla.Core.Abstractions;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Authorization;
 using Medinilla.Core.Configuration;
 using Medinilla.Core.DataAccess.Relational;
@@ -29,6 +30,7 @@ public static class ServiceExtensions
         configure?.Invoke(options);
 
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
+        services.TryAddSingleton(options);
         services.AddOcppJson();
 
         if (options.ConfigureDbContext is not null)
@@ -56,6 +58,9 @@ public static class ServiceExtensions
         services.AddScoped<ITariffService, TariffService>();
         services.AddScoped<ICommandExecutionService, CommandExecutionService>();
         services.AddScoped<IChargerService, ChargerService>();
+        services.AddScoped<IChargerProvisioningService, ChargerProvisioningService>();
+        services.AddScoped<IChargerCredentialSource, DatabaseChargerCredentialSource>();
+        services.TryAddScoped<IChargerCredentialNotifier, NoOpChargerCredentialNotifier>();
 
         services.AddScoped<IApplicationEventEmitter, ApplicationEventEmitter>();
         services.AddScoped<BootupEventMapper>();

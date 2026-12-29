@@ -32,21 +32,16 @@ public sealed class BootNotificationAction(
                 notification.ChargingStation.Model,
                 notification.ChargingStation.SerialNumber,
                 notification.ChargingStation.FirmwareVersion);
-            await service.ProcessBootup(clientIdentifier, boot);
+            var bootupResult = await service.ProcessBootup(clientIdentifier, boot);
+            if (bootupResult == BootupResult.Rejected)
+            {
+                return RejectedResponse(call, timeProvider);
+            }
         }
         catch (Exception ex)
         {
             _logger.LogError($"[{clientIdentifier}]: Error while processing BootNotification request: {ex}");
-            return new RpcResult()
-            {
-                Result = call.CreateResult(new BootNotificationResponse(ChargerBootDefaults.IntervalSeconds, RegistrationStatusEnum.Rejected, new StatusInfo()
-                {
-                    ReasonCode = BootReasonCode.BootError.Code,
-                    AdditionalInfo = BootReasonCode.BootError.Detail,
-                }, timeProvider.GetUtcNow().UtcDateTime)),
-                Error = null,
-                ReturnToCS = true,
-            };
+            return RejectedResponse(call, timeProvider);
         }
 
         return new RpcResult()
@@ -60,4 +55,15 @@ public sealed class BootNotificationAction(
             ReturnToCS = true
         };
     }
+
+    private static RpcResult RejectedResponse(OcppCallRequest call, TimeProvider timeProvider) => new()
+    {
+        Result = call.CreateResult(new BootNotificationResponse(ChargerBootDefaults.IntervalSeconds, RegistrationStatusEnum.Rejected, new StatusInfo()
+        {
+            ReasonCode = BootReasonCode.BootError.Code,
+            AdditionalInfo = BootReasonCode.BootError.Detail,
+        }, timeProvider.GetUtcNow().UtcDateTime)),
+        Error = null,
+        ReturnToCS = true,
+    };
 }

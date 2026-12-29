@@ -121,6 +121,27 @@ public class BootNotificationActionShould
     }
 
     [Fact]
+    public async Task ReturnRejectedWithANonZeroIntervalWhenTheServiceRejectsTheBoot()
+    {
+        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))
+            .ReturnsAsync(BootupResult.Rejected);
+
+        var result = await CreateAction().Execute(
+            CreateCall("""{"chargePointVendor":"Vendor","chargePointModel":"Model"}"""),
+            "station-1");
+
+        Assert.Null(result.Error);
+        Assert.NotNull(result.Result);
+        var root = ResponseSchemaAssertions.AssertMatches("BootNotificationResponse", result.Result.Payload);
+        Assert.Equal("2026-01-02T15:00:00Z", root.GetProperty("currentTime").GetString());
+        var response = JsonSerializer.Deserialize<BootNotificationResponse>(
+            result.Result.Payload!,
+            OcppPayloadSerializer.PayloadJsonOptions)!;
+        Assert.Equal(RegistrationStatusEnum.Rejected, response.Status);
+        Assert.True(response.Interval > 0);
+    }
+
+    [Fact]
     public async Task ReturnRejectedWithANonZeroIntervalWhenTheBootFails()
     {
         _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))

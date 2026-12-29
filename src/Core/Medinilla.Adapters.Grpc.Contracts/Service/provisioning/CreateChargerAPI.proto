@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Provisioning";
+
+import "Contracts/provisioning/PasswordFormat.proto";
+
+package medinilla.core.grpc.provisioning;
+
+message CreateChargerRequest {
+    string account_id = 1;
+    string client_identifier = 2;
+    string password_hex = 3;
+    string password_text = 4;
+    PasswordFormat format = 5;
+}
+
+message CreateChargerResponse {
+    string id = 1;
+    string client_identifier = 2;
+    string account_id = 3;
+    string password_hex = 4;
+    string password_text = 5;
+    int32 version = 6;
+    bool propagated = 7;
+}

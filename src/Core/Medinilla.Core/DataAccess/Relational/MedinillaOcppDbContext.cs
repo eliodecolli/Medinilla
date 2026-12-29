@@ -26,6 +26,7 @@ public class MedinillaOcppDbContext(
         modelBuilder.Entity<Account>().ToTable("core_account");
         modelBuilder.Entity<AccountSettings>().ToTable("core_account_settings");
         modelBuilder.Entity<ChargingStation>().ToTable("core_charging_station");
+        modelBuilder.Entity<ChargerCredential>().ToTable("core_charger_credential");
         modelBuilder.Entity<EvseConnector>().ToTable("core_evse_connector");
         modelBuilder.Entity<Tariff>().ToTable("core_tariff");
         modelBuilder.Entity<IdToken>().ToTable("core_id_token");
@@ -34,7 +35,12 @@ public class MedinillaOcppDbContext(
 
         modelBuilder.Entity<IdToken>().HasIndex(c => new { c.ChargingStationId, c.NormalizedToken });
 
-        modelBuilder.Entity<ChargingStation>().HasIndex(c => c.ClientIdentifier);
+        modelBuilder.Entity<ChargingStation>().HasIndex(c => c.ClientIdentifier).IsUnique();
+        modelBuilder.Entity<ChargerCredential>().HasKey(c => c.ChargingStationId);
+        modelBuilder.Entity<ChargerCredential>().Property(c => c.Version).IsConcurrencyToken();
+        modelBuilder.Entity<ChargerCredential>().HasOne(c => c.ChargingStation)
+            .WithOne()
+            .HasForeignKey<ChargerCredential>(c => c.ChargingStationId);
         modelBuilder.Entity<ChargingStation>().Property(c => c.RegistrationStatus)
             .HasConversion<string>();
         modelBuilder.Entity<ChargingStation>().Property(c => c.Status)

@@ -33,7 +33,11 @@ public sealed class BootNotificationAction(
                     ? notification.ChargeBoxSerialNumber
                     : notification.ChargePointSerialNumber,
                 notification.FirmwareVersion);
-            await service.ProcessBootup(clientIdentifier, boot);
+            var bootupResult = await service.ProcessBootup(clientIdentifier, boot);
+            if (bootupResult == BootupResult.Rejected)
+            {
+                return RejectedResponse(call, timeProvider);
+            }
 
             return new RpcResult
             {
@@ -50,17 +54,19 @@ public sealed class BootNotificationAction(
         catch (Exception ex)
         {
             logger.LogError(ex, "[{ClientIdentifier}]: Error while processing BootNotification request", clientIdentifier);
-            return new RpcResult
-            {
-                Result = call.CreateResult(new BootNotificationResponse
-                {
-                    Status = RegistrationStatusEnum.Rejected,
-                    CurrentTime = timeProvider.GetUtcNow().UtcDateTime,
-                    Interval = ChargerBootDefaults.IntervalSeconds,
-                }),
-                Error = null,
-                ReturnToCS = true,
-            };
+            return RejectedResponse(call, timeProvider);
         }
     }
+
+    private static RpcResult RejectedResponse(OcppCallRequest call, TimeProvider timeProvider) => new()
+    {
+        Result = call.CreateResult(new BootNotificationResponse
+        {
+            Status = RegistrationStatusEnum.Rejected,
+            CurrentTime = timeProvider.GetUtcNow().UtcDateTime,
+            Interval = ChargerBootDefaults.IntervalSeconds,
+        }),
+        Error = null,
+        ReturnToCS = true,
+    };
 }

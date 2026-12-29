@@ -1,5 +1,6 @@
 using Medinilla.Core;
 using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Authorization;
 using Medinilla.Core.DataAccess.Relational;
@@ -28,6 +29,9 @@ public class ServiceRegistrationShould
             typeof(MedinillaOcppDbContext),
             typeof(IAuthorizationService),
             typeof(IChargerService),
+            typeof(IChargerProvisioningService),
+            typeof(IChargerCredentialSource),
+            typeof(IChargerCredentialNotifier),
             typeof(ICommandExecutionService),
             typeof(IHeartbeatService),
             typeof(IIdTokenService),

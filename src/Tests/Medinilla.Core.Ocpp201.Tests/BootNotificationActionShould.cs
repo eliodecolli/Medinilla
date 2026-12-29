@@ -48,6 +48,22 @@ public class BootNotificationActionShould
     }
 
     [Fact]
+    public async Task ReturnRejectedWithANonZeroIntervalWhenTheServiceRejectsTheBoot()
+    {
+        _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))
+            .ReturnsAsync(BootupResult.Rejected);
+
+        var result = await CreateAction().Execute(CreateCall(), "station-1");
+
+        Assert.Null(result.Error);
+        Assert.NotNull(result.Result);
+        var response = result.Result.As<BootNotificationResponse>();
+        Assert.Equal(RegistrationStatusEnum.Rejected, response.Status);
+        Assert.Equal(BootReasonCode.BootError.Code, response.StatusInfo.ReasonCode);
+        Assert.True(response.Interval > 0);
+    }
+
+    [Fact]
     public async Task ReturnRejectedWhenTheServiceFailsToProcessTheBoot()
     {
         _service.Setup(s => s.ProcessBootup("station-1", It.IsAny<ChargerBoot>()))

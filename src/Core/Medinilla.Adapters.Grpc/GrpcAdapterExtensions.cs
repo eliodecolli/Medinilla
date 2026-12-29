@@ -11,6 +11,7 @@ public static class GrpcAdapterExtensions
     {
         services.AddSingleton<MedinillaGrpc>();
         services.AddSingleton<MedinillaQueryGrpc>();
+        services.AddSingleton<ProvisioningGrpc>();
         services.AddGrpc();
         return services;
     }
@@ -19,6 +20,7 @@ public static class GrpcAdapterExtensions
     {
         endpoints.MapGrpcService<MedinillaGrpc>();
         endpoints.MapGrpcService<MedinillaQueryGrpc>();
+        endpoints.MapGrpcService<ProvisioningGrpc>();
         return endpoints;
     }
 }

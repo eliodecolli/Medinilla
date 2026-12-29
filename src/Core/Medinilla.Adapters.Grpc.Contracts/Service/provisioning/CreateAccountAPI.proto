@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Provisioning";
+
+package medinilla.core.grpc.provisioning;
+
+message CreateAccountRequest {
+    string name = 1;
+}
+
+message CreateAccountResponse {
+    string account_id = 1;
+}

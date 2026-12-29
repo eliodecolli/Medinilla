@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Provisioning";
+
+import "Service/provisioning/CreateAccountAPI.proto";
+import "Service/provisioning/CreateChargerAPI.proto";
+import "Service/provisioning/SetChargerPasswordAPI.proto";
+import "Service/provisioning/RevokeChargerCredentialAPI.proto";
+
+package medinilla.core.grpc.provisioning;
+
+service ProvisioningService {
+    rpc CreateAccount (CreateAccountRequest) returns (CreateAccountResponse) {}
+    rpc CreateCharger (CreateChargerRequest) returns (CreateChargerResponse) {}
+    rpc SetChargerPassword (SetChargerPasswordRequest) returns (SetChargerPasswordResponse) {}
+    rpc RevokeChargerCredential (RevokeChargerCredentialRequest) returns (RevokeChargerCredentialResponse) {}
+}

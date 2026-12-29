@@ -109,6 +109,7 @@ public class AuthorizationAlgorithmsShould
             context,
             new FakeApplicationEventEmitter(),
             new BootupEventMapper(),
+            new MedinillaCoreOptions { AutoRegisterAccountName = "MedinillaTest-Core" },
             NullLogger<ChargingStationBooting>.Instance);
         await booting.ProcessBootup(
             "station-1",
