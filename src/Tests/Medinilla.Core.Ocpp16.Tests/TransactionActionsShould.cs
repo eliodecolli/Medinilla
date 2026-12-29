@@ -564,6 +564,9 @@ public class TransactionActionsShould : IDisposable
         var payload = Assert.IsType<TransactionLifecycleEvent>(ended.Payload);
         Assert.False(payload.HasConsumptionWh);
         Assert.Equal("MeterWentBackwards", payload.ReviewReason);
+        Assert.Single(_logger.Entries, entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.Message.Contains($"consumption is unknown for tx={transactionId} (MeterWentBackwards)"));
     }
 
     [Fact]
@@ -590,6 +593,9 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(afterRetry.ReviewReason);
         Assert.Single(_eventEmitter.Events,
             e => e.EventType == WebhookEventTypes.TransactionEnded);
+        Assert.Single(_logger.Entries, entry =>
+            entry.Level == LogLevel.Information &&
+            entry.Message.Contains($"final consumption 50 Wh for tx={transactionId}"));
     }
 
     [Theory]

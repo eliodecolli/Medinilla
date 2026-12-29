@@ -389,6 +389,23 @@ public sealed class TransactionService(
         if (result.WasNewlyEnded)
         {
             var transaction = result.Transaction;
+            if (transaction.EnergyWh.HasValue)
+            {
+                logger.LogInformation(
+                    "{ci}: StopTransaction: Computed final consumption {cp} Wh for tx={tx}",
+                    clientIdentifier,
+                    transaction.EnergyWh,
+                    transaction.Number);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "{ci}: StopTransaction: Final consumption is unknown for tx={tx} ({reason})",
+                    clientIdentifier,
+                    transaction.Number,
+                    transaction.ReviewReason?.ToString() ?? "no start reading");
+            }
+
             var snapshot = new TransactionLifecycleSnapshot(
                 clientIdentifier,
                 result.AccountId,
