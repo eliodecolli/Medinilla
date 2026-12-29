@@ -896,6 +896,37 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.DoesNotContain(await _host.GetStoredConfigurationAsync(ChargerId), key => key.Key == "AuthorizationKey");
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task LetAChargerLogInWithTheHexadecimalTextOfItsNewKey(bool accepts, bool upperCase)
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = _ => Task.FromResult<string?>(accepts ? """{"status":"Accepted"}""" : null);
+
+        var rotation = await _host.Ocpp16Client.RotateAuthorizationKeyAsync(
+            new RotateAuthorizationKeyRequest { ClientIdentifier = ChargerId });
+        var call = await charger.WaitForCallAsync("ChangeConfiguration");
+        var keyHex = AssertRotationKeyCall(call, rotation.CorrelationId);
+        if (accepts)
+        {
+            await charger.WaitForCloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        await using var reconnected = await Ocpp16Charger.ConnectAsync(
+            _host, ChargerId, upperCase ? keyHex.ToUpperInvariant() : keyHex);
+        var boot = await reconnected.BootAsync();
+
+        Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+        var credential = await _host.GetCredentialAsync(ChargerId);
+        Assert.Equal(2, credential.KeyVersion);
+        Assert.Null(credential.PendingKeyVersion);
+        await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+        await AssertConnectionRejectedAsync(ChargerId, new string('a', 40), "401");
+    }
+
     [Fact]
     public async Task KeepTheOldKeyWhenTheChargerRejectsTheRotation()
     {

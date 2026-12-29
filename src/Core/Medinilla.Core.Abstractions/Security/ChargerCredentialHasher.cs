@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Medinilla.Core.Abstractions.Security;
 
@@ -7,6 +8,7 @@ public static class ChargerCredentialHasher
     public const int SaltSize = 16;
     public const int HashSize = 32;
     public const int DefaultIterations = 100_000;
+    private const int HexKeyLength = 40;
 
     public static ChargerCredentialRecord Create(byte[] password, int version = 1)
     {
@@ -80,6 +82,26 @@ public static class ChargerCredentialHasher
             return false;
         }
 
+        return Matches(salt, hash, iterations, password)
+            || (TryReadHexKey(password, out var key) && Matches(salt, hash, iterations, key));
+    }
+
+    // OCPP 1.6 sends a 20-byte key as 40 hexadecimal characters. Some chargers then log in with
+    // those characters instead of the bytes, and refusing them would lock the charger out.
+    private static bool TryReadHexKey(byte[] password, out byte[] key)
+    {
+        key = [];
+        if (password.Length != HexKeyLength || !password.All(value => char.IsAsciiHexDigit((char)value)))
+        {
+            return false;
+        }
+
+        key = Convert.FromHexString(Encoding.ASCII.GetString(password));
+        return true;
+    }
+
+    private static bool Matches(byte[] salt, byte[] hash, int iterations, byte[] password)
+    {
         var candidate = Rfc2898DeriveBytes.Pbkdf2(
             password,
             salt,
