@@ -127,9 +127,13 @@ The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla
 
 `WebhookOptions` (`Medinilla.Transport.Webhooks/Configuration/WebhookOptions.cs`) binds `SectionName = "Webhooks"`. Signing secrets come from `WebhookOptions.Secrets` (bound from `Webhooks:Secrets:<ref>`, with case-insensitive keys); when a subscription's `SigningSecretRef` has no configured secret, it falls back to the `MEDINILLA_WEBHOOK_SECRET_<REF>` environment variable (non-alphanumeric characters in the reference become `_` and letters are uppercased). A missing secret, missing or duplicate `Id`, or invalid absolute HTTP(S) `Url` for an enabled subscription fails startup; disabled entries are skipped.
 
+The worker uses the default console logger. `appsettings.json` limits `System.Net.Http.HttpClient` logs to `Warning` and above.
+
 ## Monolith host (`Medinilla.Monolith`)
 
-`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, and the `Webhooks` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2). The monolith binds the same `Gateway` section as the gateway host (`Gateway:Protocols`, `Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport`, `Gateway:TrustedProxies`) and reads `Provisioning:AutoRegisterAccountName`; its `appsettings.Development.json` turns on development anonymous access, insecure transport and auto-registration for `MedinillaTest-Core`.
+`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, the `Webhooks` section and the `Serilog` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2). The monolith binds the same `Gateway` section as the gateway host (`Gateway:Protocols`, `Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport`, `Gateway:TrustedProxies`) and reads `Provisioning:AutoRegisterAccountName`; its `appsettings.Development.json` turns on development anonymous access, insecure transport and auto-registration for `MedinillaTest-Core`.
+
+`Serilog` sends logs whose `SourceContext` starts with `Medinilla.Transport.Webhooks` only to `logs/webhooks-<date>.log`, relative to the working directory: one file per day, 14 kept, `Information` and above. All other logs go to the console. A failed webhook delivery logs one `Warning` line with the status or error message and no stack trace. `System.Net.Http.HttpClient` is limited to `Warning` and above. In the monolith Docker image the working directory is `/app`, so these files are under `/app/logs` inside the container and do not appear in `docker logs`.
 
 ## Redis
 
@@ -245,4 +249,4 @@ as well; see [Charger Authentication](./charger-authentication.md#development-se
 | Add a WebApi replica | New instance ID and delivery channel, no config change; each replica runs its own delivery worker, owns the routes for its sockets, and keeps one sequencing queue per socket in memory |
 | Add a Core.Service replica | Competes for the work queue; each message goes to one consumer; Redis route and routing state is shared |
 | Restart a WebApi replica | New instance ID and delivery channel; its in-memory per-socket queues and route keeper state are lost with its sockets; stale charger route entries expire after 90 seconds and routing entries after 1 hour |
-| Scale the Monolith | It is single-replica with in-memory state; use the Redis transport for more than one replica |
+| Scale the Monolith | It is single-replica with in-memory state; use the split hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`, `Medinilla.Webhooks.Service`) with Redis for more than one replica |

@@ -30,7 +30,7 @@ Migrations run automatically via the `migrate` one-shot service. In the monolith
 
 ## Chargers
 
-Both stacks are for local use. They set the gateway host to `Development` and enable plain `ws://` (`Gateway__AllowInsecureTransport=true`), because they have no TLS, but `Gateway__AllowAnonymous` is `false` and every charger needs a password. OCPP 2.0.1 and OCPP 1.6J chargers connect to `ws://localhost:5033/ws/{chargerId}` and negotiate the version with `Sec-WebSocket-Protocol`; see [Gateway](../docs/documentation/gateway.md#subprotocol-choice). Create an account and the charger first with `CreateAccount` and `CreateCharger` on the gRPC API, then connect with HTTP Basic. See [Charger Authentication](../docs/documentation/charger-authentication.md).
+Both stacks are for local use. They set the gateway host to `Development` and enable plain `ws://` (`Gateway__AllowInsecureTransport=true`), because they have no TLS, but `Gateway__AllowAnonymous` is `false` and every charger needs a password. OCPP 2.0.1 and OCPP 1.6J chargers connect to `ws://localhost:5033/ws/{clientIdentifier}` and negotiate the version with `Sec-WebSocket-Protocol`; see [Gateway](../docs/documentation/gateway.md#subprotocol-choice). Create an account and the charger first with `CreateAccount` and `CreateCharger` on the gRPC API, then connect with HTTP Basic. See [Charger Authentication](../docs/documentation/charger-authentication.md).
 
 The gRPC API has no authentication, returns charger passwords, and is published on every network interface of the host. Do not expose port 5005 to an untrusted network.
 
@@ -39,5 +39,11 @@ Without those Development and insecure-transport overrides, the gateway host run
 ## Data
 
 No seed data is loaded. `src/dev/seed.sql` is a destructive wipe-and-reseed script for the dev database and is not run here. Each stack stores Postgres data in its own `medinilla-pgdata` volume, named by Docker with the Compose project prefix (`medinilla-monolith_medinilla-pgdata` or `medinilla-distributed_medinilla-pgdata`); the distributed stack also stores Redis data in `medinilla-distributed_medinilla-redisdata`.
+
+## Logs
+
+The monolith sends logs whose source context starts with `Medinilla.Transport.Webhooks` only to `logs/webhooks-<date>.log`, relative to the working directory: one file per day, 14 kept, `Information` and above. Everything else goes to the console. In the monolith image the working directory is `/app`, so the file is `/app/logs/webhooks-<date>.log` inside the container; `docker logs` does not show it and it is not on a volume.
+
+The distributed `webhooks` service logs to its own console. In both the monolith and `Medinilla.Webhooks.Service`, `System.Net.Http.HttpClient` logs only `Warning` and above. A failed webhook delivery is one `Warning` line without a stack trace.
 
 See [`docs/documentation/components.md`](../docs/documentation/components.md) for the component layout.
