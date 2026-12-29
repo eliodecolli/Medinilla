@@ -13,6 +13,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\..\Core\Medinilla.Logging\Medinilla.Logging.csproj"/>
         <ProjectReference Include="..\..\Core\Medinilla.Transport.Webhooks\Medinilla.Transport.Webhooks.csproj"/>
         <ProjectReference Include="..\..\Core\Medinilla.Transport.Redis\Medinilla.Transport.Redis.csproj"/>
     </ItemGroup>

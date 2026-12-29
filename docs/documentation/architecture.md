@@ -20,7 +20,7 @@ including between services, but must never reach an outside component.
 | Contracts | `Medinilla.Core.Abstractions` (`WAMP/`, `Transport/`, `Sequencing/`, `Events/`, `Security/`, `Interfaces/`, `Protos/events/`) | No |
 | Protocol modules | `Medinilla.Core.Ocpp201` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `Interfaces/`, `v1/Services/`), `Medinilla.Core.Ocpp16` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `Services/`, `Interfaces/`, `Configuration/`) | Yes |
 | Persistence | `Medinilla.Persistence` (`Migrations/`, design-time factory) | Yes |
-| Outside components | `Medinilla.Gateway`, `Medinilla.Sequencing`, `Medinilla.Transport.Redis`, `Medinilla.Transport.InProcess`, `Medinilla.Transport.Webhooks`, `Medinilla.Adapters.Grpc`, hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`, `Medinilla.Webhooks.Service`, `Medinilla.Monolith`) | No |
+| Outside components | `Medinilla.Gateway`, `Medinilla.Sequencing`, `Medinilla.Transport.Redis`, `Medinilla.Transport.InProcess`, `Medinilla.Transport.Webhooks`, `Medinilla.Adapters.Grpc`, `Medinilla.Logging`, hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`, `Medinilla.Webhooks.Service`, `Medinilla.Monolith`) | No |
 | Transport contracts | `Medinilla.Adapters.Grpc.Contracts` protos, `Medinilla.Transport.Redis` `Protos/comms` protos | n/a |
 
 Read models produced for outside components live in `Medinilla.Core/Services/` (`ChargerReadModel`,

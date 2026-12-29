@@ -50,6 +50,7 @@ The libraries live in `src/Core`, and the hosts that compose them live in `src/S
 | --- | --- |
 | `Medinilla.Core.Abstractions` | Kernel contracts: OCPP-J framing, transport, routing, sequencing and credential interfaces, event protos |
 | `Medinilla.Core` | Protocol-free kernel: domain model, persistence context, shared services and call router |
+| `Medinilla.Logging` | Shared Serilog setup: console, rolling file and opt-in Loki sinks |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 protocol module: DTOs, actions, commands and module models/services |
 | `Medinilla.Core.Ocpp16` | OCPP 1.6 protocol module: DTOs, actions, commands, configuration and module services |
 | `Medinilla.Persistence` | EF migrations and design-time factory |
@@ -134,6 +135,12 @@ docker compose -f docker/monolith/compose.yaml up --build
 ```
 
 The stack applies migrations on startup. See [`docker/README.md`](docker/README.md) for the distributed stack and configuration.
+
+### Logging
+
+All hosts use the shared `Medinilla.Logging` Serilog setup. The gateway and Core service log to the console. The monolith writes `Medinilla.Transport.Webhooks` logs to `logs/webhooks-<date>.log` (one file per day, 14 kept, `Information` and above) instead of its console; everything else goes to the console. The Webhooks service logs to both the console and `logs/webhooks-<date>.log` (same rollover and retention, `Information` and above). In the monolith and the Webhooks service, `System.Net.Http.HttpClient` logs only `Warning` and above.
+
+Loki shipping is off unless `Loki:Uri` (env `Loki__Uri`) is set to a non-blank value; `Loki:Tenant` (env `Loki__Tenant`) optionally sets the tenant header. When enabled, logs carry the labels `app` (`Medinilla.Core.Service`, `Medinilla.WebApi`, `Medinilla.Monolith` or `Medinilla.Webhooks.Service`) and `env` (lower-case hosting environment, such as `development` or `production`), and Loki receives all logs, including the monolith's webhook logs, at the host's global minimum levels. The Core service and gateway do not send logs to `http://localhost:3101` by default; to ship logs from `dotnet run`, set `Loki__Uri=http://localhost:3101` (for example against the Docker `observability` profile described in [`docker/README.md`](docker/README.md)).
 
 ## Testing
 

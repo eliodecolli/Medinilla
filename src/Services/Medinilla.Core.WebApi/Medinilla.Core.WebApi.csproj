@@ -8,14 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Serilog" Version="4.4.0" />
-    <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
-    <PackageReference Include="Serilog.Settings.Configuration" Version="10.0.0" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
-    <PackageReference Include="Serilog.Sinks.Grafana.Loki" Version="9.0.1" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Medinilla.Logging\Medinilla.Logging.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Gateway\Medinilla.Gateway.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Sequencing\Medinilla.Sequencing.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Transport.Redis\Medinilla.Transport.Redis.csproj" />

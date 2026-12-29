@@ -26,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Core\Medinilla.Logging\Medinilla.Logging.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Core.Abstractions\Medinilla.Core.Abstractions.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Core.Ocpp201\Medinilla.Core.Ocpp201.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Gateway\Medinilla.Gateway.csproj" />

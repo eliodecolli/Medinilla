@@ -241,3 +241,9 @@ Behavior notes:
   `HttpTimeoutSeconds` timeout is a failed attempt.
 - When no enabled subscription matches an event, the stream entry is acknowledged without
   an HTTP request.
+
+## Logging
+
+The service uses the shared `Medinilla.Logging` Serilog setup. Its `Serilog` configuration logs to the console and to a daily `logs/webhooks-<date>.log` file, keeping 14 files, at `Information` and above; `Microsoft.Hosting.Lifetime` stays at `Information` and `System.Net.Http.HttpClient` at `Warning`. In the container the working directory is `/app`, so the file is `/app/logs/webhooks-<date>.log`; it is not on a volume and is lost when the container is recreated.
+
+Loki shipping is opt-in: set `Loki:Uri` (env `Loki__Uri`) to the Loki base address, and optionally `Loki:Tenant` (env `Loki__Tenant`) for the tenant header. When `Loki:Uri` is unset or empty, no Loki sink is added. When enabled, entries carry the labels `app=Medinilla.Webhooks.Service` and `env=<lower-case hosting environment>`, and Loki receives all entries at the configured minimum levels.
