@@ -273,22 +273,6 @@ public class SequencingShould
             {
                 foreach (var frame in actions.ToCore)
                 {
-                    if (TestFrames.MessageType(frame) is 3 or 4)
-                    {
-                        activeOutbound--;
-                    }
-                }
-
-                foreach (var frame in actions.ToCharger)
-                {
-                    if (TestFrames.MessageType(frame) is 3 or 4)
-                    {
-                        activeInbound--;
-                    }
-                }
-
-                foreach (var frame in actions.ToCore)
-                {
                     if (TestFrames.MessageType(frame) == 2)
                     {
                         activeInbound++;
@@ -311,11 +295,22 @@ public class SequencingShould
             }
         }
 
+        // The reply itself frees the lane, so the call ends before the queue sees it.
+        // Counting it afterwards races with the next call.
+        void EndCall(ref int active)
+        {
+            lock (tracker)
+            {
+                active--;
+            }
+        }
+
         var respondInbound = Task.Run(async () =>
         {
             for (var i = 0; i < count; i++)
             {
                 var id = await inboundForwards.Reader.ReadAsync();
+                EndCall(ref activeInbound);
                 Track(queue.FromCore(TestFrames.Result(id)));
             }
         });
@@ -325,6 +320,7 @@ public class SequencingShould
             for (var i = 0; i < count; i++)
             {
                 var id = await outboundForwards.Reader.ReadAsync();
+                EndCall(ref activeOutbound);
                 Track(queue.FromCharger(TestFrames.Result(id)));
             }
         });
