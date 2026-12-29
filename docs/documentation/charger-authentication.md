@@ -42,7 +42,8 @@ Accepted length is 16 to 40 bytes; anything else is `INVALID_ARGUMENT`. The resp
 lower-case `password_hex` and contains a non-empty `password_text` only when the password was supplied or
 generated as text. The plain password is returned once and is never stored or logged; only a salted
 PBKDF2-SHA256 hash (16-byte salt, 32-byte output, 100,000 iterations) is stored. Comparison uses
-`CryptographicOperations.FixedTimeEquals`.
+`CryptographicOperations.FixedTimeEquals`. The hasher also accepts a password of exactly 40 hexadecimal
+characters when the 20 bytes it represents match the stored hash, for the current and the pending key.
 
 `client_identifier` and account names are 1 to 48 characters without `:`, `|` or control characters.
 `SetChargerPassword` clears a revoked flag and any pending rotation. `RevokeChargerCredential` keeps
@@ -151,15 +152,17 @@ outside `Development`.
    is refused before the password is read.
 2. **Basic header.** The header must be `Authorization: Basic ...`. The decoded bytes must start
    with `clientIdentifier + ":"` in UTF-8. The username must equal the identity in the URL; the rest
-   is the password as bytes, never converted to text.
+   is the password as bytes, never converted to text. For a 20-byte key, a charger may send either the
+   raw 20 bytes or its 40 hexadecimal characters.
 3. **Rate limit.** An attempt is counted before the password is checked.
 4. **Lookup.** `IChargerCredentialSource` returns the record (`Found`), `Unknown` or `Unavailable`.
 5. **Verify.** A matching, non-revoked current or pending key is allowed. The connection stores the
    key version that matched (`EffectiveKeyVersion` for the current key or `PendingKeyVersion` for a
-   pending key). A pending-key login is reported to `IChargerCredentialLoginReporter` for promotion. In
-   the split deployment the report is queued, so the old key still works until Core processes it. On a
-   mismatch or a revoked record the authenticator asks the source once more with `refresh: true` (rate
-   limited per charger) before refusing.
+   pending key). A password of exactly 40 hexadecimal characters also matches when the 20 bytes it
+   represents match the current or pending key hash. A pending-key login is reported to
+   `IChargerCredentialLoginReporter` for promotion. In the split deployment the report is queued, so the
+   old key still works until Core processes it. On a mismatch or a revoked record the authenticator asks
+   the source once more with `refresh: true` (rate limited per charger) before refusing.
 
 The authenticator never logs the header, the password or the hash.
 
