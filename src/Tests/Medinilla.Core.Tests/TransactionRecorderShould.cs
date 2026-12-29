@@ -109,6 +109,110 @@ public class TransactionRecorderShould : IDisposable
         Assert.Equal(0, sample.Timestamp.Ticks % TimeSpan.TicksPerMicrosecond);
     }
 
+    [Fact]
+    public async Task KeepTheFirstStopWhenPreserveExistingStopIsRequested()
+    {
+        var transactionId = await StartTransaction();
+        var firstEnd = Timestamp.AddMinutes(10);
+        await _recorder.StopAsync(new TransactionStopped(
+            _stationId,
+            transactionId,
+            null,
+            null,
+            null,
+            null,
+            firstEnd,
+            150m,
+            50m,
+            TransactionStopReason.Local,
+            "Local",
+            "stop-token",
+            null,
+            true,
+            null));
+        await _context.SaveChangesAsync();
+
+        var outcome = await _recorder.StopAsync(new TransactionStopped(
+            _stationId,
+            transactionId,
+            null,
+            null,
+            null,
+            null,
+            firstEnd.AddMinutes(5),
+            170m,
+            70m,
+            TransactionStopReason.Remote,
+            "Remote",
+            "other-token",
+            null,
+            false,
+            TransactionReviewReason.ConflictingStop,
+            PreserveExistingStop: true));
+        await _context.SaveChangesAsync();
+
+        Assert.False(outcome.WasNewlyEnded);
+        var stored = await _context.Set<Transaction>().AsNoTracking().SingleAsync();
+        Assert.Equal(firstEnd, stored.EndedAt);
+        Assert.Equal(150m, stored.MeterStopWh);
+        Assert.Equal(50m, stored.EnergyWh);
+        Assert.Equal(TransactionStopReason.Local, stored.StopReason);
+        Assert.Equal("Local", stored.RawStopReason);
+        Assert.Equal("stop-token", stored.StopToken);
+        Assert.Equal(TransactionReviewReason.ConflictingStop, stored.ReviewReason);
+    }
+
+    [Fact]
+    public async Task OverwriteTheExistingStopByDefault()
+    {
+        var transactionId = await StartTransaction();
+        var firstEnd = Timestamp.AddMinutes(10);
+        await _recorder.StopAsync(new TransactionStopped(
+            _stationId,
+            transactionId,
+            null,
+            null,
+            null,
+            null,
+            firstEnd,
+            150m,
+            50m,
+            TransactionStopReason.Local,
+            "Local",
+            "stop-token",
+            null,
+            true,
+            null));
+        await _context.SaveChangesAsync();
+
+        var outcome = await _recorder.StopAsync(new TransactionStopped(
+            _stationId,
+            transactionId,
+            null,
+            null,
+            null,
+            null,
+            firstEnd.AddMinutes(5),
+            170m,
+            70m,
+            TransactionStopReason.Remote,
+            "Remote",
+            "other-token",
+            null,
+            true,
+            null));
+        await _context.SaveChangesAsync();
+
+        Assert.False(outcome.WasNewlyEnded);
+        var stored = await _context.Set<Transaction>().AsNoTracking().SingleAsync();
+        Assert.Equal(firstEnd.AddMinutes(5), stored.EndedAt);
+        Assert.Equal(170m, stored.MeterStopWh);
+        Assert.Equal(70m, stored.EnergyWh);
+        Assert.Equal(TransactionStopReason.Remote, stored.StopReason);
+        Assert.Equal("Remote", stored.RawStopReason);
+        Assert.Equal("other-token", stored.StopToken);
+    }
+
     private async Task<Guid> StartTransaction()
     {
         var outcome = await _recorder.StartAsync(new TransactionStarted(

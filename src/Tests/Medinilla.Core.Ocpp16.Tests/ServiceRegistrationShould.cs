@@ -56,7 +56,11 @@ public class ServiceRegistrationShould
         Assert.NotNull(factory.GetAction(OcppActionNames.Heartbeat));
         Assert.NotNull(factory.GetAction(OcppActionNames.StatusNotification));
         Assert.NotNull(factory.GetAction(OcppActionNames.DataTransfer));
-        Assert.Equal(4, services.Count(d =>
+        Assert.NotNull(factory.GetAction(OcppActionNames.Authorize));
+        Assert.NotNull(factory.GetAction(OcppActionNames.StartTransaction));
+        Assert.NotNull(factory.GetAction(OcppActionNames.MeterValues));
+        Assert.NotNull(factory.GetAction(OcppActionNames.StopTransaction));
+        Assert.Equal(8, services.Count(d =>
             d.ServiceType == typeof(IOcppAction) && Equals(d.ServiceKey, OcppProtocols.Ocpp16)));
 
         var commands = scope.ServiceProvider.GetRequiredKeyedService<IOcppChargerCommandFactory>(OcppProtocols.Ocpp16);

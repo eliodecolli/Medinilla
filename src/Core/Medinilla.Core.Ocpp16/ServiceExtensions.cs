@@ -1,5 +1,7 @@
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.Interfaces.Services;
+using Medinilla.Core.Ocpp16.Services;
 using Medinilla.Core.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,6 +15,10 @@ public static class ServiceExtensions
         services.AddKeyedScoped<IOcppAction, HeartbeatAction>(OcppProtocols.Ocpp16);
         services.AddKeyedScoped<IOcppAction, StatusNotificationAction>(OcppProtocols.Ocpp16);
         services.AddKeyedScoped<IOcppAction, DataTransferAction>(OcppProtocols.Ocpp16);
+        services.AddKeyedScoped<IOcppAction, AuthorizeAction>(OcppProtocols.Ocpp16);
+        services.AddKeyedScoped<IOcppAction, StartTransactionAction>(OcppProtocols.Ocpp16);
+        services.AddKeyedScoped<IOcppAction, MeterValuesAction>(OcppProtocols.Ocpp16);
+        services.AddKeyedScoped<IOcppAction, StopTransactionAction>(OcppProtocols.Ocpp16);
     }
 
     public static IServiceCollection AddOcpp16(this IServiceCollection services)
@@ -23,6 +29,7 @@ public static class ServiceExtensions
             ReplyToUnknownMessageType: false));
 
         AddOcppActions(services);
+        services.AddScoped<ITransactionService, TransactionService>();
 
         return services;
     }

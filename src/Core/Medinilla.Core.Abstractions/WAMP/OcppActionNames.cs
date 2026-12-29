@@ -14,6 +14,12 @@ public static class OcppActionNames
 
     public const string StatusNotification = "StatusNotification";
 
+    public const string StartTransaction = "StartTransaction";
+
+    public const string MeterValues = "MeterValues";
+
+    public const string StopTransaction = "StopTransaction";
+
     public const string TransactionEvent = "TransactionEvent";
 
     public const string SetVariables = "SetVariables";

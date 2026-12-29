@@ -57,7 +57,8 @@ public sealed record TransactionStopped(
     string? StopToken,
     Guid? IdTokenId,
     bool IdConfirmed,
-    TransactionReviewReason? ReviewReason);
+    TransactionReviewReason? ReviewReason,
+    bool PreserveExistingStop = false);
 
 public sealed record StartOutcome(Transaction Transaction, bool WasNew);
 

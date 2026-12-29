@@ -277,49 +277,58 @@ public sealed class TransactionRecorder(
     private static bool ApplyStop(Transaction transaction, TransactionStopped fact)
     {
         var changed = false;
-        if (fact.EndedAt.HasValue)
+        var preserveEnd = fact.PreserveExistingStop && transaction.EndedAt.HasValue;
+        if (!preserveEnd)
         {
-            var endedAt = TimestampPrecision.TruncateToMicroseconds(fact.EndedAt.Value);
-            if (transaction.EndedAt != endedAt)
+            if (fact.EndedAt.HasValue)
             {
-                transaction.EndedAt = endedAt;
+                var endedAt = TimestampPrecision.TruncateToMicroseconds(fact.EndedAt.Value);
+                if (transaction.EndedAt != endedAt)
+                {
+                    transaction.EndedAt = endedAt;
+                    changed = true;
+                }
+            }
+            if (fact.MeterStopWh.HasValue && transaction.MeterStopWh != fact.MeterStopWh)
+            {
+                transaction.MeterStopWh = fact.MeterStopWh;
                 changed = true;
             }
-        }
-        if (fact.MeterStopWh.HasValue && transaction.MeterStopWh != fact.MeterStopWh)
-        {
-            transaction.MeterStopWh = fact.MeterStopWh;
-            changed = true;
-        }
-        if (fact.EnergyWh.HasValue && transaction.EnergyWh != fact.EnergyWh)
-        {
-            transaction.EnergyWh = fact.EnergyWh;
-            changed = true;
-        }
-        if (fact.StopReason.HasValue && transaction.StopReason != fact.StopReason)
-        {
-            transaction.StopReason = fact.StopReason;
-            changed = true;
-        }
-        if (fact.RawStopReason is not null && transaction.RawStopReason != fact.RawStopReason)
-        {
-            transaction.RawStopReason = fact.RawStopReason;
-            changed = true;
-        }
-        if (fact.StopToken is not null && transaction.StopToken != fact.StopToken)
-        {
-            transaction.StopToken = fact.StopToken;
-            changed = true;
-        }
-        if (fact.IdTokenId.HasValue && transaction.IdTokenId is null && transaction.IdTokenId != fact.IdTokenId)
-        {
-            transaction.IdTokenId = fact.IdTokenId;
-            changed = true;
-        }
-        if (fact.IdConfirmed && !transaction.IdConfirmed)
-        {
-            transaction.IdConfirmed = true;
-            changed = true;
+            if (fact.EnergyWh.HasValue && transaction.EnergyWh != fact.EnergyWh)
+            {
+                transaction.EnergyWh = fact.EnergyWh;
+                changed = true;
+            }
+            if (fact.StopReason.HasValue && transaction.StopReason != fact.StopReason)
+            {
+                transaction.StopReason = fact.StopReason;
+                changed = true;
+            }
+            if (fact.RawStopReason is not null && transaction.RawStopReason != fact.RawStopReason)
+            {
+                transaction.RawStopReason = fact.RawStopReason;
+                changed = true;
+            }
+            if (fact.StopToken is not null && transaction.StopToken != fact.StopToken)
+            {
+                transaction.StopToken = fact.StopToken;
+                changed = true;
+            }
+            if (fact.IdTokenId.HasValue && transaction.IdTokenId is null && transaction.IdTokenId != fact.IdTokenId)
+            {
+                transaction.IdTokenId = fact.IdTokenId;
+                changed = true;
+            }
+            if (fact.IdConfirmed && !transaction.IdConfirmed)
+            {
+                transaction.IdConfirmed = true;
+                changed = true;
+            }
+            if (fact.ConnectorId.HasValue && transaction.ConnectorId != fact.ConnectorId)
+            {
+                transaction.ConnectorId = fact.ConnectorId;
+                changed = true;
+            }
         }
         if (fact.ReviewReason.HasValue && transaction.ReviewReason != fact.ReviewReason)
         {
@@ -329,11 +338,6 @@ public sealed class TransactionRecorder(
         if (fact.StopKey is not null && transaction.StopKey != fact.StopKey)
         {
             transaction.StopKey = fact.StopKey;
-            changed = true;
-        }
-        if (fact.ConnectorId.HasValue && transaction.ConnectorId != fact.ConnectorId)
-        {
-            transaction.ConnectorId = fact.ConnectorId;
             changed = true;
         }
 
