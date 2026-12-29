@@ -21,11 +21,15 @@ internal sealed class Ocpp201Charger : IAsyncDisposable
     public static async Task<Ocpp201Charger> ConnectAsync(
         SimulatorHost host,
         string chargerId,
+        string? password,
         CancellationToken ct = default)
     {
+        var authorization = password is null
+            ? null
+            : OcppWebSocketClient.CreateBasicAuthorization(chargerId, password);
         Ocpp201Charger? charger = null;
         var connection = new OcppWebSocketClient(call => Task.FromResult(charger!.AnswerCall(call)));
-        await connection.ConnectAsync(host.WebSocketUri(chargerId), SubProtocol, ct);
+        await connection.ConnectAsync(host.WebSocketUri(chargerId), SubProtocol, authorization, ct);
         charger = new Ocpp201Charger(connection);
         connection.StartReceiving();
         return charger;
@@ -169,6 +173,9 @@ internal sealed class Ocpp201Charger : IAsyncDisposable
     }
 
     public void Drop() => _connection.Drop();
+
+    public Task<(System.Net.WebSockets.WebSocketCloseStatus? Status, string? Description)> WaitForCloseAsync(
+        CancellationToken ct = default) => _connection.WaitForCloseAsync(ct);
 
     public Task CloseAsync() => _connection.CloseAsync();
 

@@ -8,7 +8,7 @@ sidebar_position: 8
 
 Project: `Medinilla.Gateway` (`src/Core/Medinilla.Gateway`)
 
-Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side. Each `ChargerSocket` owns one `IOcppMessageQueue` from `Medinilla.Sequencing` and runs per-socket call sequencing itself.
+Accepts charger WebSockets and hands frames to `IChargerIngress`. The component references only `Medinilla.Core.Abstractions`; it does not know which transport or core version is on the other side. Each `ChargerSocket` owns one `IOcppMessageQueue` from `Medinilla.Sequencing` and runs per-socket call sequencing itself. Authentication and credential management are described in [Charger Authentication](./charger-authentication.md).
 
 ## Entry points
 
@@ -17,10 +17,26 @@ Accepts charger WebSockets and hands frames to `IChargerIngress`. The component 
 ```csharp
 public static IServiceCollection AddOcppWebSocketGateway(
     this IServiceCollection services,
+    IConfiguration configuration,
+    IHostEnvironment? environment = null)
+
+public static IServiceCollection AddOcppWebSocketGateway(
+    this IServiceCollection services,
     Action<GatewayOptions>? configure = null)
 ```
 
-Registers `GatewayOptions`, `ConnectionRegistry` (also exposed as `IChargerConnections`), the `IChargerAuthenticator` (allow-all default when none is registered), `TimeProvider`, and a transient `ChargerSocket`. `ChargerSocket` depends on `IOcppMessageQueue`, so the host must also call `AddOcppJSequencing()`; without it the socket cannot be resolved and the host fails at startup.
+The configuration overload binds `GatewayOptions` from the `Gateway` section and rejects
+`Gateway:AllowAnonymous` and `Gateway:AllowInsecureTransport` outside Development.
+`AddOcppWebSocketGateway` registers `GatewayOptions`, `ConnectionRegistry` (also exposed as
+`IChargerConnections`), `BasicChargerAuthenticator` by default (`AllowAllChargerAuthenticator` when
+`Gateway:AllowAnonymous` is set), `TimeProvider`, a scoped `IChargerCredentialSource` that answers
+unavailable unless the host registers a real one, and a transient `ChargerSocket`. `ChargerSocket`
+depends on `IOcppMessageQueue`, so the host must also call `AddOcppJSequencing()`; without it the
+socket cannot be resolved and the host fails at startup.
+
+`UseOcppGatewayForwardedHeaders()` applies `X-Forwarded-For` and `X-Forwarded-Proto` only when
+`Gateway:TrustedProxies` is non-empty and only from those addresses or networks. See
+[Trusted proxies and TLS](./charger-authentication.md#trusted-proxies-and-tls).
 
 `GatewayEndpointExtensions.cs`
 
@@ -40,11 +56,19 @@ Route: `GET /ws/{clientIdentifier}`
 | --- | --- |
 | Request is not a WebSocket request | `400 Bad Request` — `Only websocket connections are allowed.` |
 | `clientIdentifier` is missing or empty | `400 Bad Request` — `Client Identifier must be provided.` |
-| `IChargerAuthenticator.AuthenticateAsync` returns `false` | `401 Unauthorized` — `Unauthorized.` |
+| Unknown charger | `404 Not Found` — `Unknown charger.` |
+| Missing/malformed credentials, wrong identity or password, revoked credential | `401 Unauthorized` — `Unauthorized.` with `WWW-Authenticate: Basic realm="ocpp"` |
+| Plain HTTP without `Gateway:AllowInsecureTransport` | `403 Forbidden` — `HTTPS is required.` |
+| Rate limit exceeded | `429 Too Many Requests` — `Too many authentication attempts.` |
+| Credential source unavailable | `503 Service Unavailable` — `Authentication is unavailable.` |
 | No offered subprotocol matches `GatewayOptions.Protocols` (or the client offers none) | WebSocket upgrade without a `Sec-WebSocket-Protocol` header, then closed at once with `ProtocolError` (1002) and `No common subprotocol.`; no session is created |
 | Accepted with a negotiated subprotocol | WebSocket upgrade; `ChargerSocket.Consume` runs until the socket closes |
 
-`IChargerAuthenticator` runs before the upgrade, so a rejection never accepts the socket. The default `AllowAllChargerAuthenticator` accepts every charger; register another implementation to replace it.
+`IChargerAuthenticator` runs before the upgrade, so a rejection never accepts the socket. The default
+`BasicChargerAuthenticator` requires HTTP Basic credentials for the URL identity;
+`Gateway:AllowAnonymous` (Development only) switches to `AllowAllChargerAuthenticator`. See
+[Charger Authentication](./charger-authentication.md) for the full flow, rate limits and status
+codes.
 
 ## Subprotocol choice
 
@@ -59,17 +83,19 @@ ChargerSocket(
     ILogger<ChargerSocket> logger,
     IChargerIngress ingress,
     ConnectionRegistry registry,
-    IOcppMessageQueue queue)
+    IOcppMessageQueue queue,
+    IServiceScopeFactory? scopeFactory = null)
 ```
 
-Each socket gets a new connection id (a `Guid`) and one `IOcppMessageQueue` instance. `Consume(WebSocket webSocket, string clientIdentifier, string protocol)`:
+Each socket gets a new connection id (a `Guid`) and one `IOcppMessageQueue` instance. `Consume(WebSocket webSocket, string clientIdentifier, string protocol, int? credentialVersion = null)`:
 
-1. Builds `ChargerSession(clientIdentifier, connectionId, protocol)`.
-2. Calls `registry.Register(chargerId, connectionId, this)`.
+1. Builds `ChargerSession(clientIdentifier, connectionId, protocol)` and stores the authenticated credential version (if any).
+2. Calls `registry.Register(chargerId, connectionId, this)`; this closes a previous socket of the same charger.
 3. Calls `ingress.ConnectAsync(session)` (in Redis this registers the charger route).
-4. Starts the sweep loop: when `queue.SweepInterval` is positive, a `PeriodicTimer` calls `Apply(session, queue.Sweep())` on each tick and logs errors without stopping.
-5. Enters the receive loop until the socket closes or the token cancels.
-6. Cancels its token, awaits the sweep loop, and calls `EndAsync`.
+4. When a credential version is present, rechecks the credential source immediately and starts the 5-minute recheck loop; a newer version, revoked record or removed charger closes the socket.
+5. Starts the sweep loop: when `queue.SweepInterval` is positive, a `PeriodicTimer` calls `Apply(session, queue.Sweep())` on each tick and logs errors without stopping.
+6. Enters the receive loop until the socket closes or the token cancels.
+7. Cancels its token, awaits the sweep and recheck loops, and calls `EndAsync`.
 
 **Register before connect:** the socket is registered in `ConnectionRegistry` before `ConnectAsync` registers its route. A queued outbound CALL sent once the route exists can therefore be delivered to this socket immediately.
 
@@ -83,19 +109,25 @@ Received messages are passed through `queue.FromCharger(frame)` and the returned
 
 | Method | Behaviour |
 | --- | --- |
-| `Register(chargerId, connectionId, socket)` | Last registration wins: a reconnecting charger replaces its stale socket. |
+| `Register(chargerId, connectionId, socket)` | Last registration wins: a reconnecting charger replaces its stale socket and closes it with `Superseded by a new connection`. |
 | `Remove(chargerId, connectionId)` | Removes the entry only when its stored connection id matches; a stale connection's teardown cannot remove its successor. |
 | `SendAsync(chargerId, connectionId, frame, ct)` | Drops and returns `false` when there is no entry or the stored connection id differs. Otherwise writes to the owning socket via `ChargerSocket.WriteAsync` (which runs the socket's `FromCore` queue) and returns its result. Deliveries for another connection id are dropped. |
+| `CloseAsync(chargerId, reason, ct)` | Closes every socket of the charger on this gateway with the given reason. |
 
 ## Registration
 
 ```csharp
-services.AddOcppWebSocketGateway();
+services.AddOcppWebSocketGateway(configuration, environment);
 // ... transport registration ...
 services.AddOcppJSequencing();
 // ...
+app.UseOcppGatewayForwardedHeaders();
 app.UseWebSockets();
 app.MapOcppWebSocketGateway();
 ```
 
-Register an `IChargerAuthenticator` to replace the allow-all default. The gateway host (`Medinilla.Core.WebApi`) and `Medinilla.Monolith` compose it this way. `AddOcppJSequencing()` registers the transient `IOcppMessageQueue` that each `ChargerSocket` resolves; a gateway host without it fails at startup because the socket cannot be resolved. See [Sequencing](./sequencing.md).
+`Medinilla.Core.WebApi` and `Medinilla.Monolith` compose it this way. The default
+`BasicChargerAuthenticator` replaces the old allow-all default; `Gateway:AllowAnonymous` is only for
+Development. `AddOcppJSequencing()` registers the transient `IOcppMessageQueue` that each
+`ChargerSocket` resolves; a gateway host without it fails at startup because the socket cannot be
+resolved. See [Sequencing](./sequencing.md) and [Charger Authentication](./charger-authentication.md).

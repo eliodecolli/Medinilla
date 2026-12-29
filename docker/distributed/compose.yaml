@@ -66,6 +66,10 @@ services:
       context: ../../src
       dockerfile: ../docker/dockerfiles/gateway.Dockerfile
     environment:
+      # Local stacks have no TLS. Development mode allows plain ws://, but passwords stay required.
+      ASPNETCORE_ENVIRONMENT: Development
+      Gateway__AllowInsecureTransport: "true"
+      Gateway__AllowAnonymous: "false"
       Redis__Uri: redis:6379
     ports:
       - "${GATEWAY_PORT:-5033}:5033"

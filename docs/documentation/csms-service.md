@@ -43,13 +43,14 @@ Reads only `options.WorkQueue` (`medinilla.core.request`) through `IReceiver` an
 
 `Core/CoreMessageDispatcher.cs` — `public sealed class CoreMessageDispatcher`
 
-`DispatchAsync(CoreMessage message)` creates a DI scope, parses `QueuedMessageRequest`, and dispatches its `Comms` payload to the keyed `IOcppCallRouter` for `Comms.Protocol`. An envelope with an empty protocol, or a protocol with no registered router, is logged at error level and dropped; there is no default protocol.
+`DispatchAsync(CoreMessage message)` creates a DI scope, parses `QueuedMessageRequest`, and handles a credential lookup first: an envelope with `CredentialRequest` goes to `RedisCredentialRequestHandler` before the payload/protocol check and returns. Otherwise it dispatches its `Comms` payload to the keyed `IOcppCallRouter` for `Comms.Protocol`. An envelope with an empty protocol, or a protocol with no registered router, is logged at error level and dropped; there is no default protocol.
 
-| `CommsMessageType` | Router call |
+| Message | Handler |
 | --- | --- |
-| `OcppFrame` | `HandleFrameAsync(new IngressFrame(request.ClientIdentifier, comms.ConnectionIdentifier, request.RoutingKey, comms.Payload.ToByteArray()))` |
-| `ClientConnect` | Logged at debug and ignored (legacy gateways may still send it) |
-| `ClientDisconnect` | `HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier)` |
+| `CredentialRequest` | `RedisCredentialRequestHandler.HandleAsync`: reads the credential through `IChargerCredentialSource` (PostgreSQL), fills the Redis cache on `Found`, and replies with `CredentialReply` on the request routing key. Unknown chargers are not cached. See [Charger Authentication](./charger-authentication.md#credential-lookup-and-the-redis-cache) |
+| `CommsMessageType.OcppFrame` | Router call `HandleFrameAsync(new IngressFrame(request.ClientIdentifier, comms.ConnectionIdentifier, request.RoutingKey, comms.Payload.ToByteArray()))` |
+| `CommsMessageType.ClientConnect` | Logged at debug and ignored (legacy gateways may still send it) |
+| `CommsMessageType.ClientDisconnect` | `HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier)` |
 | Anything else | Logged and dropped |
 
 An envelope without `Payload` is logged and dropped. Exceptions are caught and logged per message so malformed envelopes do not stop the worker.
@@ -164,7 +165,7 @@ Implementation pieces:
 
 ## Query service
 
-`Medinilla.Adapters.Grpc/Services/MedinillaQueryGrpc.cs` exposes `GetCharger` and `ListChargers`; `AddGrpcAdapter()` registers the gRPC services (`MedinillaGrpc` and `MedinillaQueryGrpc`) and `MapGrpcAdapter()` maps both.
+`Medinilla.Adapters.Grpc/Services/MedinillaQueryGrpc.cs` exposes `GetCharger` and `ListChargers`; `AddGrpcAdapter()` registers the gRPC services (`MedinillaGrpc`, `MedinillaQueryGrpc` and `ProvisioningGrpc`) and `MapGrpcAdapter()` maps them all.
 
 `IChargerService` returns `ChargerReadModel` / `IReadOnlyList<ChargerReadModel>` from `Medinilla.Core/Services/`.
 `ChargerService` (`src/Core/Medinilla.Core/Services/ChargerService.cs`) materializes the connector list, including the
@@ -190,6 +191,17 @@ The gRPC contracts carry the connector and station status fields:
 `StatusNotificationEvent` carries `connector_id`, `connector_status` and `timestamp`, and optional `evse_id`, `error_code`, `vendor_error_code`, `vendor_id` and `info`. A station status report has `connector_id = 0` and no `evse_id`; a connector reported without an EVSE also has no `evse_id`. Fault fields are present only while the charger reports them; a later report clears them.
 
 `BootupEvent.boot_reason` is optional and omitted when the charger supplied no boot reason.
+
+## Provisioning gRPC
+
+`Medinilla.Adapters.Grpc/Services/ProvisioningGrpc.cs` exposes `ProvisioningService` with `CreateAccount`,
+`CreateCharger`, `SetChargerPassword` and `RevokeChargerCredential`. It delegates to the scoped
+`IChargerProvisioningService` (`ChargerProvisioningService`), maps duplicate identities to
+`AlreadyExists`, unknown account or charger to `NotFound`, concurrency conflicts to `Aborted`, argument
+errors to `InvalidArgument`, and returns `propagated = false` when the notifier fails after the commit.
+**The gRPC API itself has no authentication** and now returns charger passwords, so it must stay on a
+private network. Input formats, status codes and propagation details are in
+[Charger Authentication](./charger-authentication.md#provisioning-over-grpc).
 
 ## gRPC mapping
 

@@ -1,6 +1,7 @@
 using System.Net;
 using Grpc.Net.Client;
 using Medinilla.Adapters.Grpc;
+using Medinilla.Adapters.Grpc.Contracts.Provisioning;
 using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Core.DataAccess.Relational;
@@ -26,6 +27,7 @@ internal sealed class SimulatorHost : IAsyncDisposable
     private readonly GrpcChannel _grpcChannel;
     private readonly string _databaseName;
     private readonly string _webSocketAddress;
+    private string? _accountId;
 
     private SimulatorHost(
         WebApplication app,
@@ -42,18 +44,23 @@ internal sealed class SimulatorHost : IAsyncDisposable
         _grpcChannel = GrpcChannel.ForAddress(grpcAddress);
         OcppClient = new OcppService.OcppServiceClient(_grpcChannel);
         QueryClient = new QueryService.QueryServiceClient(_grpcChannel);
+        ProvisioningClient = new ProvisioningService.ProvisioningServiceClient(_grpcChannel);
     }
 
     public OcppService.OcppServiceClient OcppClient { get; }
 
     public QueryService.QueryServiceClient QueryClient { get; }
 
+    public ProvisioningService.ProvisioningServiceClient ProvisioningClient { get; }
+
     public WebhookCaptureServer Webhooks => _webhooks;
 
     public Uri WebSocketUri(string chargerId) =>
         new($"ws://{new Uri(_webSocketAddress).Authority}/ws/{Uri.EscapeDataString(chargerId)}");
 
-    public static async Task<SimulatorHost> StartAsync()
+    public static async Task<SimulatorHost> StartAsync(
+        bool allowAnonymous = false,
+        string? autoRegisterAccountName = null)
     {
         var webhooks = await WebhookCaptureServer.StartAsync();
         try
@@ -65,8 +72,6 @@ internal sealed class SimulatorHost : IAsyncDisposable
             {
                 ["ConnectionStrings:MedinillaCore"] = "Host=unused",
                 ["ASPNETCORE_ENVIRONMENT"] = "Development",
-                ["Provisioning:AutoRegisterAccountName"] = "MedinillaTest-Core",
-                ["Gateway:AllowAnonymous"] = "true",
                 ["Gateway:AllowInsecureTransport"] = "true",
                 ["Ocpp:Sequencing:InboundQueueLimit"] = "10",
                 ["Ocpp:Sequencing:CallTimeout"] = "00:00:20",
@@ -88,6 +93,15 @@ internal sealed class SimulatorHost : IAsyncDisposable
                 ["Webhooks:Subscriptions:0:EventTypes:4"] = "charger.registration.completed",
             });
 
+            if (allowAnonymous)
+            {
+                builder.Configuration["Gateway:AllowAnonymous"] = "true";
+            }
+            if (autoRegisterAccountName is not null)
+            {
+                builder.Configuration["Provisioning:AutoRegisterAccountName"] = autoRegisterAccountName;
+            }
+
             builder.WebHost.ConfigureKestrel(options =>
             {
                 options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1);
@@ -103,7 +117,6 @@ internal sealed class SimulatorHost : IAsyncDisposable
             app.MapOcppWebSocketGateway();
             app.MapGrpcAdapter();
 
-            await SeedAsync(databaseName);
             await app.StartAsync();
 
             var addresses = app.Services.GetRequiredService<IServer>()
@@ -121,6 +134,21 @@ internal sealed class SimulatorHost : IAsyncDisposable
             await webhooks.DisposeAsync();
             throw;
         }
+    }
+
+    public async Task<CreateChargerResponse> ProvisionChargerAsync(string chargerId, string password)
+    {
+        _accountId ??= (await ProvisioningClient.CreateAccountAsync(new CreateAccountRequest
+        {
+            Name = "simulator",
+        })).AccountId;
+
+        return await ProvisioningClient.CreateChargerAsync(new CreateChargerRequest
+        {
+            AccountId = _accountId,
+            ClientIdentifier = chargerId,
+            PasswordText = password,
+        });
     }
 
     public async Task<Guid> GetAuthorizationUserIdAsync(string chargerId)
@@ -164,15 +192,4 @@ internal sealed class SimulatorHost : IAsyncDisposable
             .UseLazyLoadingProxies()
             .UseInMemoryDatabase(databaseName)
             .Options;
-
-    private static async Task SeedAsync(string databaseName)
-    {
-        await using var context = new TestDbContext(CreateOptions(databaseName));
-        context.Set<Account>().Add(new Account
-        {
-            Id = Guid.NewGuid(),
-            Name = "MedinillaTest-Core",
-        });
-        await context.SaveChangesAsync();
-    }
 }

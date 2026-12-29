@@ -12,25 +12,25 @@ Libraries live under `src/Core/`, thin hosts under `src/Services/`, and tests un
 
 | Component (`src/Core/...`) | What it is | Public entry points |
 | --- | --- | --- |
-| `Medinilla.Core.Abstractions` | Kernel abstractions: ports (`IOcppCallRouter`, `OcppProtocols`, `Sequencing/*` route table, routing table, transport and constants, `Transport/IChargerIngress`, `IChargerConnections`, `IOcppMessageQueue`/`OcppQueueActions`, `ChargerSession`, `Events/IChargerEventPublisher`, `IChargerEventFeed`), OCPP-J framing (`WAMP/`, `OcppMessageParser`, `OcppPayloadSerializer`), event protos (`Protos/events`) | `AddOcppJson()` |
+| `Medinilla.Core.Abstractions` | Kernel abstractions: ports (`IOcppCallRouter`, `OcppProtocols`, `Sequencing/*` route table, routing table, transport and constants, `Transport/IChargerIngress`, `IChargerConnections`, `IOcppMessageQueue`/`OcppQueueActions`, `ChargerSession`, `Events/IChargerEventPublisher`, `IChargerEventFeed`, `Security/IChargerCredentialSource`, `IChargerCredentialNotifier`), `ChargerCredentialHasher`/`ChargerCredentialRecord`, OCPP-J framing (`WAMP/`, `OcppMessageParser`, `OcppPayloadSerializer`), event protos (`Protos/events`) | `AddOcppJson()` |
 | `Medinilla.Core` | Protocol-free kernel: domain model and `MedinillaOcppDbContext` (`DataAccess/Relational/`), shared services (`Services/`), authorization (`Authorization/`), events and mappers (`Events/`), shared call router and protocol contracts (`Routing/`) | `AddMedinillaCore(o => o.ConnectionString = …)`, `AddOcppProtocol(profile)` |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 module: DTOs in `DataTypes/`, actions in `Actions/`, commands in `Commands/`, module models and `Ocpp201EntityModelContributor` in `DataAccess/`, module services in `v1/Services/` | `AddOcpp201()` |
 | `Medinilla.Core.Ocpp16` | OCPP 1.6 module: DTOs in `DataTypes/`, actions in `Actions/` | `AddOcpp16()` |
 | `Medinilla.Persistence` | EF migrations and design-time factory (`MedinillaOcppDbContextFactory`) | none |
-| `Medinilla.Gateway` | WebSocket gateway: `ChargerSocket` (owns one `IOcppMessageQueue` and does all socket I/O), `ConnectionRegistry : IChargerConnections`, minimal-API endpoint `/ws/{clientIdentifier}`, `GatewayOptions.Protocols`, `IChargerAuthenticator` (allow-all default) | `AddOcppWebSocketGateway(o?)`, `MapOcppWebSocketGateway()` |
+| `Medinilla.Gateway` | WebSocket gateway: `ChargerSocket` (owns one `IOcppMessageQueue` and does all socket I/O), `ConnectionRegistry : IChargerConnections`, minimal-API endpoint `/ws/{clientIdentifier}`, `GatewayOptions` (`Protocols`, `AllowAnonymous`, `AllowInsecureTransport`, `TrustedProxies`), `BasicChargerAuthenticator` default (`AllowAllChargerAuthenticator` with `AllowAnonymous`), forwarded-header middleware | `AddOcppWebSocketGateway(IConfiguration, IHostEnvironment?)` / `AddOcppWebSocketGateway(o?)`, `MapOcppWebSocketGateway()`, `UseOcppGatewayForwardedHeaders()` |
 | `Medinilla.Sequencing` | Per-socket OCPP-J call sequencing at the gateway. `OcppJMessageQueue : IOcppMessageQueue` holds in-memory inbound and outbound lanes per socket with FIFOs, hand-over, inbound queue limit and timeouts; it returns `OcppQueueActions` (frames for Core, frames for the charger) and performs no I/O. `ChargerSocket` drives it, including the sweep timer. Registers a transient `IOcppMessageQueue` | `AddOcppJSequencing(o?)` |
-| `Medinilla.Transport.Redis` | Redis transport. `RedisTransportOptions { Uri, WorkQueue, Events { Stream, PayloadField, ConsumerGroup, ConsumerName } }`. Roles: `Gateway/` (`RedisChargerIngress`, `GatewayRouteKeeper`, `InstanceIdentifier`, `RedisDeliveryReader` + worker), `Core/` (`CoreMessageDispatcher`, `RedisCoreMessageSource`, `ChargerTransport`, `RedisRoutingTable`, `RedisChargerRouteTable`, work-queue worker), `Events/` (`RedisChargerEventPublisher`, `RedisChargerEventFeed`). `Messaging/` holds the old RealTime primitives (their namespace is still `Medinilla.RealTime`). Wire protos in `Protos/comms` (C# namespace `Medinilla.Transport.Redis.Comms`) | `AddRedisTransport(o).ForGateway()/.ForCore()/.ForEventPublisher()/.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
+| `Medinilla.Transport.Redis` | Redis transport. `RedisTransportOptions { Uri, WorkQueue, CredentialTtl, CredentialRequestTimeout, Events { Stream, PayloadField, ConsumerGroup, ConsumerName } }`. Roles: `Gateway/` (`RedisChargerIngress`, `GatewayRouteKeeper`, `InstanceIdentifier`, `RedisDeliveryReader` + worker, `RedisChargerCredentialSource`, `CredentialRequestTracker`, `RedisCredentialDisconnectSubscriber`), `Core/` (`CoreMessageDispatcher`, `RedisCoreMessageSource`, `ChargerTransport`, `RedisRoutingTable`, `RedisChargerRouteTable`, `RedisCredentialRequestHandler`, `RedisChargerCredentialNotifier`, work-queue worker), `Credentials/` (cache, keys, disconnect protos), `Events/` (`RedisChargerEventPublisher`, `RedisChargerEventFeed`). `Messaging/` holds the old RealTime primitives (their namespace is still `Medinilla.RealTime`). Wire protos in `Protos/comms` (C# namespace `Medinilla.Transport.Redis.Comms`) | `AddRedisTransport(o).ForGateway()/.ForCore()/.ForEventPublisher()/.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
 | `Medinilla.Transport.InProcess` | One process, one replica, in-memory state, no Redis. `InProcessChargerIngress` calls the keyed `IOcppCallRouter` directly; `InProcessChargerTransport` sends through `IChargerConnections`; `InMemoryChargerRouteTable` and `InMemoryRoutingTable` keep state in memory; no work queue. | `AddInProcessTransport()` |
 | `Medinilla.Transport.Webhooks` | Webhook delivery: `WebhookDeliveryProcessor`, dispatcher, signer, subscriptions; reads `IChargerEventFeed`, knows nothing about Redis | `AddWebhooks(o => …)`, `AddWebhookDeliveryWorker()` |
-| `Medinilla.Adapters.Grpc` | gRPC services `MedinillaGrpc` and `MedinillaQueryGrpc` (in `Services/`) and the gRPC-to-OCPP/query mappings (`Mapping/ocpp`, `Mapping/query`) | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
+| `Medinilla.Adapters.Grpc` | gRPC services `MedinillaGrpc`, `MedinillaQueryGrpc` and `ProvisioningGrpc` (in `Services/`) and the gRPC-to-OCPP/query mappings (`Mapping/ocpp`, `Mapping/query`) | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
 | `Medinilla.Adapters.Grpc.Contracts` | gRPC protos; C# namespaces `Medinilla.Adapters.Grpc.Contracts[.Service/.Query]` | none |
 
 Hosts (`src/Services/`): each has a `HostComposition.Configure(services, configuration)` with all registrations; `Program.cs` holds only bootstrap, middleware and `Map…()`.
 
-- `Medinilla.Core.WebApi` — gateway host, port 5033 HTTP/1. Gateway + `ForGateway()` + delivery worker + sequencing. Config `Comms:RequestQueue`, `Ocpp:Sequencing`, optional `Redis:Uri`.
-- `Medinilla.Core.Service` — core host, gRPC on 5005 HTTP/2. `AddMedinillaCore` + `AddOcpp201` + `AddOcpp16` + `ForCore().ForEventPublisher()` + gRPC adapter + work-queue worker. No sequencing: it has no sockets. Config `ConnectionStrings:MedinillaCore`, `RequestQueue` (embedded `settings.json`), `Webhooks:EventsStream`, `Webhooks:PayloadField`, optional `Redis:Uri`.
+- `Medinilla.Core.WebApi` — gateway host, port 5033 HTTP/1. Gateway + `ForGateway()` + delivery worker + sequencing. Config `Comms:RequestQueue`, `Ocpp:Sequencing`, optional `Redis:Uri`, `Gateway` section (development settings enable anonymous access and insecure transport).
+- `Medinilla.Core.Service` — core host, gRPC on 5005 HTTP/2. `AddMedinillaCore` + `AddOcpp201` + `AddOcpp16` + `ForCore().ForEventPublisher()` + gRPC adapter + work-queue worker. No sequencing: it has no sockets. Config `ConnectionStrings:MedinillaCore`, `RequestQueue` (embedded `settings.json`), `Webhooks:EventsStream`, `Webhooks:PayloadField`, optional `Redis:Uri`, `Redis:CredentialTtl`, `Provisioning:AutoRegisterAccountName`.
 - `Medinilla.Webhooks.Service` — worker host. Webhooks + `ForEventConsumer()` + delivery worker. Config `Webhooks:*` including `RedisUri`, `EventsStream`, `PayloadField`, `ConsumerGroup`, `ConsumerName`, `Secrets`, `Subscriptions`.
-- `Medinilla.Monolith` — one replica, no Redis; WebSocket on 5033, gRPC on 5005. Kernel + Ocpp201 + Ocpp16 + Gateway + Webhooks + gRPC + InProcess transport + webhook worker + sequencing. Config `ConnectionStrings:MedinillaCore`, `Ocpp:Sequencing`, `Webhooks` section.
+- `Medinilla.Monolith` — one replica, no Redis; WebSocket on 5033, gRPC on 5005. Kernel + Ocpp201 + Ocpp16 + Gateway + Webhooks + gRPC + InProcess transport + webhook worker + sequencing. Config `ConnectionStrings:MedinillaCore`, `Ocpp:Sequencing`, `Webhooks` section, `Gateway` section, `Provisioning:AutoRegisterAccountName`.
 
 ## Dependency rules
 
@@ -57,9 +57,12 @@ Endpoints are different: they are driven by incoming traffic, so the component o
 ### Gateway host (`src/Services/Medinilla.Core.WebApi/HostComposition.cs`)
 
 ```csharp
-public static void Configure(IServiceCollection services, IConfiguration configuration)
+public static void Configure(
+    IServiceCollection services,
+    IConfiguration configuration,
+    IHostEnvironment? environment = null)
 {
-    services.AddOcppWebSocketGateway();
+    services.AddOcppWebSocketGateway(configuration, environment);
     services.AddRedisTransport(o =>
     {
         o.Uri = configuration["Redis:Uri"] ?? o.Uri;
@@ -73,15 +76,27 @@ public static void Configure(IServiceCollection services, IConfiguration configu
 ### Core host (`src/Services/Medinilla.Core.Service/HostComposition.cs`)
 
 ```csharp
-public static void Configure(IServiceCollection services, IConfiguration configuration)
+public static void Configure(
+    IServiceCollection services,
+    IConfiguration configuration,
+    IHostEnvironment? environment = null)
 {
-    services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+    var autoRegisterAccountName = ReadAutoRegisterAccountName(configuration, environment);
+    services.AddMedinillaCore(o =>
+    {
+        o.ConnectionString = configuration.GetConnectionString("MedinillaCore");
+        o.AutoRegisterAccountName = autoRegisterAccountName;
+    });
     services.AddOcpp201();
     services.AddOcpp16();
     services.AddRedisTransport(o =>
     {
         o.Uri = configuration["Redis:Uri"] ?? o.Uri;
         o.WorkQueue = configuration["RequestQueue"] ?? o.WorkQueue;
+        if (TimeSpan.TryParse(configuration["Redis:CredentialTtl"], out var credentialTtl))
+        {
+            o.CredentialTtl = credentialTtl;
+        }
         o.Events.Stream = configuration["Webhooks:EventsStream"] ?? o.Events.Stream;
         o.Events.PayloadField = configuration["Webhooks:PayloadField"] ?? o.Events.PayloadField;
     }).ForCore().ForEventPublisher();
@@ -111,12 +126,21 @@ public static void Configure(IServiceCollection services, IConfiguration configu
 ### Monolith host (`src/Services/Medinilla.Monolith/HostComposition.cs`)
 
 ```csharp
-public static void Configure(IServiceCollection services, IConfiguration configuration)
+public static void Configure(
+    IServiceCollection services,
+    IConfiguration configuration,
+    IHostEnvironment? environment = null)
 {
-    services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+    var autoRegisterAccountName = ReadAutoRegisterAccountName(configuration, environment);
+    services.AddMedinillaCore(o =>
+    {
+        o.ConnectionString = configuration.GetConnectionString("MedinillaCore");
+        o.AutoRegisterAccountName = autoRegisterAccountName;
+    });
     services.AddOcpp201();
     services.AddOcpp16();
-    services.AddOcppWebSocketGateway();
+    services.AddOcppWebSocketGateway(configuration, environment);
+    services.Replace(ServiceDescriptor.Scoped<IChargerCredentialNotifier, GatewayChargerCredentialNotifier>());
     services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
     services.AddGrpcAdapter();
     services.AddInProcessTransport();

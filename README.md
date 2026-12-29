@@ -90,10 +90,12 @@ dotnet tool restore
 ### Run the monolith
 
 ```bash
-dotnet run --project src/Services/Medinilla.Monolith
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Monolith
 ```
 
 Charging stations connect to `ws://localhost:5033/ws/{chargerId}` and negotiate the OCPP version with the `Sec-WebSocket-Protocol` header. Offer `ocpp2.0.1` for an OCPP 2.0.1 charger or `ocpp1.6` for an OCPP 1.6 charger. The gateway picks the first enabled subprotocol the charger offered; if none matches or none is offered, the handshake completes without a subprotocol and the server closes the socket with `ProtocolError`. The gRPC API listens on port 5005.
+
+Chargers authenticate with HTTP Basic: the username is the `{chargerId}` in the URL and the password is the one returned when the charger was provisioned. `appsettings.Development.json` enables plain `ws://` and anonymous auto-registration for local runs; for auto-registration to create stations, seed the development account once with `src/dev/seed.sh` (it wipes the dev database). Production keeps the strict base settings: provision accounts and chargers through the `ProvisioningService` gRPC API, which has no authentication itself and must stay on a private network, and configure `Gateway:TrustedProxies` when TLS is terminated by a reverse proxy. See [Charger Authentication](docs/documentation/charger-authentication.md).
 
 ### Run the distributed services
 
@@ -102,6 +104,8 @@ Charging stations connect to `ws://localhost:5033/ws/{chargerId}` and negotiate 
 | Gateway | `src/Services/Medinilla.Core.WebApi` | 5033 (WebSocket) |
 | Core | `src/Services/Medinilla.Core.Service` | 5005 (gRPC) |
 | Webhooks | `src/Services/Medinilla.Webhooks.Service` | none |
+
+Set `ASPNETCORE_ENVIRONMENT=Development` on the gateway and core processes to load their development settings.
 
 ### Run with Docker
 
@@ -125,6 +129,7 @@ The Redis-backed tests run only when `MEDINILLA_REDIS_TEST_URI` is set, for exam
 - [Components](docs/documentation/components.md): components, entry points and host compositions
 - [Message queueing](docs/documentation/index.md): how traffic flows between gateway, core and webhooks
 - [Configuration](docs/documentation/configuration.md): settings for each host
+- [Charger Authentication](docs/documentation/charger-authentication.md): provisioning, authentication, trusted proxies and credential cache
 - [Containers](docker/README.md): Docker images and compose stacks
 
 ## Compatibility

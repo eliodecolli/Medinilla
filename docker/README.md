@@ -26,6 +26,16 @@ Both stacks publish the same 5033/5005 host ports, so run one at a time.
 
 Migrations run automatically via the `migrate` one-shot service before the app services start.
 
+## Chargers
+
+Both stacks are for local use. They accept plain `ws://`, because they have no TLS, but every charger needs a password. Create an account and the charger first with `CreateAccount` and `CreateCharger` on the gRPC API, then connect with HTTP Basic. See [Charger Authentication](../docs/documentation/charger-authentication.md).
+
+The gRPC API has no authentication, returns charger passwords, and is published on every network interface of the host. Do not expose port 5005 to an untrusted network.
+
+The images themselves run as `Production` and refuse plain `ws://`. Behind a proxy that terminates TLS, set `Gateway__TrustedProxies__0` to the proxy's address.
+
+## Data
+
 No seed data is loaded. `src/dev/seed.sql` is a destructive wipe-and-reseed script for the dev database and is not run here.
 
 See [`docs/documentation/components.md`](../docs/documentation/components.md) for the component layout.

@@ -10,13 +10,14 @@ sidebar_position: 10
 
 | # | Component | Action |
 | --- | --- | --- |
-| 1 | `GatewayEndpointExtensions.MapOcppWebSocketGateway` | Accepts `GET /ws/{clientIdentifier}`, validates WebSocket and identifier, runs `IChargerAuthenticator`, and picks the first protocol in `GatewayOptions.Protocols` that the charger offered. Without a match, or with no offer, the handshake completes without a `Sec-WebSocket-Protocol` header, the socket is closed with `ProtocolError`, and no session is created |
+| 1 | `GatewayEndpointExtensions.MapOcppWebSocketGateway` | Accepts `GET /ws/{clientIdentifier}`, validates WebSocket and identifier, runs `IChargerAuthenticator` before the upgrade (Basic credentials by default; see [Charger Authentication](./charger-authentication.md)), and picks the first protocol in `GatewayOptions.Protocols` that the charger offered. Without a match, or with no offer, the handshake completes without a `Sec-WebSocket-Protocol` header, the socket is closed with `ProtocolError`, and no session is created |
 | 2 | `ChargerSocket.Consume` | Creates `ChargerSession(ChargerId, ConnectionId, Protocol)` with the negotiated subprotocol |
 | 3 | `ConnectionRegistry.Register` | Registers the socket for the charger before the route is registered (last registration wins) |
 | 4 | `ChargerSocket.Consume` | Calls `IChargerIngress.ConnectAsync(session)` |
 | 5 | `RedisChargerIngress.ConnectAsync` | Registers `ChargerRoute(IInstanceIdentifier.RoutingKey, session.ConnectionId, session.Protocol)` through `IChargerRouteTable.RegisterAsync`, writing `medinilla.ocpp.route.{chargerId}` as `routingKey\|connectionId\|protocol` with a 90-second TTL, and calls `GatewayRouteKeeper.Track`. No `ClientConnect` message is published. In-process, `InProcessChargerIngress` registers `ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol)` in `InMemoryChargerRouteTable` |
-| 6 | `ChargerSocket.Consume` | Starts the sweep loop: a `PeriodicTimer` for `queue.SweepInterval` calls `Apply(session, queue.Sweep())` (disabled when the interval is not positive) |
-| 7 | `ChargerSocket.Consume` | Enters the receive loop, passing each frame through `queue.FromCharger(frame)` and applying the returned actions: `ToCore` frames through `IChargerIngress.FrameAsync`, `ToCharger` frames written to the socket |
+| 6 | `ChargerSocket.Consume` | For an authenticated connection with a credential version, rechecks `IChargerCredentialSource` immediately and then every 5 minutes; a newer version, revoked record or removed charger closes the socket |
+| 7 | `ChargerSocket.Consume` | Starts the sweep loop: a `PeriodicTimer` for `queue.SweepInterval` calls `Apply(session, queue.Sweep())` (disabled when the interval is not positive) |
+| 8 | `ChargerSocket.Consume` | Enters the receive loop, passing each frame through `queue.FromCharger(frame)` and applying the returned actions: `ToCore` frames through `IChargerIngress.FrameAsync`, `ToCharger` frames written to the socket |
 
 On the core side no connect message arrives: Core ignores legacy `ClientConnect` (logged at debug) and reads the route key when addressing an outbound call or reply. `GatewayRouteKeeper` refreshes each tracked route every 30 seconds (`OcppSequencing.RouteRefreshInterval`); Core keeps no lane state. Each socket owns its queue.
 

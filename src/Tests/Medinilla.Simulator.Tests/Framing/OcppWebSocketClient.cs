@@ -31,15 +31,30 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
 
     public IReadOnlyList<JsonElement> ReceivedFrames => _receivedFrames.ToArray();
 
-    public async Task ConnectAsync(Uri uri, string? subProtocol, CancellationToken ct = default)
+    public Task ConnectAsync(Uri uri, string? subProtocol, CancellationToken ct = default) =>
+        ConnectAsync(uri, subProtocol, authorization: null, ct);
+
+    public async Task ConnectAsync(
+        Uri uri,
+        string? subProtocol,
+        string? authorization,
+        CancellationToken ct = default)
     {
         if (subProtocol is not null)
         {
             _socket.Options.AddSubProtocol(subProtocol);
         }
 
+        if (authorization is not null)
+        {
+            _socket.Options.SetRequestHeader("Authorization", authorization);
+        }
+
         await _socket.ConnectAsync(uri, ct);
     }
+
+    public static string CreateBasicAuthorization(string identity, string password) =>
+        "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{identity}:{password}"));
 
     public Task<(WebSocketCloseStatus? Status, string? Description)> WaitForCloseAsync(
         CancellationToken ct = default) => _closed.Task.WaitAsync(ct);
@@ -208,6 +223,7 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
                     if (result.CloseStatus.HasValue)
                     {
                         _closed.TrySetResult((result.CloseStatus, result.CloseStatusDescription));
+                        await AcknowledgeCloseAsync(result);
                         return;
                     }
 
@@ -238,6 +254,23 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
             {
                 pending.Value.TrySetException(closed);
             }
+        }
+    }
+
+    private async Task AcknowledgeCloseAsync(WebSocketReceiveResult result)
+    {
+        try
+        {
+            if (_socket.State == WebSocketState.CloseReceived)
+            {
+                await _socket.CloseOutputAsync(
+                    result.CloseStatus ?? WebSocketCloseStatus.NormalClosure,
+                    result.CloseStatusDescription,
+                    CancellationToken.None);
+            }
+        }
+        catch (Exception)
+        {
         }
     }
 

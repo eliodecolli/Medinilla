@@ -20,6 +20,7 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | [Routing Table](./routing-table.md) | `BaseOcppRoutingTable`, keys and TTL |
 | [Redis Delivery](./redis-delivery.md) | `RedisDeliveryReader` + `RedisDeliveryWorker` |
 | [Gateway](./gateway.md) | `ChargerSocket`, `ConnectionRegistry`, endpoint |
+| [Charger Authentication](./charger-authentication.md) | gRPC provisioning, HTTP Basic check, status codes, trusted proxies, Redis credential cache |
 | [Sequencing](./sequencing.md) | `Medinilla.Sequencing`, per-socket queue, timeouts |
 | [CSMS Service](./csms-service.md) | `RedisWorkQueueWorker`, `CoreMessageDispatcher`, `OcppCallRouter` |
 | [Message Flows](./message-flows.md) | Step-by-step sequences |
@@ -29,7 +30,7 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 
 | Component / host | Role |
 | --- | --- |
-| `Medinilla.Core.Abstractions` | Kernel ports, OCPP-J framing, event protos |
+| `Medinilla.Core.Abstractions` | Kernel ports, credential contracts, OCPP-J framing, event protos |
 | `Medinilla.Core` | Protocol-free kernel: domain model, DbContext, shared services, events, call router |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, DTOs and module models/services |
 | `Medinilla.Core.Ocpp16` | OCPP 1.6 actions, DTOs and profile |
@@ -39,7 +40,7 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | `Medinilla.Transport.Redis` | Redis queues, streams, charger routes, routing state and workers |
 | `Medinilla.Transport.InProcess` | Single-replica in-memory transport |
 | `Medinilla.Transport.Webhooks` | Webhook delivery |
-| `Medinilla.Adapters.Grpc` | gRPC services and mappings |
+| `Medinilla.Adapters.Grpc` | gRPC services (commands, queries, provisioning) and mappings |
 | `Medinilla.Adapters.Grpc.Contracts` | gRPC protos |
 | `Medinilla.Core.WebApi` | Gateway host (WebSocket on 5033) |
 | `Medinilla.Core.Service` | Core host (gRPC on 5005) |

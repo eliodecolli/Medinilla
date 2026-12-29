@@ -31,7 +31,19 @@ sidebar_position: 11
 | `Comms:RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.WorkQueue` | Falls back to the option default (`medinilla.core.request`) |
 | `Redis:Uri` | `HostComposition.Configure` → `RedisTransportOptions.Uri` | Falls back to `localhost:6379` |
 
-`Program.cs` listens on port 5033 with HTTP/1. `GatewayOptions.Protocols` is configured in code through `AddOcppWebSocketGateway(o => ...)` and defaults to `["ocpp2.0.1", "ocpp1.6"]`. The endpoint picks the first configured protocol the charger offered; without a common subprotocol it accepts without a subprotocol header, closes the socket with `ProtocolError`, and creates no session. `IChargerAuthenticator` defaults to allow-all; register another implementation to replace it.
+`Program.cs` listens on port 5033 with HTTP/1 and applies `UseOcppGatewayForwardedHeaders()` before
+`UseWebSockets()`. `GatewayOptions` binds from the `Gateway` section through
+`AddOcppWebSocketGateway(configuration, environment)`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Gateway:Protocols` | `["ocpp2.0.1", "ocpp1.6"]` | Accepted subprotocols in preference order. Configuring the list replaces the default list; the endpoint picks the first configured protocol the charger offered. Without a common subprotocol it accepts without a subprotocol header, closes the socket with `ProtocolError`, and creates no session. |
+| `Gateway:AllowAnonymous` | `false` | Uses `AllowAllChargerAuthenticator` instead of `BasicChargerAuthenticator`. Development only; the host refuses to start outside Development. |
+| `Gateway:AllowInsecureTransport` | `false` | Allows plain `ws://` without a trusted proxy reporting TLS. Development only; the host refuses to start outside Development. |
+| `Gateway:TrustedProxies` | `[]` | IP addresses or CIDR networks trusted for `X-Forwarded-For` and `X-Forwarded-Proto`. Empty ignores forwarded headers. An invalid entry fails at startup. |
+
+The default `BasicChargerAuthenticator` requires HTTP Basic credentials for the URL identity. See
+[Charger Authentication](./charger-authentication.md).
 
 ## Core host (`Medinilla.Core.Service`)
 
@@ -53,8 +65,10 @@ sidebar_position: 11
 | `Webhooks:EventsStream` | `HostComposition.Configure` → `RedisTransportOptions.Events.Stream` | Falls back to `medinilla:{webhooks}:events` |
 | `Webhooks:PayloadField` | `HostComposition.Configure` → `RedisTransportOptions.Events.PayloadField` | Falls back to `payload` |
 | `Redis:Uri` | `HostComposition.Configure` → `RedisTransportOptions.Uri` | Falls back to `localhost:6379` |
+| `Redis:CredentialTtl` | `HostComposition.Configure` → `RedisTransportOptions.CredentialTtl` | Falls back to the option default (`00:10:00`); ignored when unparseable |
+| `Provisioning:AutoRegisterAccountName` | `HostComposition.Configure` → `MedinillaCoreOptions.AutoRegisterAccountName` | `null` (auto-registration off). Development only; the host refuses to start outside Development |
 
-`appsettings.json` also holds Serilog settings, the `Webhooks:EventsStream` and `Webhooks:PayloadField` values, and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2). It has no `Ocpp:Sequencing` section: the core host has no sockets and does not register sequencing.
+`appsettings.json` also holds Serilog settings, the `Webhooks:EventsStream` and `Webhooks:PayloadField` values, and the Kestrel gRPC endpoint (`http://127.0.0.1:5005`, HTTP/2). It has no `Ocpp:Sequencing` section: the core host has no sockets and does not register sequencing. `appsettings.Development.json` enables `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` for local runs.
 
 `MedinillaCoreOptions` (`src/Core/Medinilla.Core/Configuration/MedinillaCoreOptions.cs`) is passed to `AddMedinillaCore`:
 
@@ -63,6 +77,7 @@ public sealed class MedinillaCoreOptions
 {
     public string? ConnectionString { get; set; }
     public Action<DbContextOptionsBuilder>? ConfigureDbContext { get; set; }
+    public string? AutoRegisterAccountName { get; set; }
 }
 ```
 
@@ -112,7 +127,7 @@ The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla
 
 ## Monolith host (`Medinilla.Monolith`)
 
-`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, and the `Webhooks` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2).
+`src/Services/Medinilla.Monolith/appsettings.json` has `ConnectionStrings:MedinillaCore`, the `Ocpp:Sequencing` section, and the `Webhooks` section. No Redis settings are used. `Program.cs` serves WebSockets on 5033 (HTTP/1) and gRPC on 5005 (HTTP/2). The monolith binds the same `Gateway` section as the gateway host (`Gateway:Protocols`, `Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport`, `Gateway:TrustedProxies`) and reads `Provisioning:AutoRegisterAccountName`; its `appsettings.Development.json` turns on development anonymous access, insecure transport and auto-registration for `MedinillaTest-Core`.
 
 ## Redis
 
@@ -126,6 +141,8 @@ The remaining sequencing constants live in `OcppSequencing` (`src/Core/Medinilla
 | `Events.PayloadField` | `payload` | Stream entry payload field |
 | `Events.ConsumerGroup` | `medinilla.webhooks` | Event consumer group |
 | `Events.ConsumerName` | `null` | Unique consumer name per process when unset |
+| `CredentialTtl` | 10 minutes | Redis credential cache TTL; the core host binds `Redis:CredentialTtl` |
+| `CredentialRequestTimeout` | 3 seconds | Gateway wait for a credential reply from Core; not bound from host configuration |
 
 There is no embedded Redis settings file; hosts pass values through `AddRedisTransport(o => ...)`; see [Transport](./transport.md). The Redis client uses StackExchange.Redis's default `AbortOnConnectFail = true`, and the distributed compose stack orders startup after a Redis healthcheck; see [Containers](../../docker/README.md).
 
@@ -134,7 +151,7 @@ There is no embedded Redis settings file; hosts pass values through `AddRedisTra
 `src/Services/Medinilla.Core.WebApi/HostComposition.cs`
 
 ```csharp
-services.AddOcppWebSocketGateway();
+services.AddOcppWebSocketGateway(configuration, environment);
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
@@ -151,13 +168,21 @@ services.AddOcppJSequencing();
 `src/Services/Medinilla.Core.Service/HostComposition.cs`
 
 ```csharp
-services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
+services.AddMedinillaCore(o =>
+{
+    o.ConnectionString = configuration.GetConnectionString("MedinillaCore");
+    o.AutoRegisterAccountName = autoRegisterAccountName;
+});
 services.AddOcpp201();
 services.AddOcpp16();
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
     o.WorkQueue = configuration["RequestQueue"] ?? o.WorkQueue;
+    if (TimeSpan.TryParse(configuration["Redis:CredentialTtl"], out var credentialTtl))
+    {
+        o.CredentialTtl = credentialTtl;
+    }
     o.Events.Stream = configuration["Webhooks:EventsStream"] ?? o.Events.Stream;
     o.Events.PayloadField = configuration["Webhooks:PayloadField"] ?? o.Events.PayloadField;
 }).ForCore().ForEventPublisher();
@@ -171,7 +196,7 @@ services.AddRedisWorkQueueWorker();
 
 `src/Services/Medinilla.Webhooks.Service/HostComposition.cs` registers `AddWebhooks(...)`, `AddRedisTransport(...).ForEventConsumer()`, and `AddWebhookDeliveryWorker()`.
 
-`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddMedinillaCore(...)`, `AddOcpp201()`, `AddOcpp16()`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
+`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddMedinillaCore(...)`, `AddOcpp201()`, `AddOcpp16()`, `AddOcppWebSocketGateway(configuration, environment)`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. It also replaces `IChargerCredentialNotifier` with `GatewayChargerCredentialNotifier`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
 
 ## Extension methods
 
@@ -181,7 +206,7 @@ services.AddRedisWorkQueueWorker();
 | `Medinilla.Core` | `AddMedinillaCore(Action<MedinillaCoreOptions>?)`, `AddOcppProtocol(OcppProtocolProfile)` |
 | `Medinilla.Core.Ocpp201` | `AddOcpp201()` |
 | `Medinilla.Core.Ocpp16` | `AddOcpp16()` |
-| `Medinilla.Gateway` | `AddOcppWebSocketGateway(Action<GatewayOptions>?)`, `MapOcppWebSocketGateway(pattern)` |
+| `Medinilla.Gateway` | `AddOcppWebSocketGateway(IConfiguration, IHostEnvironment?)`, `AddOcppWebSocketGateway(Action<GatewayOptions>?)`, `MapOcppWebSocketGateway(pattern)`, `UseOcppGatewayForwardedHeaders()` |
 | `Medinilla.Sequencing` | `AddOcppJSequencing(Action<OcppJSequencingOptions>?)` |
 | `Medinilla.Transport.Redis` | `AddRedisTransport(Action<RedisTransportOptions>?)` → `.ForGateway()` / `.ForCore()` / `.ForEventPublisher()` / `.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |
 | `Medinilla.Transport.InProcess` | `AddInProcessTransport()` |
@@ -189,6 +214,24 @@ services.AddRedisWorkQueueWorker();
 | `Medinilla.Adapters.Grpc` | `AddGrpcAdapter()`, `MapGrpcAdapter()` |
 
 Add-role methods register services and do not start background work themselves. `ForGateway()` registers the `GatewayRouteKeeper` hosted service (started by host startup), and each `ChargerSocket` runs its queue sweep timer. `AddOcppJSequencing()` registers only the transient `IOcppMessageQueue`. See [Components](./components.md).
+
+## Development settings
+
+The Web SDK hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service` and `Medinilla.Monolith`) load
+`appsettings.json` followed by `appsettings.{Environment}.json`; the webhooks worker loads the same
+pair with `Webhooks.Service/appsettings.Development.json`. Base `appsettings.json` files keep the
+strict defaults. Development-only switches live in `appsettings.Development.json`:
+
+| File | Settings |
+| --- | --- |
+| `Medinilla.Core.WebApi/appsettings.Development.json` | `Gateway:AllowAnonymous = true`, `Gateway:AllowInsecureTransport = true` |
+| `Medinilla.Core.Service/appsettings.Development.json` | `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` |
+| `Medinilla.Monolith/appsettings.Development.json` | `Gateway:AllowAnonymous = true`, `Gateway:AllowInsecureTransport = true`, `Provisioning:AutoRegisterAccountName = "MedinillaTest-Core"` |
+
+`Gateway:AllowAnonymous`, `Gateway:AllowInsecureTransport` and
+`Provisioning:AutoRegisterAccountName` make a host refuse to start outside `Development`. Auto-
+registration only applies to a charger that got past the gateway, so it needs `Gateway:AllowAnonymous`
+as well; see [Charger Authentication](./charger-authentication.md#development-settings-and-auto-registration).
 
 ## Scaling
 

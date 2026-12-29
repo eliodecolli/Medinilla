@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text.Json;
+using Medinilla.Adapters.Grpc.Contracts.Provisioning;
 using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Simulator.Tests.Fixture;
@@ -13,12 +14,15 @@ namespace Medinilla.Simulator.Tests.Scenarios;
 public class Ocpp16SimulatorShould : IAsyncLifetime
 {
     private const string ChargerId = "station-16";
+    private const string Password = "0123456789abcdef";
+    private const string NewPassword = "fedcba9876543210";
 
     private SimulatorHost _host = null!;
 
     public async Task InitializeAsync()
     {
         _host = await SimulatorHost.StartAsync();
+        await _host.ProvisionChargerAsync(ChargerId, Password);
     }
 
     public async Task DisposeAsync()
@@ -29,7 +33,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task RunBootHeartbeatStatusAndDataTransfer()
     {
-        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId);
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
 
         var boot = await charger.BootAsync();
         Assert.Equal(3, boot[0].GetInt32());
@@ -69,7 +73,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task KeepRegistrationAcrossReconnectWithoutANewBoot()
     {
-        await using var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId);
+        await using var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         var boot = await first.BootAsync();
         Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
         await BoundedWait.UntilAsync(async () =>
@@ -88,7 +92,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal("Accepted", disconnected.RegistrationStatus);
         Assert.Empty(disconnected.Protocol);
 
-        await using var second = await Ocpp16Charger.ConnectAsync(_host, ChargerId);
+        await using var second = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         await BoundedWait.UntilAsync(async () =>
         {
             var charger = await GetChargerAsync(ChargerId);
@@ -103,7 +107,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task RefuseAHeartbeatBeforeTheFirstBootWithSecurityError()
     {
-        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId);
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
 
         var reply = await charger.HeartbeatAsync();
 
@@ -114,7 +118,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task RejectMalformedPayloadWithFormationViolationAndIgnoreUnknownMessageTypes()
     {
-        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId);
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         await charger.BootAsync();
 
         var malformed = await charger.SendCallAsync("StatusNotification", """{"connectorId":1}""");
@@ -132,8 +136,12 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task CloseWithoutASubprotocolWhenTheClientOffersNone()
     {
+        await _host.ProvisionChargerAsync("station-no-protocol", Password);
         await using var connection = new OcppWebSocketClient(_ => Task.FromResult("{}"));
-        await connection.ConnectAsync(_host.WebSocketUri("station-no-protocol"), subProtocol: null);
+        await connection.ConnectAsync(
+            _host.WebSocketUri("station-no-protocol"),
+            subProtocol: null,
+            authorization: OcppWebSocketClient.CreateBasicAuthorization("station-no-protocol", Password));
         connection.StartReceiving();
 
         Assert.True(string.IsNullOrEmpty(connection.SubProtocol));
@@ -145,8 +153,9 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task AnswerA16AndA201ChargerConnectedAtTheSameTimeInTheirOwnProtocol()
     {
-        await using var charger16 = await Ocpp16Charger.ConnectAsync(_host, "station-16");
-        await using var charger201 = await Ocpp201Charger.ConnectAsync(_host, "station-201");
+        await _host.ProvisionChargerAsync("station-201", Password);
+        await using var charger16 = await Ocpp16Charger.ConnectAsync(_host, "station-16", Password);
+        await using var charger201 = await Ocpp201Charger.ConnectAsync(_host, "station-201", Password);
 
         var boot16 = await charger16.BootAsync();
         Assert.Equal("Accepted", boot16[2].GetProperty("status").GetString());
@@ -171,7 +180,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     [Fact]
     public async Task ReportTheNewProtocolWhenAChargerReconnectsWithTheOtherProtocol()
     {
-        await using var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId);
+        await using var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         var boot = await first.BootAsync();
         Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
         await BoundedWait.UntilAsync(async () =>
@@ -186,7 +195,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
             "GetCharger to report the charger as disconnected");
         Assert.Empty((await GetChargerAsync(ChargerId)).Protocol);
 
-        await using var second = await Ocpp201Charger.ConnectAsync(_host, ChargerId);
+        await using var second = await Ocpp201Charger.ConnectAsync(_host, ChargerId, Password);
         await BoundedWait.UntilAsync(async () =>
         {
             var charger = await GetChargerAsync(ChargerId);
@@ -197,6 +206,73 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(Ocpp201Charger.SubProtocol, queried.Protocol);
         Assert.Equal("Accepted", queried.RegistrationStatus);
         Assert.Equal(3, (await second.HeartbeatAsync())[0].GetInt32());
+    }
+
+    [Fact]
+    public async Task ReturnNotFoundForAnUnknownCharger()
+    {
+        await AssertConnectionRejectedAsync("unknown-charger", Password, "404");
+    }
+
+    [Fact]
+    public async Task RejectAWrongPasswordWithUnauthorized()
+    {
+        await AssertConnectionRejectedAsync(ChargerId, "wrong-password-123", "401");
+    }
+
+    [Fact]
+    public async Task CloseTheLiveConnectionWhenThePasswordChanges()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        var boot = await charger.BootAsync();
+        Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+
+        var changed = await _host.ProvisioningClient.SetChargerPasswordAsync(new SetChargerPasswordRequest
+        {
+            ClientIdentifier = ChargerId,
+            PasswordText = NewPassword,
+        });
+
+        Assert.Equal(2, changed.Version);
+        Assert.True(changed.Propagated);
+        var close = await charger.WaitForCloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, close.Status);
+        Assert.Equal("Credential changed", close.Description);
+        await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+
+        await using var reconnected = await Ocpp16Charger.ConnectAsync(_host, ChargerId, NewPassword);
+        var reconnectedBoot = await reconnected.BootAsync();
+        Assert.Equal("Accepted", reconnectedBoot[2].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task CloseTheLiveConnectionWhenTheCredentialIsRevoked()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        var boot = await charger.BootAsync();
+        Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+
+        var revoked = await _host.ProvisioningClient.RevokeChargerCredentialAsync(new RevokeChargerCredentialRequest
+        {
+            ClientIdentifier = ChargerId,
+        });
+
+        Assert.Equal(2, revoked.Version);
+        Assert.True(revoked.Propagated);
+        var close = await charger.WaitForCloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, close.Status);
+        Assert.Equal("Credential revoked", close.Description);
+        await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+    }
+
+    private async Task AssertConnectionRejectedAsync(string chargerId, string password, string statusCode)
+    {
+        await using var connection = new OcppWebSocketClient(_ => Task.FromResult("{}"));
+        var exception = await Assert.ThrowsAsync<WebSocketException>(() => connection.ConnectAsync(
+            _host.WebSocketUri(chargerId),
+            Ocpp16Charger.SubProtocol,
+            OcppWebSocketClient.CreateBasicAuthorization(chargerId, password)));
+        Assert.Contains(statusCode, exception.Message);
     }
 
     private async Task<Charger> GetChargerAsync(string chargerId)
