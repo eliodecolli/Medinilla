@@ -1,8 +1,8 @@
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Microsoft.Extensions.Logging;

@@ -3,7 +3,7 @@ using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Adapters.Grpc.Mapping;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;

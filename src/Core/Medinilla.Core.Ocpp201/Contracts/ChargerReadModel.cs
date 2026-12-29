@@ -1,4 +1,4 @@
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Enums;
 
 namespace Medinilla.Core.Ocpp201.Contracts;
 

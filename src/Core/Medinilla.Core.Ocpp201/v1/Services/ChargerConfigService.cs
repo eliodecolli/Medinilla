@@ -2,12 +2,14 @@ using System.Collections.Immutable;
 using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Abstractions.Events;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
+using Medinilla.Core.Ocpp201.DataTypes.Contracts.Constants;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -62,6 +64,7 @@ public sealed class ChargerConfigService(
                 component.ComponentVariables ??= [];
 
                 // now fetch the EVSE if needed
+                EvseConnector? targetConnector = null;
                 if (rd.Component.Evse is not null)
                 {
                     var targetEvse = rd.Component.Evse;
@@ -69,7 +72,12 @@ public sealed class ChargerConfigService(
                         .AsQueryable()
                         .FirstOrDefault(e =>
                             e.EvseId == targetEvse.Id &&
-                            (!targetEvse.ConnectorId.HasValue || e.ConnectorId == targetEvse.ConnectorId.Value));
+                            (!targetEvse.ConnectorId.HasValue || e.ConnectorId == targetEvse.ConnectorId.Value))
+                        ?? await context.Set<EvseConnector>()
+                            .FirstOrDefaultAsync(e =>
+                                e.ChargingStationId == chargingStation.Id &&
+                                e.EvseId == targetEvse.Id &&
+                                (!targetEvse.ConnectorId.HasValue || e.ConnectorId == targetEvse.ConnectorId.Value));
 
                     // if we dont have this evse right now then just add it ? - let's go with yes for now
                     if (evse is null)
@@ -78,12 +86,15 @@ public sealed class ChargerConfigService(
                         {
                             ChargingStationId = chargingStation.Id,
                             EvseId = rd.Component.Evse.Id,
-                            ConnectorId = rd.Component.Evse.ConnectorId ?? 0
+                            ConnectorId = rd.Component.Evse.ConnectorId ?? 0,
+                            ConnectorStatus = string.Empty,
+                            ModifiedAt = DateTime.UtcNow,
                         };
                         chargingStation.EvseConnectors.Add(evse);
                     }
 
                     component.Connector = evse;
+                    targetConnector = evse;
                 }
 
                 // now fill in the variables
@@ -101,6 +112,17 @@ public sealed class ChargerConfigService(
                             : VariableMutability.Unknown;
                         variable.Constant = attr.Constant;
                         variable.Value = attr.Value;
+
+                        if (rd.Component.Name == Ocpp201ComponentNames.Connector &&
+                            rd.Variable.Name == "ConnectorType" &&
+                            !string.IsNullOrWhiteSpace(attr.Value))
+                        {
+                            var connector = targetConnector ?? component.Connector;
+                            if (connector is not null)
+                            {
+                                connector.ConnectorType = attr.Value;
+                            }
+                        }
 
                         if (rd.VariableCharacteristics is not null)
                         {

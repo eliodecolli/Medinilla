@@ -1,5 +1,5 @@
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
-using DbIdToken = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization.IdToken;
+using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
 
 namespace Medinilla.Core.Ocpp201.Interfaces.Services;
 

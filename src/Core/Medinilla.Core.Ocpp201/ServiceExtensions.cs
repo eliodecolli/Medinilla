@@ -3,6 +3,7 @@ using Medinilla.Core.Ocpp201.Actions;
 using Medinilla.Core.Ocpp201.Actions.Ocpp201;
 using Medinilla.Core.Ocpp201.Commands;
 using Medinilla.Core.Ocpp201.Commands.Ocpp201;
+using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Interfaces;
@@ -60,6 +61,7 @@ public static class ServiceExtensions
 
         services.AddOcppJson();
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddScoped<IEntityModelContributor, Ocpp201EntityModelContributor>();
 
         if (options.ConfigureDbContext is not null)
         {
@@ -70,7 +72,7 @@ public static class ServiceExtensions
             services.AddDbContext<MedinillaOcppDbContext>(db =>
             {
                 db.UseLazyLoadingProxies();
-                db.UseNpgsql(options.ConnectionString, b => b.MigrationsAssembly("Medinilla.Core.Ocpp201"));
+                db.UseNpgsql(options.ConnectionString, b => b.MigrationsAssembly("Medinilla.Persistence"));
             });
         }
 

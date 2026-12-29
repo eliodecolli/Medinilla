@@ -4,17 +4,19 @@ using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using ChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
-using IdToken = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization.IdToken;
-using IdTokenType = Medinilla.Core.Ocpp201.DataAccess.Relational.Enums.IdTokenType;
+using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
+using IdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
+using IdTokenType = Medinilla.Core.DataAccess.Relational.Enums.IdTokenType;
 
 namespace Medinilla.Core.Ocpp201.v1.Services;
 
@@ -124,18 +126,57 @@ public class TransactionService(
                     ? Enum.Parse<MeasurementPhase>(x.Sample.Phase.Value.ToString())
                     : null,
                 Value = NormalizeSampleValue(x.Sample),
-                ChargingStation = chargingStation
+                ChargingStation = chargingStation,
+                ChargingStationId = chargingStation.Id
             }).ToList() ?? [];
     }
 
-    private bool IsEventPresent(ChargingStation cs, string transactionId, int seqNo)
+    private async Task<List<TransactionEvent>> LoadEvents(Guid chargingStationId, string transactionId)
     {
-        return cs.TransactionEvents.Any(x => x.TransactionId == transactionId && x.SeqNo == seqNo);
+        context.ChangeTracker.DetectChanges();
+        var query = context.Set<TransactionEvent>()
+            .Include(x => x.IdToken)
+            .Where(x => x.ChargingStationId == chargingStationId && x.TransactionId == transactionId);
+
+        var stored = await query.ToListAsync();
+        var local = context.Set<TransactionEvent>().Local
+            .Where(x => x.ChargingStationId == chargingStationId && x.TransactionId == transactionId);
+        return stored.Concat(local.Where(x => !stored.Contains(x))).ToList();
     }
 
-    private bool IsTransactionComplete(ChargingStation cs, string transactionId)
+    private async Task<TransactionSnapshot?> FindSnapshot(Guid chargingStationId, string transactionId)
     {
-        var txes = cs.TransactionEvents
+        context.ChangeTracker.DetectChanges();
+        var local = context.Set<TransactionSnapshot>().Local
+            .FirstOrDefault(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId);
+        if (local is not null)
+        {
+            return local;
+        }
+
+        return await context.Set<TransactionSnapshot>()
+            .FirstOrDefaultAsync(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId);
+    }
+
+    private async Task<List<TransactionSample>> LoadSamples(Guid chargingStationId, string transactionId)
+    {
+        context.ChangeTracker.DetectChanges();
+        var stored = await context.Set<TransactionSample>()
+            .Where(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId)
+            .ToListAsync();
+        var local = context.Set<TransactionSample>().Local
+            .Where(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId);
+        return stored.Concat(local.Where(s => !stored.Contains(s))).ToList();
+    }
+
+    private static bool IsEventPresent(IEnumerable<TransactionEvent> events, string transactionId, int seqNo)
+    {
+        return events.Any(x => x.TransactionId == transactionId && x.SeqNo == seqNo);
+    }
+
+    private static bool IsTransactionComplete(IEnumerable<TransactionEvent> events, string transactionId)
+    {
+        var txes = events
             .Where(tx => tx.TransactionId == transactionId).ToList();
 
         var seqNoSet = txes.Select(tx => tx.SeqNo).ToImmutableSortedSet();
@@ -162,14 +203,17 @@ public class TransactionService(
             throw; // just let the caller take care of this
         }
 
+        var transactionId = request.TransactionInfo.TransactionId;
+        var transactionEvents = await LoadEvents(chargingStation.Id, transactionId);
+
         // first validate for double events
-        if (IsEventPresent(chargingStation, request.TransactionInfo.TransactionId, request.SeqNo))
+        if (IsEventPresent(transactionEvents, transactionId, request.SeqNo))
         {
             logger.LogInformation(
                 "{ci}: Transaction Event: SeqNo {sn} for {tx} already processed.",
                 clientIdentifier,
                 request.SeqNo,
-                request.TransactionInfo.TransactionId);
+                transactionId);
             return new TransactionIngestionResult(result, WasNewlyIngested: false);
         }
         
@@ -178,9 +222,9 @@ public class TransactionService(
         var isTokenPresent = request.IdToken is not null;
         IdToken? token = isTokenPresent
             ? chargingStation.IdTokens.FindByToken(request.IdToken!.Token)
-            : chargingStation.TransactionEvents
+            : transactionEvents
                 .FirstOrDefault(tx =>
-                    tx.TransactionId == request.TransactionInfo.TransactionId &&
+                    tx.TransactionId == transactionId &&
                     tx.IdToken is not null)?.IdToken;
 
         if (isTokenPresent)
@@ -215,22 +259,25 @@ public class TransactionService(
             @event.IdToken = token;
         }
         
-        @event.Samples = MapSamples(chargingStation, request.TransactionInfo.TransactionId, request.MeterValue, settings);
-        
-        chargingStation.TransactionEvents.Add(@event);
+        @event.Samples = MapSamples(chargingStation, transactionId, request.MeterValue, settings);
+        @event.ChargingStation = chargingStation;
+        @event.ChargingStationId = chargingStation.Id;
+        context.Set<TransactionEvent>().Add(@event);
+        transactionEvents.Add(@event);
 
         decimal? lifecycleConsumptionWh = null;
-        var snapshot = chargingStation.TransactionSnapshots
-            .FirstOrDefault(s => s.TransactionId == request.TransactionInfo.TransactionId);
+        var snapshot = await FindSnapshot(chargingStation.Id, transactionId);
         var wasEnded = snapshot?.EndedAt is not null;
 
         if (snapshot is null)
         {
             snapshot = new TransactionSnapshot
             {
-                TransactionId = request.TransactionInfo.TransactionId,
+                TransactionId = transactionId,
+                ChargingStationId = chargingStation.Id,
+                ChargingStation = chargingStation,
             };
-            chargingStation.TransactionSnapshots.Add(snapshot);
+            context.Set<TransactionSnapshot>().Add(snapshot);
         }
 
         if (@event.EventType == TransactionEventType.Started)
@@ -244,10 +291,7 @@ public class TransactionService(
 
         if (@event.EventType == TransactionEventType.Ended || wasEnded)
         {
-            // Track the incoming samples before reading the station's inverse collection.
-            context.ChangeTracker.DetectChanges();
-            var samples = chargingStation.TransactionSamples
-                .Where(s => s.TransactionId == request.TransactionInfo.TransactionId);
+            var samples = await LoadSamples(chargingStation.Id, transactionId);
 
             snapshot.Consumption = await consumptionService.TryComputeConsumption(samples);
 
@@ -278,7 +322,7 @@ public class TransactionService(
         // if this is the end then we should free the token now
         // one caveat: there's nothing guaranteeing us that the Ended event will come last
         // thus the check should be: ALL SEQUENCE NUMBERS PRESENT + "Ended" EVENT PRESENT + TOKEN IS TYPE "Central"
-        if (IsTransactionComplete(chargingStation, request.TransactionInfo.TransactionId) 
+        if (IsTransactionComplete(transactionEvents, transactionId)
             && token is not null
             && token.IdType == IdTokenType.Central)
         {

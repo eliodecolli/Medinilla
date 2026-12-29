@@ -1,13 +1,13 @@
 using System.Security.Cryptography;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Microsoft.Extensions.Logging;
-using ChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
-using DbToken = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization.IdToken;
-using DbIdTokenType = Medinilla.Core.Ocpp201.DataAccess.Relational.Enums.IdTokenType;
+using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
+using DbToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
+using DbIdTokenType = Medinilla.Core.DataAccess.Relational.Enums.IdTokenType;
 
 namespace Medinilla.Core.Ocpp201.v1.Services;
 

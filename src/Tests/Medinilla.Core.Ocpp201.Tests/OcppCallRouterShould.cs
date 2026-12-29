@@ -6,10 +6,12 @@ using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System.Text;
-using DbChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
+using DbChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 
 namespace Medinilla.Core.Ocpp201.Tests;
 
@@ -674,7 +676,7 @@ public class OcppCallRouterShould
     }
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options)
+        : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

@@ -1,5 +1,5 @@
 using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.Logging;

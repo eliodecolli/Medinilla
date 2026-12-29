@@ -1,12 +1,10 @@
 using Medinilla.Core.Abstractions.Sequencing;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.Contracts;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig;
-using Medinilla.Core.Ocpp201.DataTypes.Contracts.Constants;
 using Microsoft.EntityFrameworkCore;
 
 namespace Medinilla.Core.Ocpp201.v1.Services;
@@ -15,8 +13,6 @@ public sealed class ChargerService(
     MedinillaOcppDbContext context,
     IChargerRouteTable routeTable) : IChargerService
 {
-    private const string ConnectorTypeVariableName = "ConnectorType";
-
     public async Task<ChargerReadModel> GetByClientIdentifier(string clientIdentifier)
     {
         try
@@ -56,10 +52,7 @@ public sealed class ChargerService(
     }
 
     private static IQueryable<ChargingStation> WithConnectorDetails(IQueryable<ChargingStation> query) =>
-        query
-            .Include(c => c.EvseConnectors)
-            .ThenInclude(connector => connector.Components)
-            .ThenInclude(component => component.ComponentVariables);
+        query.Include(c => c.EvseConnectors);
 
     private static ChargerReadModel MapToReadModel(ChargingStation station, bool connected) => new(
         station.ClientIdentifier,
@@ -78,15 +71,7 @@ public sealed class ChargerService(
                 connector.EvseId,
                 connector.ConnectorId,
                 connector.ConnectorStatus,
-                ResolveConnectorType(connector),
+                connector.ConnectorType,
                 connector.ModifiedAt))
             .ToList());
-
-    private static string? ResolveConnectorType(EvseConnector connector) =>
-        connector.Components
-            .Where(component => component.ComponentName == Ocpp201ComponentNames.Connector)
-            .SelectMany(component => component.ComponentVariables ?? Enumerable.Empty<ComponentVariable>())
-            .Where(variable => variable.Name == ConnectorTypeVariableName && !string.IsNullOrWhiteSpace(variable.Value))
-            .Select(variable => variable.Value)
-            .FirstOrDefault();
 }

@@ -1,5 +1,5 @@
 using Medinilla.Core.Ocpp201.Contracts;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Adapters.Grpc.Mapping;
 
 namespace Medinilla.Adapters.Grpc.Tests;

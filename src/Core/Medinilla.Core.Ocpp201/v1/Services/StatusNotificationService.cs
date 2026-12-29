@@ -1,8 +1,8 @@
 using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Abstractions.Events;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;

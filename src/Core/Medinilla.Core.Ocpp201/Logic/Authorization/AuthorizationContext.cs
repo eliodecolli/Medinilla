@@ -1,4 +1,4 @@
-﻿using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
+﻿using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 
 namespace Medinilla.Core.Ocpp201.Logic.Authorization;
 

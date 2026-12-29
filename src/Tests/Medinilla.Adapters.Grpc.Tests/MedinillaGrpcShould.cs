@@ -4,7 +4,7 @@ using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Adapters.Grpc.Services;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;

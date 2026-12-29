@@ -1,7 +1,7 @@
 using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Core.Ocpp201.v1.Services;

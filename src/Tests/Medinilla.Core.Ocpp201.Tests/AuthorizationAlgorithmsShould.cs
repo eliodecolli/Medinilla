@@ -1,7 +1,9 @@
 using System.Text.Json;
+using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
@@ -13,7 +15,7 @@ using Medinilla.Core.Ocpp201.Logic.Configuration;
 using Medinilla.Core.Ocpp201.v1.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using DbIdToken = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization.IdToken;
+using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
 using OcppChargingStation = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.ChargingStation;
 using OcppIdToken = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdToken;
 using OcppIdTokenType = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdTokenType;
@@ -158,7 +160,7 @@ public class AuthorizationAlgorithmsShould
     };
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options)
+        : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

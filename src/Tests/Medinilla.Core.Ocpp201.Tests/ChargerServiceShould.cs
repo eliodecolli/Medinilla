@@ -1,13 +1,12 @@
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Medinilla.Core.Ocpp201.v1.Services;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig;
-using Medinilla.Core.Ocpp201.DataTypes.Contracts.Constants;
+using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Models;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 
@@ -164,22 +163,9 @@ public class ChargerServiceShould : IDisposable
             EvseId = 1,
             ConnectorId = 1,
             ConnectorStatus = "Available",
+            ConnectorType = connectorType,
             ModifiedAt = ModifiedAt,
         };
-        var component = new ChargerComponent
-        {
-            ClientIdentifier = clientIdentifier,
-            ComponentName = Ocpp201ComponentNames.Connector,
-            ChargingStation = station,
-            ComponentVariables = new List<ComponentVariable>(),
-        };
-        component.ComponentVariables.Add(new ComponentVariable
-        {
-            Name = "ConnectorType",
-            Value = connectorType,
-            Component = component,
-        });
-        connector.Components.Add(component);
         station.EvseConnectors.Add(connector);
 
         _context.Add(station);
@@ -188,7 +174,7 @@ public class ChargerServiceShould : IDisposable
     }
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options)
+        : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

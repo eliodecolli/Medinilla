@@ -1,4 +1,4 @@
-using DbChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
+using DbChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 
 namespace Medinilla.Core.Ocpp201.Interfaces.Services;
 

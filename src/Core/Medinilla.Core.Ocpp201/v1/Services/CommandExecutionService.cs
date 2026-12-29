@@ -1,6 +1,6 @@
 ﻿using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Audit;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Models.Audit;
 using Medinilla.Core.Ocpp201.DataTypes.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;

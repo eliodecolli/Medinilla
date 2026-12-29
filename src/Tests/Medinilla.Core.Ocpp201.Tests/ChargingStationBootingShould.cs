@@ -2,16 +2,19 @@ using Medinilla.Core.Ocpp201.Events;
 using Medinilla.Core.Ocpp201.Logic.Configuration;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using DbChargingStation = Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargingStation;
+using DbChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 using OcppChargingStation = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.ChargingStation;
 
 namespace Medinilla.Core.Ocpp201.Tests;
@@ -165,7 +168,7 @@ public class ChargingStationBootingShould
         });
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options)
+        : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -176,7 +179,7 @@ public class ChargingStationBootingShould
     }
 
     private sealed class FailingDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options)
+        : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
     {
         public bool FailSaves { get; set; }
 

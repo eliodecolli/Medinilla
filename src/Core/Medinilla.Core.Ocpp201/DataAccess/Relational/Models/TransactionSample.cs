@@ -1,3 +1,4 @@
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 
 namespace Medinilla.Core.Ocpp201.DataAccess.Relational.Models;

@@ -1,5 +1,6 @@
+using Medinilla.Core.DataAccess.Relational.Models;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.Authorization;
 
 namespace Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 
