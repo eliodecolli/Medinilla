@@ -47,8 +47,24 @@ public sealed class CoreMessageDispatcher(
             return;
         }
 
-        var protocol = string.IsNullOrEmpty(comms.Protocol) ? OcppProtocols.Ocpp201 : comms.Protocol;
-        var router = scopedProvider.GetRequiredKeyedService<IOcppCallRouter>(protocol);
+        var protocol = comms.Protocol;
+        if (string.IsNullOrEmpty(protocol))
+        {
+            logger.LogError(
+                "Dropping envelope with empty protocol from {client}",
+                request.ClientIdentifier);
+            return;
+        }
+
+        var router = scopedProvider.GetKeyedService<IOcppCallRouter>(protocol);
+        if (router is null)
+        {
+            logger.LogError(
+                "Dropping envelope for {client}: no router registered for protocol '{protocol}'",
+                request.ClientIdentifier,
+                protocol);
+            return;
+        }
 
         switch (comms.MessageType)
         {

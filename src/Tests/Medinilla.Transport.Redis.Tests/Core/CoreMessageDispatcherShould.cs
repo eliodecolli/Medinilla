@@ -44,7 +44,7 @@ public class CoreMessageDispatcherShould : IDisposable
         byte[] payload,
         string connectionId = CONNECTION_ID,
         string routingKey = ROUTING_KEY,
-        string protocol = "")
+        string protocol = OcppProtocols.Ocpp201)
         => new(new QueuedMessageRequest
         {
             ClientIdentifier = CLIENT_ID,
@@ -122,19 +122,38 @@ public class CoreMessageDispatcherShould : IDisposable
         var otherRouterMock = new Mock<IOcppCallRouter>();
         var services = new ServiceCollection();
         services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp201, (_, _) => _routerMock.Object);
-        services.AddKeyedScoped<IOcppCallRouter>("ocpp1.6", (_, _) => otherRouterMock.Object);
+        services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp16, (_, _) => otherRouterMock.Object);
         using var provider = services.BuildServiceProvider();
         var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
 
         await dispatcher.DispatchAsync(Work(
             CommsMessageType.OcppFrame,
             Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"),
-            protocol: "ocpp1.6"));
+            protocol: OcppProtocols.Ocpp16));
 
         otherRouterMock.Verify(
             r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
         _routerMock.Verify(
             r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(OcppProtocols.Ocpp16)]
+    public async Task DropEnvelopesWithEmptyOrUnregisteredProtocol(string protocol)
+    {
+        await CreateDispatcher().DispatchAsync(Work(
+            CommsMessageType.OcppFrame,
+            Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"),
+            protocol: protocol));
+
+        _routerMock.VerifyNoOtherCalls();
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 
     [Fact]

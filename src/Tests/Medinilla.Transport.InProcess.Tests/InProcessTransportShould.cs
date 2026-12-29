@@ -36,7 +36,7 @@ public class InProcessTransportShould
         await provider.GetRequiredService<IChargerIngress>().ConnectAsync(Session);
 
         var route = await provider.GetRequiredService<IChargerRouteTable>().GetAsync(CHARGER);
-        Assert.Equal(new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION), route);
+        Assert.Equal(new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION, PROTOCOL), route);
         Assert.Empty(router.Frames);
         Assert.Empty(router.Disconnects);
     }
@@ -85,7 +85,7 @@ public class InProcessTransportShould
         var (provider, _, connections) = BuildServices();
         await using var _provider = provider;
         var frame = new byte[] { 5, 6, 7, 8 };
-        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION);
+        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION, PROTOCOL);
 
         await provider.GetRequiredService<IChargerTransport>().SendAsync(CHARGER, to, frame);
 
@@ -101,7 +101,7 @@ public class InProcessTransportShould
         var (provider, _, connections) = BuildServices();
         await using var _provider = provider;
         connections.Result = false;
-        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION);
+        var to = new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION, PROTOCOL);
 
         await provider.GetRequiredService<IChargerTransport>().SendAsync(CHARGER, to, [1]);
     }

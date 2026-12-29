@@ -1,5 +1,6 @@
+using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.DataAccess.Relational.Enums;
-using Medinilla.Core.Routing;
+using Medinilla.Core.Exceptions;
 using Medinilla.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -9,14 +10,11 @@ namespace Medinilla.Core.Tests;
 public class ChargerCommandServiceShould
 {
     private const string ClientIdentifier = "station-1";
+    private const string Protocol = "ocpp-test";
     private static readonly Guid AuthorizationUserId = Guid.Parse("a37cb4ac-0445-41aa-a106-80224a3b2fbb");
-    private static readonly OcppProtocolProfile Profile = new(
-        "ocpp-test",
-        new TestErrorVocabulary(),
-        ReplyToUnknownMessageType: true);
 
     [Fact]
-    public async Task UseTheSingleRegisteredProtocolAndIssueATokenForStart()
+    public async Task ResolveOperationsByTheRouteProtocolAndIssueATokenForStart()
     {
         var token = new IssuedToken(
             "central-token",
@@ -29,12 +27,17 @@ public class ChargerCommandServiceShould
                 3600,
                 "msg-1"))
             .ReturnsAsync(token);
+        var routes = RoutesReturning(Protocol);
         var operations = new Mock<IChargerOperations>(MockBehavior.Strict);
         ChargerStartRequest? started = null;
         operations.Setup(o => o.StartAsync(It.IsAny<ChargerStartRequest>()))
             .Callback<ChargerStartRequest>(request => started = request)
             .Returns(Task.CompletedTask);
-        using var provider = BuildProvider(tokens.Object, [Profile], [(Profile.Name, operations.Object)]);
+        var otherOperations = new Mock<IChargerOperations>(MockBehavior.Strict);
+        using var provider = BuildProvider(
+            tokens.Object,
+            routes.Object,
+            [(Protocol, operations.Object), ("ocpp-other", otherOperations.Object)]);
         using var scope = provider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
 
@@ -59,18 +62,20 @@ public class ChargerCommandServiceShould
             "msg-1"), Times.Once);
         operations.Verify(o => o.StartAsync(It.IsAny<ChargerStartRequest>()), Times.Once);
         operations.VerifyNoOtherCalls();
+        otherOperations.VerifyNoOtherCalls();
     }
 
     [Fact]
-    public async Task ForwardStopAndResetToTheSingleRegisteredProtocol()
+    public async Task ForwardStopAndResetToTheRouteProtocolOperations()
     {
         var tokens = new Mock<IIdTokenService>(MockBehavior.Strict);
+        var routes = RoutesReturning(Protocol);
         var stop = new ChargerStopRequest(ClientIdentifier, "tx-1", "msg-stop");
         var reset = new ChargerResetRequest(ClientIdentifier, ChargerResetMode.WhenIdle, 2, "msg-reset");
         var operations = new Mock<IChargerOperations>(MockBehavior.Strict);
         operations.Setup(o => o.StopAsync(stop)).Returns(Task.CompletedTask);
         operations.Setup(o => o.ResetAsync(reset)).Returns(Task.CompletedTask);
-        using var provider = BuildProvider(tokens.Object, [Profile], [(Profile.Name, operations.Object)]);
+        using var provider = BuildProvider(tokens.Object, routes.Object, [(Protocol, operations.Object)]);
         using var scope = provider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
 
@@ -84,14 +89,17 @@ public class ChargerCommandServiceShould
     }
 
     [Fact]
-    public async Task ThrowForEveryOperationWhenNoProtocolIsRegistered()
+    public async Task ThrowNotConnectedForEveryOperationWhenThereIsNoRoute()
     {
         var tokens = new Mock<IIdTokenService>(MockBehavior.Strict);
-        using var provider = BuildProvider(tokens.Object, [], []);
+        var routes = new Mock<IChargerRouteTable>(MockBehavior.Strict);
+        routes.Setup(r => r.GetAsync(ClientIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChargerRoute?)null);
+        using var provider = BuildProvider(tokens.Object, routes.Object, []);
         using var scope = provider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(new ChargerStartCommand(
+        await Assert.ThrowsAsync<ChargerNotConnectedException>(() => service.StartAsync(new ChargerStartCommand(
             ClientIdentifier,
             EvseId: null,
             ConnectorId: null,
@@ -99,32 +107,24 @@ public class ChargerCommandServiceShould
             AuthorizationUserId,
             DurationSeconds: 3600,
             MessageId: "msg-1")));
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<ChargerNotConnectedException>(
             () => service.StopAsync(new ChargerStopRequest(ClientIdentifier, "tx-1", "msg-2")));
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<ChargerNotConnectedException>(
             () => service.ResetAsync(new ChargerResetRequest(ClientIdentifier, ChargerResetMode.Graceful, null, "msg-3")));
 
         tokens.VerifyNoOtherCalls();
     }
 
     [Fact]
-    public async Task ThrowForEveryOperationWhenMoreThanOneProtocolIsRegistered()
+    public async Task ThrowAClearErrorForEveryOperationWhenTheRouteProtocolHasNoOperations()
     {
         var tokens = new Mock<IIdTokenService>(MockBehavior.Strict);
-        var otherProfile = new OcppProtocolProfile(
-            "ocpp-other",
-            new TestErrorVocabulary(),
-            ReplyToUnknownMessageType: false);
-        var firstOperations = new Mock<IChargerOperations>(MockBehavior.Strict);
-        var secondOperations = new Mock<IChargerOperations>(MockBehavior.Strict);
-        using var provider = BuildProvider(
-            tokens.Object,
-            [Profile, otherProfile],
-            [(Profile.Name, firstOperations.Object), (otherProfile.Name, secondOperations.Object)]);
+        var routes = RoutesReturning("ocpp-missing");
+        using var provider = BuildProvider(tokens.Object, routes.Object, []);
         using var scope = provider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(new ChargerStartCommand(
+        var start = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(new ChargerStartCommand(
             ClientIdentifier,
             EvseId: null,
             ConnectorId: null,
@@ -132,28 +132,34 @@ public class ChargerCommandServiceShould
             AuthorizationUserId,
             DurationSeconds: 3600,
             MessageId: "msg-1")));
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        var stop = await Assert.ThrowsAsync<InvalidOperationException>(
             () => service.StopAsync(new ChargerStopRequest(ClientIdentifier, "tx-1", "msg-2")));
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        var reset = await Assert.ThrowsAsync<InvalidOperationException>(
             () => service.ResetAsync(new ChargerResetRequest(ClientIdentifier, ChargerResetMode.Graceful, null, "msg-3")));
 
-        firstOperations.VerifyNoOtherCalls();
-        secondOperations.VerifyNoOtherCalls();
+        Assert.Contains("ocpp-missing", start.Message);
+        Assert.Contains("ocpp-missing", stop.Message);
+        Assert.Contains("ocpp-missing", reset.Message);
         tokens.VerifyNoOtherCalls();
+    }
+
+    private static Mock<IChargerRouteTable> RoutesReturning(string protocol)
+    {
+        var routes = new Mock<IChargerRouteTable>(MockBehavior.Strict);
+        routes.Setup(r => r.GetAsync(ClientIdentifier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChargerRoute("reply", "conn-1", protocol));
+        return routes;
     }
 
     private static ServiceProvider BuildProvider(
         IIdTokenService tokenService,
-        IEnumerable<OcppProtocolProfile> profiles,
+        IChargerRouteTable routeTable,
         IEnumerable<(string Name, IChargerOperations Operations)> operations)
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => tokenService);
+        services.AddScoped(_ => routeTable);
         services.AddScoped<IChargerCommandService, ChargerCommandService>();
-        foreach (var profile in profiles)
-        {
-            services.AddOcppProtocol(profile);
-        }
 
         foreach (var (name, implementation) in operations)
         {
@@ -161,11 +167,5 @@ public class ChargerCommandServiceShould
         }
 
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-    }
-
-    private sealed class TestErrorVocabulary : IOcppErrorVocabulary
-    {
-        public string FormatViolation => "FormatViolation";
-        public string OccurrenceConstraintViolation => "OccurrenceConstraintViolation";
     }
 }

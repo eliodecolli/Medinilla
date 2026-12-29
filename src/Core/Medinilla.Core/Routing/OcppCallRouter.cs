@@ -121,6 +121,18 @@ public class OcppCallRouter(
         var route = await routeTable.GetAsync(chargerId, ct).ConfigureAwait(false)
             ?? throw new ChargerNotConnectedException(chargerId);
 
+        if (!string.Equals(route.Protocol, profile.Name, StringComparison.Ordinal))
+        {
+            var message =
+                $"Charger '{chargerId}' is connected with protocol '{route.Protocol}', " +
+                $"but action '{request.Action}' requires protocol '{profile.Name}'.";
+            await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
+            await executionService.SetExecutionResult(
+                chargerId,
+                new ExecutionResult(request.MessageId, request.Action, true, message)).ConfigureAwait(false);
+            throw new InvalidOperationException(message);
+        }
+
         await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
 
         var payload = Encoding.UTF8.GetBytes(request.Serialize());
@@ -281,7 +293,7 @@ public class OcppCallRouter(
     private async Task SendReplyAsync(IngressFrame frame, byte[] payload, CancellationToken ct)
     {
         var target = await routeTable.GetAsync(frame.ChargerId, ct).ConfigureAwait(false)
-            ?? new ChargerRoute(frame.RoutingKey, frame.ConnectionId);
+            ?? new ChargerRoute(frame.RoutingKey, frame.ConnectionId, profile.Name);
 
         try
         {

@@ -78,7 +78,7 @@ public class CrossReplicaRedisShould
 
         Assert.Equal(0, await harness.Database.ListLengthAsync(harness.WorkQueue));
 
-        var expected = new ChargerRoute(routingKey, connectionId);
+        var expected = new ChargerRoute(routingKey, connectionId, OcppProtocols.Ocpp201);
         Assert.Equal(expected, await harness.Replicas[0].RouteTable.GetAsync(charger));
         Assert.Equal(expected, await harness.Replicas[1].RouteTable.GetAsync(charger));
     }
@@ -312,9 +312,10 @@ public class CrossReplicaRedisShould
             string chargerId,
             string connectionId,
             int replica = 0,
-            string? routingKey = null)
+            string? routingKey = null,
+            string protocol = OcppProtocols.Ocpp201)
         {
-            var route = new ChargerRoute(routingKey ?? NewRoutingKey("reply"), connectionId);
+            var route = new ChargerRoute(routingKey ?? NewRoutingKey("reply"), connectionId, protocol);
             await Replicas[replica].RouteTable.RegisterAsync(chargerId, route);
             return route;
         }

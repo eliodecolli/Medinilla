@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Net.WebSockets;
 
 namespace Medinilla.Gateway;
 
@@ -39,7 +40,7 @@ public static class GatewayEndpointExtensions
             }
 
             var requested = httpContext.WebSockets.WebSocketRequestedProtocols;
-            var protocol = options.Protocols.FirstOrDefault(p => requested.Contains(p)) ?? options.Protocols[0];
+            var protocol = options.Protocols.FirstOrDefault(p => requested.Contains(p));
 
             using var webSocket = await httpContext.WebSockets.AcceptWebSocketAsync(
                 new WebSocketAcceptContext
@@ -47,6 +48,15 @@ public static class GatewayEndpointExtensions
                     DangerousEnableCompression = true,
                     SubProtocol = protocol,
                 });
+
+            if (protocol is null)
+            {
+                await webSocket.CloseOutputAsync(
+                    WebSocketCloseStatus.ProtocolError,
+                    "No common subprotocol.",
+                    CancellationToken.None);
+                return;
+            }
 
             logger.LogInformation("Accepting connection from client {ClientId}", clientIdentifier);
 

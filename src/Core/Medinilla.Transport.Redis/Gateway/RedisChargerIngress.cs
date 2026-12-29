@@ -18,7 +18,7 @@ internal sealed class RedisChargerIngress(
 {
     public async Task ConnectAsync(ChargerSession session, CancellationToken ct = default)
     {
-        var route = new ChargerRoute(instance.RoutingKey, session.ConnectionId);
+        var route = new ChargerRoute(instance.RoutingKey, session.ConnectionId, session.Protocol);
         await routeTable.RegisterAsync(session.ChargerId, route, ct);
         routeKeeper.Track(session.ChargerId, route);
     }
@@ -28,7 +28,7 @@ internal sealed class RedisChargerIngress(
 
     public async Task DisconnectAsync(ChargerSession session, CancellationToken ct = default)
     {
-        var route = new ChargerRoute(instance.RoutingKey, session.ConnectionId);
+        var route = new ChargerRoute(instance.RoutingKey, session.ConnectionId, session.Protocol);
         routeKeeper.Untrack(session.ChargerId, route);
         try
         {

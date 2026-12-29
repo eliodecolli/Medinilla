@@ -84,16 +84,25 @@ internal sealed class RedisChargerRouteTable : IChargerRouteTable
     }
 
     private static string Format(ChargerRoute route)
-        => $"{route.RoutingKey}|{route.ConnectionId}";
+        => $"{route.RoutingKey}|{route.ConnectionId}|{route.Protocol}";
 
     private static ChargerRoute? Parse(string value)
     {
-        var separator = value.LastIndexOf('|');
-        if (separator <= 0 || separator == value.Length - 1)
+        var protocolSeparator = value.LastIndexOf('|');
+        if (protocolSeparator <= 0 || protocolSeparator == value.Length - 1)
         {
             return null;
         }
 
-        return new ChargerRoute(value[..separator], value[(separator + 1)..]);
+        var connectionSeparator = value.LastIndexOf('|', protocolSeparator - 1);
+        if (connectionSeparator <= 0 || connectionSeparator == protocolSeparator - 1)
+        {
+            return null;
+        }
+
+        return new ChargerRoute(
+            value[..connectionSeparator],
+            value[(connectionSeparator + 1)..protocolSeparator],
+            value[(protocolSeparator + 1)..]);
     }
 }

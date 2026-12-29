@@ -21,7 +21,10 @@ public class GatewayEndpointShould
             => Task.FromResult(result);
     }
 
-    private static TestServer CreateServer(FakeChargerIngress ingress, IChargerAuthenticator? authenticator = null)
+    private static TestServer CreateServer(
+        FakeChargerIngress ingress,
+        IChargerAuthenticator? authenticator = null,
+        Action<GatewayOptions>? configure = null)
     {
         var builder = new WebHostBuilder()
             .ConfigureServices(services =>
@@ -34,7 +37,7 @@ public class GatewayEndpointShould
                 {
                     services.AddSingleton(authenticator);
                 }
-                services.AddOcppWebSocketGateway();
+                services.AddOcppWebSocketGateway(configure);
             })
             .Configure(app =>
             {
@@ -92,6 +95,74 @@ public class GatewayEndpointShould
         Assert.Equal(OcppProtocols.Ocpp201, session.Protocol);
 
         await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task PreferTheGatewayOrderOverTheOfferedOrder()
+    {
+        var ingress = new FakeChargerIngress();
+        using var server = CreateServer(
+            ingress,
+            configure: options => options.Protocols = [OcppProtocols.Ocpp16, OcppProtocols.Ocpp201]);
+
+        var wsClient = server.CreateWebSocketClient();
+        wsClient.ConfigureRequest = request =>
+            request.Headers["Sec-WebSocket-Protocol"] = $"{OcppProtocols.Ocpp201}, {OcppProtocols.Ocpp16}";
+
+        using var ws = await wsClient.ConnectAsync(
+            new Uri(server.BaseAddress, $"/ws/{TEST_CLIENT_ID}"), CancellationToken.None);
+
+        await ingress.Connected.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var session = Assert.Single(ingress.Connects);
+        Assert.Equal(OcppProtocols.Ocpp16, session.Protocol);
+        Assert.Equal(OcppProtocols.Ocpp16, ws.SubProtocol);
+
+        await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CloseWithoutASubprotocolWhenNoOfferedProtocolMatches()
+    {
+        var ingress = new FakeChargerIngress();
+        using var server = CreateServer(ingress);
+
+        var wsClient = server.CreateWebSocketClient();
+        wsClient.ConfigureRequest = request =>
+            request.Headers["Sec-WebSocket-Protocol"] = OcppProtocols.Ocpp16;
+
+        using var ws = await wsClient.ConnectAsync(
+            new Uri(server.BaseAddress, $"/ws/{TEST_CLIENT_ID}"), CancellationToken.None);
+
+        Assert.Null(ws.SubProtocol);
+        var result = await ws.ReceiveAsync(new byte[256], CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(WebSocketMessageType.Close, result.MessageType);
+        Assert.Equal(WebSocketCloseStatus.ProtocolError, result.CloseStatus);
+        Assert.False(string.IsNullOrWhiteSpace(result.CloseStatusDescription));
+        Assert.Empty(ingress.Connects);
+    }
+
+    [Fact]
+    public async Task CloseWithoutASubprotocolWhenTheClientOffersNone()
+    {
+        var ingress = new FakeChargerIngress();
+        using var server = CreateServer(ingress);
+
+        var wsClient = server.CreateWebSocketClient();
+
+        using var ws = await wsClient.ConnectAsync(
+            new Uri(server.BaseAddress, $"/ws/{TEST_CLIENT_ID}"), CancellationToken.None);
+
+        Assert.Null(ws.SubProtocol);
+        var result = await ws.ReceiveAsync(new byte[256], CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(WebSocketMessageType.Close, result.MessageType);
+        Assert.Equal(WebSocketCloseStatus.ProtocolError, result.CloseStatus);
+        Assert.False(string.IsNullOrWhiteSpace(result.CloseStatusDescription));
+        Assert.Empty(ingress.Connects);
     }
 
     [Fact]

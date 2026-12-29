@@ -28,10 +28,11 @@ public class OcppCallRouterShould
     private const string CLIENT_ID = "TEST-CHARGER-001";
     private const string CONNECTION_ID = "connection-1";
     private const string ROUTING_KEY = "reply-queue";
+    private const string PROTOCOL = "test";
     private const string KNOWN_ACTION = "Heartbeat";
     private const string UNKNOWN_ACTION = "MysteryAction";
 
-    private static readonly ChargerRoute Route = new(ROUTING_KEY, CONNECTION_ID);
+    private static readonly ChargerRoute Route = new(ROUTING_KEY, CONNECTION_ID, PROTOCOL);
 
     public OcppCallRouterShould()
     {
@@ -53,7 +54,7 @@ public class OcppCallRouterShould
         string occurrenceConstraintViolation = "OccurrenceConstraintViolation",
         bool replyToUnknownMessageType = true) =>
         new(
-            "test",
+            PROTOCOL,
             new TestErrorVocabulary(formatViolation, occurrenceConstraintViolation),
             replyToUnknownMessageType);
 
@@ -214,7 +215,7 @@ public class OcppCallRouterShould
     [Fact]
     public async Task HandleFrameAsync_UsesTheCurrentRouteForReplies()
     {
-        var current = new ChargerRoute("current-routing", "current-connection");
+        var current = new ChargerRoute("current-routing", "current-connection", PROTOCOL);
         _routeTableMock
             .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
             .ReturnsAsync(current);
@@ -255,7 +256,7 @@ public class OcppCallRouterShould
 
         _transportMock.Verify(t => t.SendAsync(
             CLIENT_ID,
-            new ChargerRoute("frame-routing", "frame-connection"),
+            new ChargerRoute("frame-routing", "frame-connection", PROTOCOL),
             It.IsAny<byte[]>(),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -567,6 +568,39 @@ public class OcppCallRouterShould
         _executionServiceMock.Verify(
             s => s.RegisterExecution(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitCallAsync_WhenRouteProtocolDiffers_FailsExecutionAndDoesNotSend()
+    {
+        var otherProtocol = new ChargerRoute(ROUTING_KEY, CONNECTION_ID, "ocpp1.6");
+        _routeTableMock
+            .Setup(l => l.GetAsync(CLIENT_ID, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(otherProtocol);
+        var request = new OcppCallRequest("Reset-1", "Reset", "{}");
+        var (sut, table) = CreateSut();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => sut.SubmitCallAsync(CLIENT_ID, request));
+
+        Assert.Contains("ocpp1.6", exception.Message);
+        Assert.Contains(PROTOCOL, exception.Message);
+        _executionServiceMock.Verify(
+            s => s.RegisterExecution(CLIENT_ID, "Reset-1", "Reset"),
+            Times.Once);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "Reset-1" &&
+                r.ActionName == "Reset" &&
+                r.Error &&
+                r.ErrorMessage == exception.Message)), Times.Once);
+        Assert.False(await table.Contains("Reset-1"));
+        _transportMock.Verify(t => t.SendAsync(
+            It.IsAny<string>(),
+            It.IsAny<ChargerRoute>(),
+            It.IsAny<byte[]>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

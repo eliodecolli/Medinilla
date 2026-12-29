@@ -1,4 +1,5 @@
-using Medinilla.Core.Routing;
+using Medinilla.Core.Abstractions.Sequencing;
+using Medinilla.Core.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Medinilla.Core.Services;
@@ -6,14 +7,11 @@ namespace Medinilla.Core.Services;
 public sealed class ChargerCommandService(
     IIdTokenService tokenService,
     IServiceProvider serviceProvider,
-    IEnumerable<OcppProtocolRegistration> registrations) : IChargerCommandService
+    IChargerRouteTable routeTable) : IChargerCommandService
 {
-    private readonly OcppProtocolProfile[] _profiles =
-        registrations.Select(registration => registration.Profile).ToArray();
-
     public async Task<ChargerStartResult> StartAsync(ChargerStartCommand command)
     {
-        var operations = ResolveOperations();
+        var operations = await ResolveOperationsAsync(command.ClientIdentifier);
         var token = await tokenService.GenerateCentralToken(
             command.ClientIdentifier,
             command.AuthorizationUserId,
@@ -31,25 +29,19 @@ public sealed class ChargerCommandService(
         return new ChargerStartResult(token, command.MessageId);
     }
 
-    public Task StopAsync(ChargerStopRequest request) =>
-        ResolveOperations().StopAsync(request);
+    public async Task StopAsync(ChargerStopRequest request) =>
+        await (await ResolveOperationsAsync(request.ClientIdentifier)).StopAsync(request);
 
-    public Task ResetAsync(ChargerResetRequest request) =>
-        ResolveOperations().ResetAsync(request);
+    public async Task ResetAsync(ChargerResetRequest request) =>
+        await (await ResolveOperationsAsync(request.ClientIdentifier)).ResetAsync(request);
 
-    private IChargerOperations ResolveOperations()
+    private async Task<IChargerOperations> ResolveOperationsAsync(string clientIdentifier)
     {
-        if (_profiles.Length == 0)
-        {
-            throw new InvalidOperationException("No OCPP protocol is registered.");
-        }
+        var route = await routeTable.GetAsync(clientIdentifier)
+            ?? throw new ChargerNotConnectedException(clientIdentifier);
 
-        if (_profiles.Length > 1)
-        {
-            throw new InvalidOperationException(
-                "More than one OCPP protocol is registered and the charger route has no protocol yet.");
-        }
-
-        return serviceProvider.GetRequiredKeyedService<IChargerOperations>(_profiles[0].Name);
+        return serviceProvider.GetKeyedService<IChargerOperations>(route.Protocol)
+            ?? throw new InvalidOperationException(
+                $"No charger operations are registered for OCPP protocol '{route.Protocol}'.");
     }
 }

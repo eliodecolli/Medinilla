@@ -5,8 +5,8 @@ namespace Medinilla.Transport.InProcess.Tests;
 public class InMemoryChargerRouteTableShould
 {
     private const string CHARGER = "CHARGER-A";
-    private static readonly ChargerRoute Route = new("reply", "conn-1");
-    private static readonly ChargerRoute OtherRoute = new("reply", "conn-2");
+    private static readonly ChargerRoute Route = new("reply", "conn-1", "ocpp2.0.1");
+    private static readonly ChargerRoute OtherRoute = new("reply", "conn-2", "ocpp1.6");
 
     private InMemoryChargerRouteTable CreateTable() => new();
 

@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Exceptions;
 using Medinilla.Core.Services;
@@ -63,7 +64,7 @@ public class ChargerServiceShould : IDisposable
         await SeedCharger("station-1", "CCS2");
         _routeTable
             .Setup(r => r.GetAsync("station-1", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChargerRoute("reply", "conn-1"));
+            .ReturnsAsync(new ChargerRoute("reply", "conn-1", OcppProtocols.Ocpp201));
         var service = CreateService();
 
         var charger = await service.GetByClientIdentifier("station-1");
@@ -108,7 +109,7 @@ public class ChargerServiceShould : IDisposable
             .Callback<IEnumerable<string>, CancellationToken>((ids, _) => requested = ids.ToArray())
             .ReturnsAsync(new Dictionary<string, ChargerRoute>
             {
-                ["station-b"] = new("reply", "conn-1"),
+                ["station-b"] = new("reply", "conn-1", OcppProtocols.Ocpp201),
             });
         var service = CreateService();
 
