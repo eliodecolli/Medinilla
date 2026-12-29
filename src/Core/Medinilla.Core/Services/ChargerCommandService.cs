@@ -12,6 +12,7 @@ public sealed class ChargerCommandService(
     public async Task<ChargerStartResult> StartAsync(ChargerStartCommand command)
     {
         var operations = await ResolveOperationsAsync(command.ClientIdentifier);
+        operations.CheckStart(command);
         var token = await tokenService.GenerateCentralToken(
             command.ClientIdentifier,
             command.AuthorizationUserId,

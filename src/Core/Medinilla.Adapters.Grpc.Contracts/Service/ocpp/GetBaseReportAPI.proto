@@ -13,4 +13,5 @@ message GetBaseReportRequest {
 
 message GetBaseReportResponse {
     Error error = 1;
+    string correlation_id = 2;
 }

@@ -1,5 +1,6 @@
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Exceptions;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.v1.Services;
@@ -92,6 +93,38 @@ public class ChargerOperationsShould
         Assert.Equal("msg-reset", _submitted.MessageId);
         var expected = new ResetRequest { Type = expectedType, EvseId = evseId };
         Assert.Equal(OcppPayloadSerializer.SerializePayload(expected), _submitted.Payload);
+    }
+
+    [Fact]
+    public void RejectConnectorIdInThePreTokenCheck()
+    {
+        var exception = Assert.Throws<InvalidChargerCommandException>(() => _operations.CheckStart(new ChargerStartCommand(
+            ClientIdentifier,
+            EvseId: 1,
+            ConnectorId: 2,
+            RemoteStartId: 42,
+            Guid.NewGuid(),
+            DurationSeconds: 3600,
+            MessageId: "msg-start")));
+
+        Assert.Contains("connector_id", exception.Message);
+        Assert.Contains(OcppProtocols.Ocpp201, exception.Message);
+        Assert.Null(_submitted);
+    }
+
+    [Fact]
+    public async Task RejectForcedReset()
+    {
+        var exception = await Assert.ThrowsAsync<InvalidChargerCommandException>(
+            () => _operations.ResetAsync(new ChargerResetRequest(
+                ClientIdentifier,
+                ChargerResetMode.Forced,
+                EvseId: 2,
+                "msg-reset")));
+
+        Assert.Contains("type", exception.Message);
+        Assert.Contains(OcppProtocols.Ocpp201, exception.Message);
+        Assert.Null(_submitted);
     }
 
     private void CaptureSubmission()

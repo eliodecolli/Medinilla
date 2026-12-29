@@ -3,6 +3,7 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Ocpp16;
+using Medinilla.Core.Ocpp16.Services;
 using Medinilla.Core.Routing;
 using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
@@ -33,7 +34,7 @@ public class ServiceRegistrationShould
         ];
         Assert.DoesNotContain(services, d => !d.IsKeyedService && keyedOnlyTypes.Contains(d.ServiceType));
         Assert.DoesNotContain(services, d =>
-            d.ServiceType == typeof(IChargerOperations) && Equals(d.ServiceKey, OcppProtocols.Ocpp16));
+            d.ServiceType == typeof(IChargerOperations) && !d.IsKeyedService);
 
         var router = services.Single(d =>
             d.ServiceType == typeof(IOcppCallRouter) &&
@@ -64,7 +65,17 @@ public class ServiceRegistrationShould
             d.ServiceType == typeof(IOcppAction) && Equals(d.ServiceKey, OcppProtocols.Ocpp16)));
 
         var commands = scope.ServiceProvider.GetRequiredKeyedService<IOcppChargerCommandFactory>(OcppProtocols.Ocpp16);
-        Assert.Null(commands.GetCommand(OcppActionNames.Reset));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.RemoteStartTransaction));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.RemoteStopTransaction));
+        Assert.NotNull(commands.GetCommand(OcppActionNames.Reset));
+        Assert.Equal(3, services.Count(d =>
+            d.ServiceType == typeof(IOcppChargerCommand) && Equals(d.ServiceKey, OcppProtocols.Ocpp16)));
+
+        var operations = services.Single(d =>
+            d.ServiceType == typeof(IChargerOperations) &&
+            Equals(d.ServiceKey, OcppProtocols.Ocpp16));
+        Assert.Equal(ServiceLifetime.Scoped, operations.Lifetime);
+        Assert.Equal(typeof(ChargerOperations), operations.KeyedImplementationType);
     }
 
     private sealed class NoOpEventPublisher : IChargerEventPublisher

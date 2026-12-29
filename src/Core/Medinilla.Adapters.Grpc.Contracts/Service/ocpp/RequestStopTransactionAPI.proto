@@ -13,4 +13,5 @@ message RequestStopTransactionRequest {
 
 message RequestStopTransactionResponse {
     Error error = 1;
+    string correlation_id = 2;
 }

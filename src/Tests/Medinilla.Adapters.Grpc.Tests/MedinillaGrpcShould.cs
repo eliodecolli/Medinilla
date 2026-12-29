@@ -20,6 +20,7 @@ public class MedinillaGrpcShould : IDisposable
     private const string ClientIdentifier = "station-1";
     private static readonly Guid AuthorizationUserId = Guid.Parse("a37cb4ac-0445-41aa-a106-80224a3b2fbb");
     private readonly Mock<IChargerCommandService> _commands = new(MockBehavior.Strict);
+    private readonly Mock<ICommandExecutionService> _executions = new();
     private readonly Mock<IDisposable> _disposableCommands;
     private readonly Mock<ILogger<MedinillaGrpc>> _logger = new();
     private readonly ThrowingCallRouter _router = new();
@@ -32,6 +33,7 @@ public class MedinillaGrpcShould : IDisposable
         _disposableCommands.Setup(s => s.Dispose());
         var services = new ServiceCollection();
         services.AddScoped(_ => _commands.Object);
+        services.AddScoped(_ => _executions.Object);
         services.AddKeyedSingleton<IOcppCallRouter>(OcppProtocols.Ocpp201, _router);
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         _service = new MedinillaGrpc(_logger.Object, _provider);
@@ -164,6 +166,92 @@ public class MedinillaGrpcShould : IDisposable
     }
 
     [Fact]
+    public async Task MapTheOptionalConnectorIdOnStart()
+    {
+        var token = new IssuedToken(
+            "generated-central-token",
+            IdTokenType.Central,
+            new DateTime(2026, 1, 2, 15, 0, 0, DateTimeKind.Utc));
+        ChargerStartCommand? submitted = null;
+        _commands.Setup(c => c.StartAsync(It.IsAny<ChargerStartCommand>()))
+            .Callback<ChargerStartCommand>(command => submitted = command)
+            .ReturnsAsync((ChargerStartCommand command) => new ChargerStartResult(token, command.MessageId));
+
+        var response = await _service.RequestStartTransaction(
+            CreateRequest(evseId: null, connectorId: 3),
+            null!);
+
+        Assert.False(response.Error.HasError);
+        Assert.NotNull(submitted);
+        Assert.Null(submitted.EvseId);
+        Assert.Equal(3, submitted.ConnectorId);
+    }
+
+    [Fact]
+    public async Task ReturnTheArgumentRefusalMessageForStart()
+    {
+        const string message = "connector_id is not supported for OCPP protocol 'ocpp2.0.1'.";
+        GivenStartFails(new InvalidChargerCommandException(message));
+
+        var response = await _service.RequestStartTransaction(CreateRequest(), null!);
+
+        AssertFailure(response, message);
+        _commands.Verify(c => c.StartAsync(It.IsAny<ChargerStartCommand>()), Times.Once);
+        _disposableCommands.Verify(s => s.Dispose(), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReturnCorrelationIdsForVariablesAndBaseReport()
+    {
+        var set = await _service.SetVariables(new SetVariablesRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+        Assert.True(Guid.TryParse(set.CorrelationId, out _));
+        Assert.Equal(_router.LastRequest!.MessageId, set.CorrelationId);
+        Assert.Equal(OcppActionNames.SetVariables, _router.LastRequest.Action);
+
+        var get = await _service.GetVariables(new GetVariablesRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+        Assert.True(Guid.TryParse(get.CorrelationId, out _));
+        Assert.Equal(_router.LastRequest!.MessageId, get.CorrelationId);
+        Assert.Equal(OcppActionNames.GetVariables, _router.LastRequest.Action);
+
+        var report = await _service.GetBaseReport(new GetBaseReportRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+        Assert.True(Guid.TryParse(report.CorrelationId, out _));
+        Assert.Equal(_router.LastRequest!.MessageId, report.CorrelationId);
+        Assert.Equal(OcppActionNames.GetBaseReport, _router.LastRequest.Action);
+    }
+
+    [Fact]
+    public async Task FetchExecutedCommandsReturnsCorrelationIdAndCompleted()
+    {
+        _executions.Setup(e => e.FetchExecutionsForCharger(ClientIdentifier))
+            .ReturnsAsync([
+                new ExecutionResult("msg-1", OcppActionNames.Reset, false, "Accepted", Completed: true),
+                new ExecutionResult("msg-2", OcppActionNames.GetVariables, false, null, Completed: false),
+            ]);
+
+        var response = await _service.FetchExecutedCommands(new FetchExecutedCommandsRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+
+        Assert.Equal(2, response.Executions.Count);
+        var completed = Assert.Single(response.Executions, e => e.CorrelationId == "msg-1");
+        Assert.True(completed.Completed);
+        Assert.Equal(OcppActionNames.Reset, completed.ActionName);
+        Assert.Equal("Accepted", completed.ErrorMessage);
+        var pending = Assert.Single(response.Executions, e => e.CorrelationId == "msg-2");
+        Assert.False(pending.Completed);
+    }
+
+    [Fact]
     public async Task PreserveTheNotConnectedErrorAndDisposeTheScope()
     {
         GivenStartFails(new ChargerNotConnectedException(ClientIdentifier));
@@ -209,7 +297,7 @@ public class MedinillaGrpcShould : IDisposable
         var reset = await _service.Reset(new ResetRequest
         {
             ClientIdentifier = ClientIdentifier,
-            Type = ResetType.Immediate,
+            Type = ResetType.Graceful,
         }, null!);
         var set = await _service.SetVariables(new SetVariablesRequest
         {
@@ -230,6 +318,11 @@ public class MedinillaGrpcShould : IDisposable
         Assert.Equal(message, set.Error.Message);
         Assert.Equal(message, get.Error.Message);
         Assert.Equal(message, report.Error.Message);
+        Assert.True(Guid.TryParse(stop.CorrelationId, out _));
+        Assert.True(Guid.TryParse(reset.CorrelationId, out _));
+        Assert.True(Guid.TryParse(set.CorrelationId, out _));
+        Assert.True(Guid.TryParse(get.CorrelationId, out _));
+        Assert.True(Guid.TryParse(report.CorrelationId, out _));
     }
 
     [Fact]
@@ -251,13 +344,15 @@ public class MedinillaGrpcShould : IDisposable
         Assert.Equal(ClientIdentifier, submitted.ClientIdentifier);
         Assert.Equal("tx-stop", submitted.TransactionId);
         Assert.True(Guid.TryParse(submitted.MessageId, out _));
+        Assert.Equal(submitted.MessageId, response.CorrelationId);
         _commands.Verify(c => c.StopAsync(It.IsAny<ChargerStopRequest>()), Times.Once);
         _disposableCommands.Verify(s => s.Dispose(), Times.Once);
     }
 
     [Theory]
-    [InlineData(ResetType.Immediate, ChargerResetMode.Graceful, null)]
-    [InlineData(ResetType.OnIdle, ChargerResetMode.WhenIdle, 3)]
+    [InlineData(ResetType.Graceful, ChargerResetMode.Graceful, null)]
+    [InlineData(ResetType.WhenIdle, ChargerResetMode.WhenIdle, 3)]
+    [InlineData(ResetType.Forced, ChargerResetMode.Forced, 3)]
     [InlineData(ResetType.Unspecified, ChargerResetMode.Graceful, 3)]
     public async Task MapTheResetRequest(ResetType type, ChargerResetMode expectedMode, int? evseId)
     {
@@ -279,6 +374,7 @@ public class MedinillaGrpcShould : IDisposable
         Assert.Equal(expectedMode, submitted.Mode);
         Assert.Equal(evseId, submitted.EvseId);
         Assert.True(Guid.TryParse(submitted.MessageId, out _));
+        Assert.Equal(submitted.MessageId, response.CorrelationId);
         _commands.Verify(c => c.ResetAsync(It.IsAny<ChargerResetRequest>()), Times.Once);
         _disposableCommands.Verify(s => s.Dispose(), Times.Once);
     }
@@ -299,13 +395,15 @@ public class MedinillaGrpcShould : IDisposable
         var reset = await _service.Reset(new ResetRequest
         {
             ClientIdentifier = ClientIdentifier,
-            Type = ResetType.Immediate,
+            Type = ResetType.Graceful,
         }, null!);
 
         Assert.True(stop.Error.HasError);
         Assert.Contains("NotConnected", stop.Error.Message);
+        Assert.True(Guid.TryParse(stop.CorrelationId, out _));
         Assert.True(reset.Error.HasError);
         Assert.Contains("NotConnected", reset.Error.Message);
+        Assert.True(Guid.TryParse(reset.CorrelationId, out _));
         _disposableCommands.Verify(s => s.Dispose(), Times.Exactly(2));
     }
 
@@ -315,7 +413,7 @@ public class MedinillaGrpcShould : IDisposable
             .ThrowsAsync(exception);
     }
 
-    private static RequestStartTransactionRequest CreateRequest(int? evseId = 2)
+    private static RequestStartTransactionRequest CreateRequest(int? evseId = 2, int? connectorId = null)
     {
         var request = new RequestStartTransactionRequest
         {
@@ -327,6 +425,10 @@ public class MedinillaGrpcShould : IDisposable
         if (evseId.HasValue)
         {
             request.EvseId = evseId.Value;
+        }
+        if (connectorId.HasValue)
+        {
+            request.ConnectorId = connectorId.Value;
         }
 
         return request;
@@ -354,13 +456,18 @@ public class MedinillaGrpcShould : IDisposable
     {
         public Exception? Exception { get; set; }
 
+        public OcppCallRequest? LastRequest { get; private set; }
+
         public Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default) =>
             Task.CompletedTask;
 
         public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default) =>
             Task.CompletedTask;
 
-        public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default) =>
-            Exception is null ? Task.CompletedTask : Task.FromException(Exception);
+        public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
+        {
+            LastRequest = request;
+            return Exception is null ? Task.CompletedTask : Task.FromException(Exception);
+        }
     }
 }

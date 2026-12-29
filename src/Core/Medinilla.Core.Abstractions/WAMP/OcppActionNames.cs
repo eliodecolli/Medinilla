@@ -35,4 +35,8 @@ public static class OcppActionNames
     public const string RequestStartTransaction = "RequestStartTransaction";
 
     public const string RequestStopTransaction = "RequestStopTransaction";
+
+    public const string RemoteStartTransaction = "RemoteStartTransaction";
+
+    public const string RemoteStopTransaction = "RemoteStopTransaction";
 }

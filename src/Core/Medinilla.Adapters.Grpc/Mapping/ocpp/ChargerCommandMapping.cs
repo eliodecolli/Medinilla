@@ -11,7 +11,7 @@ public partial class MedinillaMapping
         string messageId) => new(
             request.ClientIdentifier,
             request.HasEvseId ? request.EvseId : null,
-            null,
+            request.HasConnectorId ? request.ConnectorId : null,
             request.RemoteStartId,
             authorizationUserId,
             request.DurationSeconds,
@@ -34,7 +34,8 @@ public partial class MedinillaMapping
 
     public static ChargerResetMode MapResetMode(ResetType type) => type switch
     {
-        ResetType.OnIdle => ChargerResetMode.WhenIdle,
+        ResetType.WhenIdle => ChargerResetMode.WhenIdle,
+        ResetType.Forced => ChargerResetMode.Forced,
         _ => ChargerResetMode.Graceful,
     };
 }

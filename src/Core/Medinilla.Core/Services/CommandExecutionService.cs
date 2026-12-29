@@ -16,7 +16,7 @@ public sealed class CommandExecutionService(
             .ToListAsync();
 
         return executions
-            .Select(e => new ExecutionResult(e.MessageId, e.ActionName, e.Error, e.ErrorMessage));
+            .Select(e => new ExecutionResult(e.MessageId, e.ActionName, e.Error, e.ErrorMessage, e.Completed));
     }
 
     public async Task RegisterExecution(string clientIdentifier, string messageId, string actionName)

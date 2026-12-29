@@ -9,4 +9,6 @@ message CommandExecution {
     string action_name = 2;
     bool error = 3;
     optional string error_message = 4;
+    string correlation_id = 5;
+    bool completed = 6;
 }

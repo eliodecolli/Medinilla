@@ -258,7 +258,7 @@ public class Ocpp201SimulatorShould : IAsyncLifetime
         var resetResponse = await _host.OcppClient.ResetAsync(new ResetRequest
         {
             ClientIdentifier = ChargerId,
-            Type = ResetType.Immediate,
+            Type = ResetType.Graceful,
         });
         Assert.False(resetResponse.Error.HasError);
         var resetCall = await charger.WaitForCallAsync("Reset");
