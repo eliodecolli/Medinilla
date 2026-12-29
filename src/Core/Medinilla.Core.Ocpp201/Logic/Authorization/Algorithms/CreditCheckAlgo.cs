@@ -1,7 +1,6 @@
 ﻿using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
-using System.Text.Json;
 
 namespace Medinilla.Core.Ocpp201.Logic.Authorization.Algorithms;
 
@@ -14,7 +13,7 @@ public class CreditCheckAlgo : IAuthAlgorithm
     public Task<string> Authorize(AuthorizationContext context)
     {
         var status = AuthorizeStatus.Accepted;
-        var details = context.AuthorizationDetails.AuthBlob.Deserialize<AuthDetailsBlob>();
+        var details = AuthDetailsBlob.Read(context.AuthorizationDetails.AuthBlob);
 
         if (context.IdToken is not null &&
             details is not null &&

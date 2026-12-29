@@ -1,7 +1,6 @@
 ﻿using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
-using System.Text.Json;
 
 namespace Medinilla.Core.Ocpp201.Logic.Authorization.Algorithms;
 
@@ -21,14 +20,14 @@ public sealed class EvseCheckAlgo : IAuthAlgorithm
             throw new OcppAuthorizationException("Authorization Details Blob was not set.");
         }
 
-        var data = authDetails.AuthBlob.Deserialize<AuthDetailsBlob>();
+        var data = AuthDetailsBlob.Read(authDetails.AuthBlob);
 
         if (data is not null &&
             data.EvseCheck is not null &&
             context.EvseId is not null)
         {
             var evseId = context.EvseId;
-            status = data.EvseCheck.Evses.Any(e => e.EvseId == evseId) ?
+            status = data.EvseCheck.Evses.Any(e => e.EvseId == evseId && e.Allowed) ?
                 AuthorizeStatus.Accepted :
                 AuthorizeStatus.NotAllowedTypeEVSE;
         }

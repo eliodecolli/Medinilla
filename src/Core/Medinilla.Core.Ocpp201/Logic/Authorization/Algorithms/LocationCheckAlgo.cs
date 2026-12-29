@@ -1,7 +1,6 @@
 ﻿using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
-using System.Text.Json;
 
 namespace Medinilla.Core.Ocpp201.Logic.Authorization.Algorithms;
 
@@ -15,14 +14,14 @@ public class LocationCheckAlgo : IAuthAlgorithm
     {
         var status = AuthorizeStatus.Accepted;
 
-        var authDetails = context.AuthorizationDetails.AuthBlob.Deserialize<AuthDetailsBlob>();
+        var authDetails = AuthDetailsBlob.Read(context.AuthorizationDetails.AuthBlob);
         if (authDetails is not null &&
             authDetails.LocationCheck is not null &&
             context.LocationName is not null)
         {
             status = authDetails.LocationCheck.BlockedLocations.Contains(context.LocationName) ?
-                AuthorizeStatus.Accepted :
-                AuthorizeStatus.NotAtThisLocation;
+                AuthorizeStatus.NotAtThisLocation :
+                AuthorizeStatus.Accepted;
         }
 
         return Task.FromResult(status);

@@ -1,7 +1,6 @@
 ﻿using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
-using System.Text.Json;
 
 namespace Medinilla.Core.Ocpp201.Logic.Authorization.Algorithms;
 
@@ -15,7 +14,7 @@ public class DateRangeCheckAlgo : IAuthAlgorithm
     {
         var status = AuthorizeStatus.Accepted;
 
-        var details = context.AuthorizationDetails.AuthBlob.Deserialize<AuthDetailsBlob>();
+        var details = AuthDetailsBlob.Read(context.AuthorizationDetails.AuthBlob);
 
         if (details is not null &&
             details.DateRangeCheck is not null)

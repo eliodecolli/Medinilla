@@ -1,4 +1,6 @@
-﻿namespace Medinilla.Core.Ocpp201.Logic.Authorization;
+﻿using System.Text.Json;
+
+namespace Medinilla.Core.Ocpp201.Logic.Authorization;
 
 public sealed class ExpirationCheckBlob
 {
@@ -36,6 +38,11 @@ public sealed class CreditCheckBlob
 
 public sealed class AuthDetailsBlob
 {
+    private static readonly JsonSerializerOptions SerializerOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
     public ExpirationCheckBlob? ExpiryCheck { get; set; }
 
     public EvseCheckBlob? EvseCheck { get; set; }
@@ -45,4 +52,7 @@ public sealed class AuthDetailsBlob
     public CreditCheckBlob? CreditCheck { get; set; }
 
     public DateRangeCheckBlob? DateRangeCheck { get; set; }
+
+    public static AuthDetailsBlob? Read(JsonDocument? document) =>
+        document is null ? null : JsonSerializer.Deserialize<AuthDetailsBlob>(document.RootElement, SerializerOptions);
 }
