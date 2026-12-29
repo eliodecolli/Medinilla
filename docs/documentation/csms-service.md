@@ -6,7 +6,7 @@ sidebar_position: 9
 
 # CSMS Service
 
-Project: `Medinilla.Core.Service` (host); kernel `Medinilla.Core` and module `Medinilla.Core.Ocpp201`. See
+Project: `Medinilla.Core.Service` (host); kernel `Medinilla.Core` and modules `Medinilla.Core.Ocpp201` and `Medinilla.Core.Ocpp16`. See
 [Architecture → Kernel and modules](./architecture.md#kernel-and-modules) for the project structure and keyed
 protocol registration.
 
@@ -43,7 +43,7 @@ Reads only `options.WorkQueue` (`medinilla.core.request`) through `IReceiver` an
 
 `Core/CoreMessageDispatcher.cs` — `public sealed class CoreMessageDispatcher`
 
-`DispatchAsync(CoreMessage message)` creates a DI scope, parses `QueuedMessageRequest`, and dispatches its `Comms` payload to the keyed `IOcppCallRouter` for `Comms.Protocol` (defaulting to `ocpp2.0.1` when empty):
+`DispatchAsync(CoreMessage message)` creates a DI scope, parses `QueuedMessageRequest`, and dispatches its `Comms` payload to the keyed `IOcppCallRouter` for `Comms.Protocol`. An envelope with an empty protocol, or a protocol with no registered router, is logged at error level and dropped; there is no default protocol.
 
 | `CommsMessageType` | Router call |
 | --- | --- |
@@ -58,21 +58,21 @@ An envelope without `Payload` is logged and dropped. Exceptions are caught and l
 
 `Medinilla.Core.Abstractions/IOcppCallRouter.cs` and `src/Core/Medinilla.Core/Routing/OcppCallRouter.cs`
 
-`OcppCallRouter` lives in the kernel namespace `Medinilla.Core.Routing` and implements `IOcppCallRouter`. `AddOcpp201()` registers the 2.0.1 `OcppProtocolProfile` through `AddOcppProtocol`, which registers the profile, `OcppCallRouter`, `IOcppActionsFactory` and `IOcppChargerCommandFactory` keyed by `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`); the module registers its actions and commands under the same key. The interface lives in `Medinilla.Core.Abstractions`. The router is stateless about sequencing: it keeps no lanes and no queues. Transports, the dispatcher and gRPC call it directly.
+`OcppCallRouter` lives in the kernel namespace `Medinilla.Core.Routing` and implements `IOcppCallRouter`. `AddOcpp201()` registers the 2.0.1 `OcppProtocolProfile` through `AddOcppProtocol` for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`), and `AddOcpp16()` registers the 1.6 profile for `OcppProtocols.Ocpp16` (`"ocpp1.6"`). `AddOcppProtocol` registers the profile, `OcppCallRouter`, `IOcppActionsFactory` and `IOcppChargerCommandFactory` keyed by the protocol name; each module registers its own actions and commands under the same key. The interface lives in `Medinilla.Core.Abstractions`. The router is stateless about sequencing: it keeps no lanes and no queues. Transports, the dispatcher and gRPC call it directly.
 
 | Method | Behaviour |
 | --- | --- |
-| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR when `OcppProtocolProfile.ReplyToUnknownMessageType` is true and are ignored otherwise. An invalid CALL with a readable message id gets a `FormatViolation` CALLERROR (using the profile's `IOcppErrorVocabulary`); without one it is logged and dropped. Invalid replies are logged and dropped. |
+| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id, with the router's own protocol, when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR when `OcppProtocolProfile.ReplyToUnknownMessageType` is true and are ignored otherwise. An invalid CALL with a readable message id gets the profile's format error CALLERROR (`FormatViolation` for 2.0.1, `FormationViolation` for 1.6); without one it is logged and dropped. Invalid replies are logged and dropped. |
 | `HandleDisconnectAsync(chargerId, connectionId)` | Does nothing. A disconnect leaves `RegistrationStatus` unchanged, so a charger can reconnect without a new `BootNotification`. |
-| `SubmitCallAsync(chargerId, request)` | Reads the route (`ChargerNotConnectedException` when absent), registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
+| `SubmitCallAsync(chargerId, request)` | Reads the route (`ChargerNotConnectedException` when absent). If the route protocol differs from the router profile, records the command as failed with an error naming both protocols and throws `OcppProtocolNotSupportedException` without sending. Otherwise registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
 
-The router only reads the route table (`IChargerRouteTable.GetAsync`). `ChargerService` reads it to fill `connected`, with one `GetManyAsync` call per page. Replies (CALLRESULT/CALLERROR), including the synthetic CALLERRORs produced by the socket's queue, never write the route table.
+The router only reads the route table (`IChargerRouteTable.GetAsync`). `ChargerService` reads it to fill `connected` and `protocol`, with one `GetManyAsync` call per page. Replies (CALLRESULT/CALLERROR), including the synthetic CALLERRORs produced by the socket's queue, never write the route table.
 
 ### Charger route table
 
-`IChargerRouteTable` (`Medinilla.Core.Abstractions/Sequencing/IChargerRouteTable.cs`) has `GetAsync`, `GetManyAsync`, `RegisterAsync`, `RefreshAsync` and `UnregisterAsync`, using `ChargerRoute(RoutingKey, ConnectionId)`.
+`IChargerRouteTable` (`Medinilla.Core.Abstractions/Sequencing/IChargerRouteTable.cs`) has `GetAsync`, `GetManyAsync`, `RegisterAsync`, `RefreshAsync` and `UnregisterAsync`, using `ChargerRoute(RoutingKey, ConnectionId, Protocol)`.
 
-- `RedisChargerRouteTable` (`Transport.Redis/Core/RedisChargerRouteTable.cs`) stores `medinilla.ocpp.route.{chargerId}` as `routingKey|connectionId` with a 90-second TTL (`OcppSequencing.RouteTtl`). `RegisterAsync` sets the value unconditionally. `RefreshAsync` extends the TTL only if the stored value is still equal to the route; if that condition fails, it re-creates the key only when it is missing. `UnregisterAsync` deletes the key only when the stored value matches the route. The gateway owns writes: `RedisChargerIngress` registers on connect and unregisters on disconnect, and `GatewayRouteKeeper` refreshes tracked routes every 30 seconds (`OcppSequencing.RouteRefreshInterval`). Core only calls `GetAsync` and `GetManyAsync`.
+- `RedisChargerRouteTable` (`Transport.Redis/Core/RedisChargerRouteTable.cs`) stores `medinilla.ocpp.route.{chargerId}` as `routingKey|connectionId|protocol` with a 90-second TTL (`OcppSequencing.RouteTtl`). A value that does not parse as three non-empty parts counts as no route. `RegisterAsync` sets the value unconditionally. `RefreshAsync` extends the TTL only if the stored value is still equal to the route (including the protocol); if that condition fails, it re-creates the key only when it is missing. `UnregisterAsync` deletes the key only when the stored value matches the route (including the protocol). The gateway owns writes: `RedisChargerIngress` registers on connect and unregisters on disconnect, and `GatewayRouteKeeper` refreshes tracked routes every 30 seconds (`OcppSequencing.RouteRefreshInterval`). Core only calls `GetAsync` and `GetManyAsync`.
 - `InMemoryChargerRouteTable` (`Transport.InProcess/Sequencing/InMemoryChargerRouteTable.cs`) keeps the same rules in memory: unconditional register, refresh only re-creates a missing key (never overwrites a newer route), and unregister only removes a matching route. `InProcessChargerIngress` registers the route on connect and unregisters it on disconnect before calling the router. There is no keeper or expiry.
 
 ### Inbound call path
@@ -182,6 +182,7 @@ The gRPC contracts carry the connector and station status fields:
 
 - `Connector.evse_id` is `optional`; it is unset for a connector reported without an EVSE. `Connector` also carries optional `error_code`, `vendor_error_code`, `vendor_id` and `info`.
 - `Charger` carries optional `status`, `error_code`, `vendor_error_code`, `vendor_id` and `info`, plus `status_updated_at` (unset until a station status is reported).
+- `Charger.protocol` is the route's negotiated subprotocol (`ocpp2.0.1` or `ocpp1.6`); it is empty while the charger is disconnected.
 - `Charger.latest_boot_notification_reason` is empty when the charger booted without a reason.
 
 ## Connector status and boot webhook fields
@@ -192,4 +193,9 @@ The gRPC contracts carry the connector and station status fields:
 
 ## gRPC mapping
 
-`Medinilla.Adapters.Grpc/Services/MedinillaGrpc.cs` resolves the keyed `IOcppCallRouter` (`ocpp2.0.1`) for command RPCs (`SetVariables`, `GetVariables`, `GetBaseReport`, `Reset`, `RequestStartTransaction`, `RequestStopTransaction`) and calls `SubmitCallAsync`. It catches `ChargerNotConnectedException` and returns an `Error` (`HasError = true`) whose `Message` is a serialised OCPP `CALLERROR` with code `GenericError` and a `NotConnected:` prefix. Other exceptions are also caught and returned as an `Error` with `HasError = true`: the five simpler commands use the exception message, while `RequestStartTransaction` maps validation, authorization and not-found failures to its own messages and a generic internal-error message, all with the correlation id.
+`Medinilla.Adapters.Grpc/Services/MedinillaGrpc.cs` handles two command paths:
+
+- `SetVariables`, `GetVariables` and `GetBaseReport` resolve the keyed `IOcppCallRouter` (`ocpp2.0.1`) and call `SubmitCallAsync`. A charger connected with another protocol is refused by the router with an `OcppProtocolNotSupportedException` naming the protocol.
+- `RequestStartTransaction`, `RequestStopTransaction` and `Reset` resolve `IChargerCommandService`. It reads the charger's route (`ChargerNotConnectedException` when absent) and resolves the keyed `IChargerOperations` for `route.Protocol` (`OcppProtocolNotSupportedException` when the protocol has no operations; `ocpp1.6` has none yet). It issues the start token only after resolving operations. The 2.0.1 `ChargerOperations` submits through the keyed 2.0.1 router, which refuses to send if the route protocol changed.
+
+All commands catch `ChargerNotConnectedException` and return an `Error` (`HasError = true`) whose `Message` is a serialised OCPP `CALLERROR` with code `GenericError` and a `NotConnected:` prefix. Other exceptions are also caught and returned as an `Error` with `HasError = true`, including `OcppProtocolNotSupportedException` with its message naming the protocol: the simpler commands use the exception message, while `RequestStartTransaction` maps validation, authorization and not-found failures to its own messages and a generic internal-error message, all with the correlation id.

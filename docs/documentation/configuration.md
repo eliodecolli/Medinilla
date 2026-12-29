@@ -31,7 +31,7 @@ sidebar_position: 11
 | `Comms:RequestQueue` | `HostComposition.Configure` → `RedisTransportOptions.WorkQueue` | Falls back to the option default (`medinilla.core.request`) |
 | `Redis:Uri` | `HostComposition.Configure` → `RedisTransportOptions.Uri` | Falls back to `localhost:6379` |
 
-`Program.cs` listens on port 5033 with HTTP/1. `GatewayOptions.Protocols` is configured in code through `AddOcppWebSocketGateway(o => ...)` and defaults to `["ocpp2.0.1"]`. `IChargerAuthenticator` defaults to allow-all; register another implementation to replace it.
+`Program.cs` listens on port 5033 with HTTP/1. `GatewayOptions.Protocols` is configured in code through `AddOcppWebSocketGateway(o => ...)` and defaults to `["ocpp2.0.1", "ocpp1.6"]`. The endpoint picks the first configured protocol the charger offered; without a common subprotocol it accepts without a subprotocol header, closes the socket with `ProtocolError`, and creates no session. `IChargerAuthenticator` defaults to allow-all; register another implementation to replace it.
 
 ## Core host (`Medinilla.Core.Service`)
 
@@ -68,7 +68,7 @@ public sealed class MedinillaCoreOptions
 
 `AddMedinillaCore` registers `MedinillaOcppDbContext` (Npgsql, migrations assembly `Medinilla.Persistence`), `AddOcppJson()`, authorization algorithms, kernel services (including the scoped `ICommandExecutionService`, backed directly by `MedinillaOcppDbContext`), event emitter/mappers and `AuthorizationAlgorithmFactory`. The kernel maps `CommandExecution` to table `core_command_executions` (indexed on `MessageId`) in `MedinillaOcppDbContext.OnModelCreating`.
 
-`AddOcpp201()` registers the OCPP 2.0.1 profile with `AddOcppProtocol`: the keyed `OcppProtocolProfile`, `IOcppCallRouter` (`OcppCallRouter`), `IOcppActionsFactory` (`OcppActionsFactory`) and `IOcppChargerCommandFactory` (`OcppChargerCommandsFactory`) for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`), plus the keyed 2.0.1 actions and commands, `Ocpp201EntityModelContributor` and module services. No unkeyed registration of the router, factories, actions, commands or profile remains. See [Architecture → Kernel and modules](./architecture.md#kernel-and-modules).
+`AddOcpp201()` registers the OCPP 2.0.1 profile with `AddOcppProtocol`: the keyed `OcppProtocolProfile`, `IOcppCallRouter` (`OcppCallRouter`), `IOcppActionsFactory` (`OcppActionsFactory`) and `IOcppChargerCommandFactory` (`OcppChargerCommandsFactory`) for `OcppProtocols.Ocpp201` (`"ocpp2.0.1"`), plus the keyed 2.0.1 actions and commands, `Ocpp201EntityModelContributor`, `ChargerOperations` as keyed `IChargerOperations` and module services. `AddOcpp16()` registers the same keyed profile, router and factories for `OcppProtocols.Ocpp16` (`"ocpp1.6"`), plus the 1.6 `BootNotification`, `Heartbeat`, `StatusNotification` and `DataTransfer` actions. No unkeyed registration of the router, factories, actions, commands or profile remains. See [Architecture → Kernel and modules](./architecture.md#kernel-and-modules).
 
 ### Call sequencing options
 
@@ -153,6 +153,7 @@ services.AddOcppJSequencing();
 ```csharp
 services.AddMedinillaCore(o => o.ConnectionString = configuration.GetConnectionString("MedinillaCore"));
 services.AddOcpp201();
+services.AddOcpp16();
 services.AddRedisTransport(o =>
 {
     o.Uri = configuration["Redis:Uri"] ?? o.Uri;
@@ -170,7 +171,7 @@ services.AddRedisWorkQueueWorker();
 
 `src/Services/Medinilla.Webhooks.Service/HostComposition.cs` registers `AddWebhooks(...)`, `AddRedisTransport(...).ForEventConsumer()`, and `AddWebhookDeliveryWorker()`.
 
-`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddMedinillaCore(...)`, `AddOcpp201()`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
+`src/Services/Medinilla.Monolith/HostComposition.cs` registers `AddMedinillaCore(...)`, `AddOcpp201()`, `AddOcpp16()`, `AddOcppWebSocketGateway()`, `AddWebhooks(...)`, `AddGrpcAdapter()`, `AddInProcessTransport()`, `AddWebhookDeliveryWorker()`, and `AddOcppJSequencing()`. `Program.cs` maps both the WebSocket gateway and gRPC adapter. The in-process transport runs no work-queue worker; its ingress calls the keyed router directly, its transport calls `IChargerConnections` directly, and each `ChargerSocket` owns a transient `IOcppMessageQueue` with its own sweep timer.
 
 ## Extension methods
 
@@ -179,6 +180,7 @@ services.AddRedisWorkQueueWorker();
 | `Medinilla.Core.Abstractions` | `AddOcppJson()` (called by `AddMedinillaCore`) |
 | `Medinilla.Core` | `AddMedinillaCore(Action<MedinillaCoreOptions>?)`, `AddOcppProtocol(OcppProtocolProfile)` |
 | `Medinilla.Core.Ocpp201` | `AddOcpp201()` |
+| `Medinilla.Core.Ocpp16` | `AddOcpp16()` |
 | `Medinilla.Gateway` | `AddOcppWebSocketGateway(Action<GatewayOptions>?)`, `MapOcppWebSocketGateway(pattern)` |
 | `Medinilla.Sequencing` | `AddOcppJSequencing(Action<OcppJSequencingOptions>?)` |
 | `Medinilla.Transport.Redis` | `AddRedisTransport(Action<RedisTransportOptions>?)` → `.ForGateway()` / `.ForCore()` / `.ForEventPublisher()` / `.ForEventConsumer()`, `AddRedisWorkQueueWorker()`, `AddRedisDeliveryWorker()` |

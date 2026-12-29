@@ -26,4 +26,5 @@ message Charger {
     optional string vendor_id = 16;
     optional string info = 17;
     google.protobuf.Timestamp status_updated_at = 18;
+    string protocol = 19;
 }

@@ -57,8 +57,10 @@ public class CrossReplicaRedisShould
         return parser;
     }
 
-    [Fact]
-    public async Task GatewayConnectRegistersTheRouteForBothCoreReplicas()
+    [Theory]
+    [InlineData(OcppProtocols.Ocpp201)]
+    [InlineData(OcppProtocols.Ocpp16)]
+    public async Task GatewayConnectRegistersTheRouteForBothCoreReplicas(string protocol)
     {
         await using var harness = CreateHarness();
         if (harness is null) return;
@@ -72,19 +74,21 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connectionId = NewConnectionId();
-        var session = new ChargerSession(charger, connectionId, OcppProtocols.Ocpp201);
+        var session = new ChargerSession(charger, connectionId, protocol);
 
         await ingress.ConnectAsync(session);
 
         Assert.Equal(0, await harness.Database.ListLengthAsync(harness.WorkQueue));
 
-        var expected = new ChargerRoute(routingKey, connectionId, OcppProtocols.Ocpp201);
+        var expected = new ChargerRoute(routingKey, connectionId, protocol);
         Assert.Equal(expected, await harness.Replicas[0].RouteTable.GetAsync(charger));
         Assert.Equal(expected, await harness.Replicas[1].RouteTable.GetAsync(charger));
     }
 
-    [Fact]
-    public async Task InboundFrameFromAnyReplicaIsDeliveredToTheOwningGateway()
+    [Theory]
+    [InlineData(OcppProtocols.Ocpp201)]
+    [InlineData(OcppProtocols.Ocpp16)]
+    public async Task InboundFrameFromAnyReplicaIsDeliveredToTheOwningGateway(string protocol)
     {
         await using var harness = CreateHarness();
         if (harness is null) return;
@@ -107,7 +111,7 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connectionId = NewConnectionId();
-        var session = new ChargerSession(charger, connectionId, OcppProtocols.Ocpp201);
+        var session = new ChargerSession(charger, connectionId, protocol);
 
         await ingress.ConnectAsync(session);
 
@@ -200,8 +204,10 @@ public class CrossReplicaRedisShould
         Assert.Equal(queued, outboundParser.TryExtractMessageId());
     }
 
-    [Fact]
-    public async Task TwoOutboundSubmitsAreWrittenToTheSocketOneAtATimeInSubmitOrder()
+    [Theory]
+    [InlineData(OcppProtocols.Ocpp201)]
+    [InlineData(OcppProtocols.Ocpp16)]
+    public async Task TwoOutboundSubmitsAreWrittenToTheSocketOneAtATimeInSubmitOrder(string protocol)
     {
         await using var harness = CreateHarness();
         if (harness is null) return;
@@ -223,15 +229,15 @@ public class CrossReplicaRedisShould
 
         var charger = harness.NewCharger();
         var connectionId = NewConnectionId();
-        var session = new ChargerSession(charger, connectionId, OcppProtocols.Ocpp201);
+        var session = new ChargerSession(charger, connectionId, protocol);
 
         await ingress.ConnectAsync(session);
 
         var first = harness.NewMessage("A1");
         var second = harness.NewMessage("A2");
 
-        await harness.Replicas[0].Router.SubmitCallAsync(charger, new OcppCallRequest(first, "Reset", "{}"));
-        await harness.Replicas[1].Router.SubmitCallAsync(charger, new OcppCallRequest(second, "Reset", "{}"));
+        await harness.Replicas[0].RouterFor(protocol).SubmitCallAsync(charger, new OcppCallRequest(first, "Reset", "{}"));
+        await harness.Replicas[1].RouterFor(protocol).SubmitCallAsync(charger, new OcppCallRequest(second, "Reset", "{}"));
 
         Assert.Equal(2, await harness.Database.ListLengthAsync(routingKey));
 
@@ -379,24 +385,32 @@ public class CrossReplicaRedisShould
             var routeTable = new RedisChargerRouteTable(db);
             var transport = new ChargerTransport(new RedisSender(mux));
 
-            var router = new OcppCallRouter(
-                NullLogger<OcppCallRouter>.Instance,
-                new OcppProtocolProfile(
+            var routers = new Dictionary<string, OcppCallRouter>(StringComparer.Ordinal)
+            {
+                [OcppProtocols.Ocpp201] = CreateRouter(
                     OcppProtocols.Ocpp201,
-                    new TestErrorVocabulary(),
-                    ReplyToUnknownMessageType: true),
-                RouterServices,
-                Actions,
-                Commands,
-                table,
-                Execution,
-                transport,
-                routeTable);
+                    "FormatViolation",
+                    "OccurrenceConstraintViolation",
+                    replyToUnknownMessageType: true,
+                    table,
+                    routeTable,
+                    transport),
+                [OcppProtocols.Ocpp16] = CreateRouter(
+                    OcppProtocols.Ocpp16,
+                    "FormationViolation",
+                    "OccurenceConstraintViolation",
+                    replyToUnknownMessageType: false,
+                    table,
+                    routeTable,
+                    transport),
+            };
 
             var dispatcherServices = new ServiceCollection();
-            dispatcherServices.AddKeyedSingleton<IOcppCallRouter>(
-                OcppProtocols.Ocpp201,
-                (_, _) => router);
+            foreach (var (protocol, router) in routers)
+            {
+                dispatcherServices.AddKeyedSingleton<IOcppCallRouter>(protocol, (_, _) => router);
+            }
+
             var dispatcherProvider = dispatcherServices.BuildServiceProvider();
             var dispatcher = new CoreMessageDispatcher(
                 dispatcherProvider,
@@ -406,9 +420,31 @@ public class CrossReplicaRedisShould
                 provider,
                 dispatcherProvider,
                 routeTable,
-                router,
+                routers,
                 dispatcher);
         }
+
+        private OcppCallRouter CreateRouter(
+            string protocol,
+            string formatViolation,
+            string occurrenceConstraintViolation,
+            bool replyToUnknownMessageType,
+            BaseOcppRoutingTable table,
+            RedisChargerRouteTable routeTable,
+            ChargerTransport transport) =>
+            new(
+                NullLogger<OcppCallRouter>.Instance,
+                new OcppProtocolProfile(
+                    protocol,
+                    new TestErrorVocabulary(formatViolation, occurrenceConstraintViolation),
+                    replyToUnknownMessageType),
+                RouterServices,
+                Actions,
+                Commands,
+                table,
+                Execution,
+                transport,
+                routeTable);
 
         public async ValueTask DisposeAsync()
         {
@@ -446,8 +482,13 @@ public class CrossReplicaRedisShould
         ServiceProvider Provider,
         ServiceProvider DispatcherProvider,
         RedisChargerRouteTable RouteTable,
-        OcppCallRouter Router,
-        CoreMessageDispatcher Dispatcher);
+        IReadOnlyDictionary<string, OcppCallRouter> Routers,
+        CoreMessageDispatcher Dispatcher)
+    {
+        public OcppCallRouter Router => RouterFor(OcppProtocols.Ocpp201);
+
+        public OcppCallRouter RouterFor(string protocol) => Routers[protocol];
+    }
 
     private sealed class FixedInstanceIdentifier(string routingKey) : IInstanceIdentifier
     {
@@ -487,10 +528,12 @@ public class CrossReplicaRedisShould
         }
     }
 
-    private sealed class TestErrorVocabulary : IOcppErrorVocabulary
+    private sealed class TestErrorVocabulary(
+        string formatViolation,
+        string occurrenceConstraintViolation) : IOcppErrorVocabulary
     {
-        public string FormatViolation => "FormatViolation";
-        public string OccurrenceConstraintViolation => "OccurrenceConstraintViolation";
+        public string FormatViolation { get; } = formatViolation;
+        public string OccurrenceConstraintViolation { get; } = occurrenceConstraintViolation;
     }
 
     private sealed class TestAction(

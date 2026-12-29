@@ -52,6 +52,7 @@ public class ChargerServiceShould : IDisposable
         Assert.Equal(AccountId, charger.AccountId);
         Assert.Equal(RegistrationStatus.Accepted, charger.RegistrationStatus);
         Assert.False(charger.Connected);
+        Assert.Null(charger.Protocol);
         Assert.Equal(ConnectorStatus.Faulted, charger.Status);
         Assert.Equal("StationError", charger.ErrorCode);
         Assert.Equal("StationVendorError", charger.VendorErrorCode);
@@ -81,6 +82,7 @@ public class ChargerServiceShould : IDisposable
         var charger = await service.GetByClientIdentifier("station-1");
 
         Assert.True(charger.Connected);
+        Assert.Equal(OcppProtocols.Ocpp201, charger.Protocol);
         Assert.Equal(RegistrationStatus.Accepted, charger.RegistrationStatus);
     }
 
@@ -128,7 +130,9 @@ public class ChargerServiceShould : IDisposable
 
         Assert.Equal(["station-a", "station-b"], requested);
         Assert.False(chargers.Single(c => c.ClientIdentifier == "station-a").Connected);
+        Assert.Null(chargers.Single(c => c.ClientIdentifier == "station-a").Protocol);
         Assert.True(chargers.Single(c => c.ClientIdentifier == "station-b").Connected);
+        Assert.Equal(OcppProtocols.Ocpp201, chargers.Single(c => c.ClientIdentifier == "station-b").Protocol);
         _routeTable.Verify(
             r => r.GetManyAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()),
             Times.Once);

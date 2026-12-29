@@ -32,6 +32,7 @@ OCPP chargers hold a WebSocket against a `Medinilla.Core.WebApi` instance (or th
 | `Medinilla.Core.Abstractions` | Kernel ports, OCPP-J framing, event protos |
 | `Medinilla.Core` | Protocol-free kernel: domain model, DbContext, shared services, events, call router |
 | `Medinilla.Core.Ocpp201` | OCPP 2.0.1 actions, commands, DTOs and module models/services |
+| `Medinilla.Core.Ocpp16` | OCPP 1.6 actions, DTOs and profile |
 | `Medinilla.Persistence` | EF migrations and design-time factory |
 | `Medinilla.Gateway` | Charger WebSocket endpoint, sockets, connection registry |
 | `Medinilla.Sequencing` | Per-socket OCPP-J message queue and options |

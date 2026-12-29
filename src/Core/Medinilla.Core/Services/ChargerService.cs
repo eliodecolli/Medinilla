@@ -18,9 +18,9 @@ public sealed class ChargerService(
             var station = await context.GetChargingStation(
                 clientIdentifier,
                 query => WithConnectorDetails(query));
-            var connected = await routeTable.GetAsync(clientIdentifier) is not null;
+            var route = await routeTable.GetAsync(clientIdentifier);
 
-            return MapToReadModel(station, connected);
+            return MapToReadModel(station, route);
         }
         catch (AggregateRootNotFoundException exception)
         {
@@ -45,19 +45,21 @@ public sealed class ChargerService(
         var routes = await routeTable.GetManyAsync(stations.Select(c => c.ClientIdentifier));
 
         return stations
-            .Select(station => MapToReadModel(station, routes.ContainsKey(station.ClientIdentifier)))
+            .Select(station => MapToReadModel(
+                station,
+                routes.TryGetValue(station.ClientIdentifier, out var route) ? route : null))
             .ToList();
     }
 
     private static IQueryable<ChargingStation> WithConnectorDetails(IQueryable<ChargingStation> query) =>
         query.Include(c => c.EvseConnectors);
 
-    private static ChargerReadModel MapToReadModel(ChargingStation station, bool connected) => new(
+    private static ChargerReadModel MapToReadModel(ChargingStation station, ChargerRoute? route) => new(
         station.ClientIdentifier,
         station.Vendor,
         station.Model,
         station.RegistrationStatus,
-        connected,
+        route is not null,
         station.LatestBootNotificationReason,
         station.CreatedAt,
         station.ModifiedAt,
@@ -81,5 +83,6 @@ public sealed class ChargerService(
         station.VendorErrorCode,
         station.VendorId,
         station.Info,
-        station.StatusUpdatedAt);
+        station.StatusUpdatedAt,
+        route?.Protocol);
 }

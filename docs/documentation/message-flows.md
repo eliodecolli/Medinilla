@@ -10,11 +10,11 @@ sidebar_position: 10
 
 | # | Component | Action |
 | --- | --- | --- |
-| 1 | `GatewayEndpointExtensions.MapOcppWebSocketGateway` | Accepts `GET /ws/{clientIdentifier}`, validates WebSocket and identifier, runs `IChargerAuthenticator`, and negotiates a subprotocol from `GatewayOptions.Protocols` |
-| 2 | `ChargerSocket.Consume` | Creates `ChargerSession(ChargerId, ConnectionId, Protocol)` |
+| 1 | `GatewayEndpointExtensions.MapOcppWebSocketGateway` | Accepts `GET /ws/{clientIdentifier}`, validates WebSocket and identifier, runs `IChargerAuthenticator`, and picks the first protocol in `GatewayOptions.Protocols` that the charger offered. Without a match, or with no offer, the handshake completes without a `Sec-WebSocket-Protocol` header, the socket is closed with `ProtocolError`, and no session is created |
+| 2 | `ChargerSocket.Consume` | Creates `ChargerSession(ChargerId, ConnectionId, Protocol)` with the negotiated subprotocol |
 | 3 | `ConnectionRegistry.Register` | Registers the socket for the charger before the route is registered (last registration wins) |
 | 4 | `ChargerSocket.Consume` | Calls `IChargerIngress.ConnectAsync(session)` |
-| 5 | `RedisChargerIngress.ConnectAsync` | Registers `ChargerRoute(IInstanceIdentifier.RoutingKey, session.ConnectionId)` through `IChargerRouteTable.RegisterAsync`, writing `medinilla.ocpp.route.{chargerId}` with a 90-second TTL, and calls `GatewayRouteKeeper.Track`. No `ClientConnect` message is published. In-process, `InProcessChargerIngress` registers `ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId)` in `InMemoryChargerRouteTable` |
+| 5 | `RedisChargerIngress.ConnectAsync` | Registers `ChargerRoute(IInstanceIdentifier.RoutingKey, session.ConnectionId, session.Protocol)` through `IChargerRouteTable.RegisterAsync`, writing `medinilla.ocpp.route.{chargerId}` as `routingKey\|connectionId\|protocol` with a 90-second TTL, and calls `GatewayRouteKeeper.Track`. No `ClientConnect` message is published. In-process, `InProcessChargerIngress` registers `ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol)` in `InMemoryChargerRouteTable` |
 | 6 | `ChargerSocket.Consume` | Starts the sweep loop: a `PeriodicTimer` for `queue.SweepInterval` calls `Apply(session, queue.Sweep())` (disabled when the interval is not positive) |
 | 7 | `ChargerSocket.Consume` | Enters the receive loop, passing each frame through `queue.FromCharger(frame)` and applying the returned actions: `ToCore` frames through `IChargerIngress.FrameAsync`, `ToCharger` frames written to the socket |
 
@@ -36,11 +36,12 @@ charger ──[2,"req-1","BootNotification",{}]──► ChargerSocket
                       RoutingKey       = medinilla.ws.a1b2c3d4.response
                       Payload.MessageType = OcppFrame
                       Payload.ConnectionIdentifier = <socket guid>
+                      Payload.Protocol = negotiated subprotocol
                                                  │ BLPOP medinilla.core.request
                                                  ▼
                                     RedisWorkQueueWorker
                                       Task.Run -> CoreMessageDispatcher.DispatchAsync
-                                        keyed IOcppCallRouter.HandleFrameAsync
+                                        keyed IOcppCallRouter for Payload.Protocol
                                           validate -> action executes -> reply bytes
                                                  │
                                     OcppCallRouter reply routing
@@ -70,11 +71,17 @@ The reply is sent directly and never goes through the work queue. Its destinatio
 ## CSMS-initiated call
 
 ```
-gRPC command (e.g. SetVariables / GetVariables, MedinillaGrpc)
-        │
+gRPC command (MedinillaGrpc)
+  SetVariables / GetVariables / GetBaseReport
+        │ keyed IOcppCallRouter (ocpp2.0.1)
+  RequestStartTransaction / RequestStopTransaction / Reset
+        │ IChargerCommandService
+        │   IChargerRouteTable.GetAsync(chargerId) ── null -> ChargerNotConnectedException
+        │   keyed IChargerOperations for route.Protocol ── none -> OcppProtocolNotSupportedException
+        │   (start issues the token after resolving operations)
         ▼
-keyed IOcppCallRouter (ocpp2.0.1) -> SubmitCallAsync
-   IChargerRouteTable.GetAsync(chargerId) ── null -> ChargerNotConnectedException
+keyed IOcppCallRouter (route protocol) -> SubmitCallAsync
+   route protocol != router profile -> record failed command, OcppProtocolNotSupportedException
    ICommandExecutionService.RegisterExecution(chargerId, messageId, action)
    BaseOcppRoutingTable.Add(messageId, action)   (TTL 1 hour)
    ChargerTransport.SendAsync(chargerId, route, ...)
@@ -110,14 +117,14 @@ RedisWorkQueueWorker -> CoreMessageDispatcher -> keyed IOcppCallRouter.HandleFra
      ICommandExecutionService.SetExecutionResult(chargerId, ExecutionResult{...})
 ```
 
-`SubmitCallAsync` sends directly through `IChargerTransport` and opens the audit row; there is no outbound work-queue envelope. Queued outbound CALLs stay in the socket's queue in gateway memory. The router closes the audit row when the reply arrives, using the command's `ExecutionOutcome` for a CALLRESULT. If the routing-table add or the transport send fails, `SubmitCallAsync` records `"Error contacting charging station"`, removes any routing entry and rethrows. See [Command audit](#command-audit) below.
+`SubmitCallAsync` sends directly through `IChargerTransport` and opens the audit row; there is no outbound work-queue envelope. Before sending it refuses a route whose protocol differs from the router profile, records the command as failed and throws `OcppProtocolNotSupportedException`. Queued outbound CALLs stay in the socket's queue in gateway memory. The router closes the audit row when the reply arrives, using the command's `ExecutionOutcome` for a CALLRESULT. If the routing-table add or the transport send fails, `SubmitCallAsync` records `"Error contacting charging station"`, removes any routing entry and rethrows. See [Command audit](#command-audit) below.
 
 ## Offline charger
 
 | # | Component | Action |
 | --- | --- | --- |
-| 1 | `MedinillaGrpc` → keyed `IOcppCallRouter` → `OcppCallRouter.SubmitCallAsync` | `IChargerRouteTable.GetAsync` returns `null` |
-| 2 | `OcppCallRouter.SubmitCallAsync` | Throws `ChargerNotConnectedException`; no audit row is opened and nothing is sent |
+| 1 | `MedinillaGrpc` → `IChargerCommandService` (start, stop, reset) or keyed `IOcppCallRouter` (2.0.1 variables, base report) | `IChargerRouteTable.GetAsync` returns `null` |
+| 2 | `ChargerCommandService.ResolveOperationsAsync` or `OcppCallRouter.SubmitCallAsync` | Throws `ChargerNotConnectedException`; no start token is issued, no audit row is opened and nothing is sent |
 | 3 | `MedinillaGrpc` | Returns `Error` carrying an OCPP `CALLERROR` (`GenericError`, `NotConnected:` prefix) |
 
 A failure after the audit row is opened closes the row with `Error = true` and `ErrorMessage = "Error contacting charging station"`: a routing-table add or transport send failure in `SubmitCallAsync` sets the result, removes the routing entry and rethrows. A call that was sent and is later timed out or cut off by a disconnect is closed by the socket's synthetic CALLERROR described below.

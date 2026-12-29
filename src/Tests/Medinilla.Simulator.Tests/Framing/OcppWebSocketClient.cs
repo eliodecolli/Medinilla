@@ -15,6 +15,9 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _loopCts = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _pending = new();
+    private readonly ConcurrentQueue<JsonElement> _receivedFrames = new();
+    private readonly TaskCompletionSource<(WebSocketCloseStatus? Status, string? Description)> _closed =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Func<IncomingCall, Task<string>> _onCall;
     private Task? _receiveLoop;
     private int _disposed;
@@ -24,11 +27,25 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
         _onCall = onCall;
     }
 
-    public async Task ConnectAsync(Uri uri, string subProtocol, CancellationToken ct = default)
+    public string? SubProtocol => _socket.SubProtocol;
+
+    public IReadOnlyList<JsonElement> ReceivedFrames => _receivedFrames.ToArray();
+
+    public async Task ConnectAsync(Uri uri, string? subProtocol, CancellationToken ct = default)
     {
-        _socket.Options.AddSubProtocol(subProtocol);
+        if (subProtocol is not null)
+        {
+            _socket.Options.AddSubProtocol(subProtocol);
+        }
+
         await _socket.ConnectAsync(uri, ct);
     }
+
+    public Task<(WebSocketCloseStatus? Status, string? Description)> WaitForCloseAsync(
+        CancellationToken ct = default) => _closed.Task.WaitAsync(ct);
+
+    public Task SendRawFrameAsync(string frame, CancellationToken ct = default) =>
+        SendTextAsync(frame, ct);
 
     public void StartReceiving()
     {
@@ -190,6 +207,7 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
                     result = await _socket.ReceiveAsync(new ArraySegment<byte>(buffer), _loopCts.Token);
                     if (result.CloseStatus.HasValue)
                     {
+                        _closed.TrySetResult((result.CloseStatus, result.CloseStatusDescription));
                         return;
                     }
 
@@ -198,6 +216,7 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
 
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
+                    _closed.TrySetResult((_socket.CloseStatus, _socket.CloseStatusDescription));
                     return;
                 }
 
@@ -213,6 +232,7 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
         }
         finally
         {
+            _closed.TrySetResult((_socket.CloseStatus, _socket.CloseStatusDescription));
             var closed = new WebSocketException("The OCPP connection was closed.");
             foreach (var pending in _pending)
             {
@@ -230,6 +250,7 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
             return;
         }
 
+        _receivedFrames.Enqueue(root.Clone());
         var messageType = root[0].GetInt32();
         var messageId = root[1].GetString()!;
 

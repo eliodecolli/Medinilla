@@ -34,8 +34,9 @@ message Comms {
 `Comms.Payload` is the raw OCPP-J array as UTF-8 bytes for `OcppFrame`; it has no proto schema.
 `Comms.ConnectionIdentifier` is the WebApi socket's Guid, always set on charger envelopes and
 delivery; WebApi drops a delivery whose value is not its own socket's. Field 5 is reserved.
-`Protocol` carries the negotiated subprotocol; `CoreMessageDispatcher` treats an empty value as
-`ocpp2.0.1`. `OcppRequest`, `OcppResponse` and `ClientDisconnect` keep their existing numbers and
+`Protocol` carries the negotiated subprotocol (`ocpp2.0.1` or `ocpp1.6`). `CoreMessageDispatcher`
+logs and drops an envelope whose protocol is empty or has no registered router; there is no default.
+`OcppRequest`, `OcppResponse` and `ClientDisconnect` keep their existing numbers and
 meaning. New code uses `OcppFrame`; `ClientConnect` is unused (the gateway no longer sends it and
 Core ignores it from old gateways), and the legacy values stay until the old hosts are retired.
 
@@ -94,15 +95,17 @@ socket in gateway memory by the socket's `OcppJMessageQueue` (`Medinilla.Sequenc
   frame's routing key and connection id. Replies, including the synthetic CALLERRORs, never write
   the route table. `HandleDisconnectAsync` does nothing: a disconnect does not change the charger's
   registration, and `connected` comes from the route table.
-- `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent), opens
-  the command audit row, adds the routing-table entry, and sends the CALL through
-  `IChargerTransport`. A failure records `"Error contacting charging station"`, removes the
+- `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent), refuses a
+  route whose protocol differs from the router profile (records the failure and throws
+  `OcppProtocolNotSupportedException`), opens the command audit row, adds the routing-table entry,
+  and sends the CALL through `IChargerTransport`. A failure records `"Error contacting charging station"`, removes the
   routing entry and rethrows. The routing table maps `messageId → action` with a 1-hour TTL
   (`OcppSequencing.RoutingEntryTtl`) and is cleaned on reply or failure.
-- The gateway owns the route key `medinilla.ocpp.route.{chargerId}` (`routingKey|connectionId`,
-  90-second TTL, refreshed every 30 seconds) and Core only reads it. Replies use the route table's
-  current route for the charger; only when the table has no entry do replies to inbound CALLs fall
-  back to the frame's routing key and connection id.
+- The gateway owns the route key `medinilla.ocpp.route.{chargerId}`
+  (`routingKey|connectionId|protocol`, 90-second TTL, refreshed every 30 seconds) and Core only reads
+  it. Values that do not parse as three non-empty parts count as no route. Replies use the route
+  table's current route for the charger; only when the table has no entry do replies to inbound CALLs
+  fall back to the frame's routing key and connection id, with the router's own protocol.
 
 ## Field notes
 

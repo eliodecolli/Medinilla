@@ -15,6 +15,7 @@ public partial class MedinillaMapping
             Model = cs.Model,
             RegistrationStatus = cs.RegistrationStatus.ToString(),
             Connected = cs.Connected,
+            Protocol = cs.Protocol ?? string.Empty,
             LatestBootNotificationReason = cs.LatestBootNotificationReason ?? string.Empty,
             CreatedAt = Timestamp.FromDateTime(ToUtc(cs.CreatedAt)),
             ModifiedAt = cs.ModifiedAt.HasValue

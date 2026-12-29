@@ -213,3 +213,22 @@ RequestStopTransaction (F02).
 | Charger → CSMS (Actions) | 20 | 7 | 13 |
 | CSMS → Charger (Commands) | 44 | 6 | 38 |
 | **Overall** | **64** | **13** | **51** |
+
+# OCPP 1.6 Coverage
+
+The OCPP 1.6 module (`src/Core/Medinilla.Core.Ocpp16/`) registers its profile and actions under `OcppProtocols.Ocpp16` (`"ocpp1.6"`). Payloads use camelCase field names and string enum values from the OCPP 1.6 JSON schemas. The profile reports malformed payloads as `FormationViolation`, uses `OccurenceConstraintViolation` for occurrence errors, and ignores unknown message types without replying. Chargers negotiate `ocpp1.6` with the `Sec-WebSocket-Protocol` header on the same `/ws/{clientIdentifier}` endpoint as OCPP 2.0.1.
+
+## Charger → CSMS (Actions)
+
+| Message | Status |
+|---|---|
+| BootNotification | Implemented |
+| Heartbeat | Implemented |
+| StatusNotification | Implemented |
+| DataTransfer | Implemented |
+
+`DataTransfer` has no supported vendor yet and always replies `UnknownVendorId` without data. `StatusNotification` connector 0 updates the station itself; connectors 1 and above update connector rows with no EVSE ID. Missing timestamps use server time, and `NoError` is stored as no error code.
+
+## CSMS → Charger (Commands)
+
+No OCPP 1.6 commands or `IChargerOperations` are registered yet. Start, stop and reset resolve keyed `IChargerOperations` by the route protocol, so for a 1.6 charger they return a not-supported error naming `ocpp1.6`. OCPP 2.0.1 command RPCs such as `GetVariables` and `GetBaseReport` use the 2.0.1 router and refuse a charger connected with `ocpp1.6`.

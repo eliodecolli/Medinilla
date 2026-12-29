@@ -20,4 +20,5 @@ public sealed record ChargerReadModel(
     string? VendorErrorCode = null,
     string? VendorId = null,
     string? Info = null,
-    DateTime? StatusUpdatedAt = null);
+    DateTime? StatusUpdatedAt = null,
+    string? Protocol = null);

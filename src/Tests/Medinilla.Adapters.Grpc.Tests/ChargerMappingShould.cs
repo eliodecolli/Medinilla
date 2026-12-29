@@ -18,6 +18,7 @@ public class ChargerMappingShould
         Assert.Equal("Vendor", mapped.Vendor);
         Assert.Equal("Accepted", mapped.RegistrationStatus);
         Assert.True(mapped.Connected);
+        Assert.Equal("ocpp1.6", mapped.Protocol);
         var mappedConnector = Assert.Single(mapped.Connectors);
         Assert.Equal("CCS2", mappedConnector.ConnectorType);
         Assert.Equal(1, mappedConnector.EvseId);
@@ -72,10 +73,12 @@ public class ChargerMappingShould
             Alias = null,
             Location = null,
             LatestBootNotificationReason = null,
+            Protocol = null,
         };
 
         var mapped = MedinillaMapping.MapCharger(charger);
 
+        Assert.Empty(mapped.Protocol);
         Assert.Empty(mapped.Alias);
         Assert.Empty(mapped.Location);
         Assert.Empty(mapped.LatestBootNotificationReason);
@@ -100,5 +103,6 @@ public class ChargerMappingShould
         AccountId: Guid.Parse("22222222-2222-2222-2222-222222222222"),
         Alias: "Alias",
         Location: "Location",
-        Connectors: [connector]);
+        Connectors: [connector],
+        Protocol: "ocpp1.6");
 }

@@ -41,13 +41,14 @@ Route: `GET /ws/{clientIdentifier}`
 | Request is not a WebSocket request | `400 Bad Request` — `Only websocket connections are allowed.` |
 | `clientIdentifier` is missing or empty | `400 Bad Request` — `Client Identifier must be provided.` |
 | `IChargerAuthenticator.AuthenticateAsync` returns `false` | `401 Unauthorized` — `Unauthorized.` |
-| Accepted | WebSocket upgrade; `ChargerSocket.Consume` runs until the socket closes |
+| No offered subprotocol matches `GatewayOptions.Protocols` (or the client offers none) | WebSocket upgrade without a `Sec-WebSocket-Protocol` header, then closed at once with `ProtocolError` (1002) and `No common subprotocol.`; no session is created |
+| Accepted with a negotiated subprotocol | WebSocket upgrade; `ChargerSocket.Consume` runs until the socket closes |
 
 `IChargerAuthenticator` runs before the upgrade, so a rejection never accepts the socket. The default `AllowAllChargerAuthenticator` accepts every charger; register another implementation to replace it.
 
 ## Subprotocol choice
 
-`GatewayOptions.Protocols` holds the accepted subprotocols in preference order and defaults to `["ocpp2.0.1"]`. The endpoint inspects `WebSocketRequestedProtocols` and picks the first configured protocol the client requested; if none match, it falls back to `Protocols[0]`. The chosen value is passed to `AcceptWebSocketAsync` and stored on `ChargerSession.Protocol`. The socket is accepted with compression enabled.
+`GatewayOptions.Protocols` holds the accepted subprotocols in preference order and defaults to `["ocpp2.0.1", "ocpp1.6"]`. The endpoint inspects `WebSocketRequestedProtocols` and picks the first configured protocol the client requested, so the gateway order wins over the order the charger offered. There is no fallback: if no configured protocol matches or the client offered none, the handshake completes without a `Sec-WebSocket-Protocol` header and the endpoint closes the socket with `ProtocolError` (1002) and reason `No common subprotocol.` before creating a session or route. The chosen value is passed to `AcceptWebSocketAsync` and stored on `ChargerSession.Protocol`. The socket is accepted with compression enabled.
 
 ## `ChargerSocket`
 
