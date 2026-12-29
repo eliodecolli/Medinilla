@@ -1,4 +1,5 @@
 using Medinilla.Core.Abstractions;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
@@ -23,11 +24,17 @@ public class ConfigurationOperationsShould : IDisposable
     private readonly Mock<IOcppCallRouter> _router = new(MockBehavior.Strict);
     private readonly RecordingLogger<Ocpp16ConfigurationStore> _storeLogger = new();
     private readonly Ocpp16ConfigurationStore _store;
+    private readonly Mock<IChargerCredentialRotationService> _rotations = new();
     private readonly Ocpp16ConfigurationOperations _operations;
     private OcppCallRequest? _submitted;
 
     public ConfigurationOperationsShould()
     {
+        _router.Setup(r => r.EnsureReachableAsync(
+                It.IsAny<string>(),
+                It.IsAny<OcppCallRequest>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
         var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
@@ -37,7 +44,7 @@ public class ConfigurationOperationsShould : IDisposable
             _context,
             new ConflictRetry(_context),
             new FixedTimeProvider(Now));
-        _operations = new Ocpp16ConfigurationOperations(_store, _router.Object);
+        _operations = new Ocpp16ConfigurationOperations(_store, _router.Object, _rotations.Object);
     }
 
     [Fact]
@@ -401,6 +408,189 @@ public class ConfigurationOperationsShould : IDisposable
         Assert.DoesNotContain(stored, entry => entry.Key == "AuthorizationKey");
         Assert.DoesNotContain(stored, entry => entry.Value == "never-return-this");
         _router.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RotateAuthorizationKeyStoresPendingBeforeSendingA40CharacterHexKey(bool replacePending)
+    {
+        await AddStationAsync();
+        var events = new List<string>();
+        byte[]? storedKey = null;
+        _rotations
+            .Setup(r => r.StartRotationAsync(
+                ClientIdentifier,
+                It.IsAny<byte[]>(),
+                "msg-rotate",
+                replacePending,
+                It.IsAny<CancellationToken>()))
+            .Callback<string, byte[], string, bool, CancellationToken>((_, key, _, _, _) =>
+            {
+                events.Add("store");
+                storedKey = key;
+            })
+            .ReturnsAsync(new ChargerKeyRotationStartResult(2, 1, true));
+        _router.Setup(r => r.SubmitCallAsync(
+                ClientIdentifier,
+                It.IsAny<OcppCallRequest>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<string, OcppCallRequest, CancellationToken>((_, call, _) =>
+            {
+                events.Add("send");
+                _submitted = call;
+            })
+            .Returns(Task.CompletedTask);
+
+        await _operations.RotateAuthorizationKeyAsync(ClientIdentifier, replacePending, "msg-rotate");
+
+        Assert.Equal(["store", "send"], events);
+        Assert.NotNull(storedKey);
+        Assert.Equal(20, storedKey!.Length);
+        Assert.NotNull(_submitted);
+        Assert.Equal(OcppActionNames.ChangeConfiguration, _submitted.Action);
+        Assert.Equal("msg-rotate", _submitted.MessageId);
+        var root = RequestSchemaAssertions.AssertMatches("ChangeConfiguration", _submitted.Payload);
+        Assert.Equal("AuthorizationKey", root.GetProperty("key").GetString());
+        var hex = root.GetProperty("value").GetString()!;
+        Assert.Equal(40, hex.Length);
+        Assert.Equal(storedKey, Convert.FromHexString(hex));
+        Assert.Empty(_context.Set<PendingConfigurationChange>().AsNoTracking());
+    }
+
+    [Theory]
+    [InlineData("not-connected", true)]
+    [InlineData("protocol", true)]
+    [InlineData("transport", false)]
+    public async Task RemovePendingRotationOnlyWhenNothingWasSent(string failure, bool expectCancel)
+    {
+        await AddStationAsync();
+        _rotations
+            .Setup(r => r.StartRotationAsync(
+                ClientIdentifier,
+                It.IsAny<byte[]>(),
+                "msg-rotate",
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChargerKeyRotationStartResult(2, 1, true));
+        _rotations
+            .Setup(r => r.CancelPendingRotationAsync(
+                ClientIdentifier,
+                "msg-rotate",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        Exception exception = failure switch
+        {
+            "not-connected" => new ChargerNotConnectedException(ClientIdentifier),
+            "protocol" => new OcppProtocolNotSupportedException(
+                OcppProtocols.Ocpp201,
+                "Wrong protocol."),
+            _ => new InvalidOperationException("Transport failed."),
+        };
+        _router.Setup(r => r.SubmitCallAsync(
+                ClientIdentifier,
+                It.IsAny<OcppCallRequest>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.FromException(exception));
+
+        var thrown = await Assert.ThrowsAsync(
+            exception.GetType(),
+            () => _operations.RotateAuthorizationKeyAsync(ClientIdentifier, false, "msg-rotate"));
+
+        Assert.Same(exception, thrown);
+        _rotations.Verify(
+            r => r.CancelPendingRotationAsync(
+                ClientIdentifier,
+                "msg-rotate",
+                It.IsAny<CancellationToken>()),
+            expectCancel ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task LeaveThePendingKeyAloneWhenTheChargerCannotBeReached()
+    {
+        await AddStationAsync();
+        _router.Setup(r => r.EnsureReachableAsync(
+                ClientIdentifier,
+                It.IsAny<OcppCallRequest>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ChargerNotConnectedException(ClientIdentifier));
+
+        await Assert.ThrowsAsync<ChargerNotConnectedException>(
+            () => _operations.RotateAuthorizationKeyAsync(ClientIdentifier, true, "msg-rotate"));
+
+        _rotations.VerifyNoOtherCalls();
+        _router.Verify(r => r.SubmitCallAsync(
+            It.IsAny<string>(),
+            It.IsAny<OcppCallRequest>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RotateKeyNeverAppearsInLogsOrStoredText()
+    {
+        var station = await AddStationAsync();
+        var oldKey = System.Text.Encoding.UTF8.GetBytes("0123456789abcdef");
+        var oldCredential = ChargerCredentialHasher.Create(oldKey, version: 1);
+        _context.Set<ChargerCredential>().Add(new ChargerCredential
+        {
+            ChargingStationId = station.Id,
+            Version = oldCredential.Version,
+            KeyVersion = oldCredential.EffectiveKeyVersion,
+            Revoked = false,
+            Salt = oldCredential.Salt,
+            Hash = oldCredential.Hash,
+            Iterations = oldCredential.Iterations,
+        });
+        await _context.SaveChangesAsync();
+        var notifier = new Mock<IChargerCredentialNotifier>();
+        notifier
+            .Setup(n => n.ChangedAsync(
+                It.IsAny<string>(),
+                It.IsAny<ChargerCredentialRecord>(),
+                It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var provisioningLog = new RecordingLogger<ChargerProvisioningService>();
+        var provisioning = new ChargerProvisioningService(
+            _context,
+            notifier.Object,
+            provisioningLog);
+        var operations = new Ocpp16ConfigurationOperations(_store, _router.Object, provisioning);
+        CaptureSubmission();
+
+        await operations.RotateAuthorizationKeyAsync(ClientIdentifier, false, "msg-rotate");
+
+        Assert.NotNull(_submitted);
+        var root = RequestSchemaAssertions.AssertMatches("ChangeConfiguration", _submitted.Payload);
+        var hex = root.GetProperty("value").GetString()!;
+        var changeLog = new RecordingLogger<Medinilla.Core.Ocpp16.Commands.Ocpp16.ChangeConfigurationCommand>();
+        var command = new Medinilla.Core.Ocpp16.Commands.Ocpp16.ChangeConfigurationCommand(
+            changeLog,
+            _store,
+            provisioning);
+        await command.HandleResponse(
+            ClientIdentifier,
+            new OcppCallResult("msg-rotate", """{"status":"Accepted"}"""));
+
+        Assert.Empty(_context.Set<PendingConfigurationChange>().AsNoTracking());
+        Assert.Empty(_context.Set<StoredConfigurationKey>().AsNoTracking());
+        Assert.All(
+            changeLog.Entries
+                .Concat(_storeLogger.Entries)
+                .Concat(provisioningLog.Entries),
+            entry =>
+            {
+                Assert.DoesNotContain(hex, entry.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(
+                    Convert.ToBase64String(Convert.FromHexString(hex)),
+                    entry.Message,
+                    StringComparison.Ordinal);
+            });
+        var row = await _context.Set<ChargerCredential>().AsNoTracking().SingleAsync();
+        Assert.Null(row.PendingKeyVersion);
+        Assert.Null(row.PendingMessageId);
+        Assert.Null(row.PendingHash);
     }
 
     private async Task<ChargingStation> AddStationAsync(string clientIdentifier = ClientIdentifier)

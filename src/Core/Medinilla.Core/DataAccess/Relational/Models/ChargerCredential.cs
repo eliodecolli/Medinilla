@@ -6,6 +6,8 @@ public class ChargerCredential
 
     public int Version { get; set; }
 
+    public int KeyVersion { get; set; }
+
     public bool Revoked { get; set; }
 
     public byte[] Salt { get; set; } = [];
@@ -13,6 +15,16 @@ public class ChargerCredential
     public byte[] Hash { get; set; } = [];
 
     public int Iterations { get; set; }
+
+    public int? PendingKeyVersion { get; set; }
+
+    public byte[]? PendingSalt { get; set; }
+
+    public byte[]? PendingHash { get; set; }
+
+    public int? PendingIterations { get; set; }
+
+    public string? PendingMessageId { get; set; }
 
     public virtual ChargingStation ChargingStation { get; set; }
 }

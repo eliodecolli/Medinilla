@@ -27,10 +27,15 @@ public sealed class DatabaseChargerCredentialSource(
                 select new
                 {
                     credential.Version,
+                    credential.KeyVersion,
                     credential.Revoked,
                     credential.Salt,
                     credential.Hash,
                     credential.Iterations,
+                    credential.PendingKeyVersion,
+                    credential.PendingSalt,
+                    credential.PendingHash,
+                    credential.PendingIterations,
                 }).FirstOrDefaultAsync(ct);
 
             if (row is null)
@@ -44,7 +49,12 @@ public sealed class DatabaseChargerCredentialSource(
                     row.Revoked,
                     row.Salt,
                     row.Hash,
-                    row.Iterations));
+                    row.Iterations,
+                    row.KeyVersion > 0 ? row.KeyVersion : row.Version,
+                    row.PendingKeyVersion,
+                    row.PendingSalt,
+                    row.PendingHash,
+                    row.PendingIterations));
         }
         catch (OperationCanceledException)
         {

@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using Medinilla.Core.Abstractions;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Exceptions;
 using Medinilla.Core.Ocpp16.Configuration;
@@ -12,7 +14,8 @@ namespace Medinilla.Core.Ocpp16.Services;
 
 public sealed class Ocpp16ConfigurationOperations(
     IOcpp16ConfigurationStore store,
-    [FromKeyedServices(OcppProtocols.Ocpp16)] IOcppCallRouter router) : IOcpp16ConfigurationOperations
+    [FromKeyedServices(OcppProtocols.Ocpp16)] IOcppCallRouter router,
+    IChargerCredentialRotationService rotations) : IOcpp16ConfigurationOperations
 {
     public Task GetConfigurationAsync(
         string clientIdentifier,
@@ -123,6 +126,51 @@ public sealed class Ocpp16ConfigurationOperations(
                 messageId,
                 OcppActionNames.ClearCache,
                 OcppPayloadSerializer.SerializePayload(new ClearCacheRequest())));
+
+    public async Task RotateAuthorizationKeyAsync(
+        string clientIdentifier,
+        bool replacePending,
+        string messageId)
+    {
+        var key = RandomNumberGenerator.GetBytes(20);
+        var request = new OcppCallRequest(
+            messageId,
+            OcppActionNames.ChangeConfiguration,
+            OcppPayloadSerializer.SerializePayload(new ChangeConfigurationRequest
+            {
+                Key = ConfigurationKeyNames.AuthorizationKey,
+                Value = Convert.ToHexString(key).ToLowerInvariant(),
+            }));
+
+        // Checked first, because replacing a pending key that the charger already took locks it out.
+        await router.EnsureReachableAsync(clientIdentifier, request);
+        await rotations.StartRotationAsync(
+            clientIdentifier,
+            key,
+            messageId,
+            replacePending);
+
+        try
+        {
+            await router.SubmitCallAsync(clientIdentifier, request);
+        }
+        catch (ChargerNotConnectedException)
+        {
+            await rotations.CancelPendingRotationAsync(
+                clientIdentifier,
+                messageId,
+                CancellationToken.None);
+            throw;
+        }
+        catch (OcppProtocolNotSupportedException)
+        {
+            await rotations.CancelPendingRotationAsync(
+                clientIdentifier,
+                messageId,
+                CancellationToken.None);
+            throw;
+        }
+    }
 
     public Task<IReadOnlyList<StoredConfigurationEntry>> ListStoredConfigurationAsync(
         string clientIdentifier) =>

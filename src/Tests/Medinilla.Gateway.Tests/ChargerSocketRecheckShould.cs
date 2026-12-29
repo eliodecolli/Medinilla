@@ -67,12 +67,12 @@ public class ChargerSocketRecheckShould
     }
 
     [Fact]
-    public async Task RecheckRightAfterRegistrationAndCloseOnANewerVersion()
+    public async Task RecheckRightAfterRegistrationAndCloseOnANewerKeyVersion()
     {
         var source = new FakeChargerCredentialSource
         {
             Handler = (_, _) => ChargerCredentialLookupResult.Found(
-                ValidRecord with { Version = 2 }),
+                ValidRecord with { Version = 2, KeyVersion = 2 }),
         };
         var started = await StartAsync(source, credentialVersion: 1, interval: TimeSpan.FromHours(1));
 
@@ -137,7 +137,7 @@ public class ChargerSocketRecheckShould
         Assert.False(started.Consume.IsCompleted);
 
         source.Handler = (_, _) => ChargerCredentialLookupResult.Found(
-            ValidRecord with { Version = 2 });
+            ValidRecord with { Version = 2, KeyVersion = 2 });
 
         await started.Consume.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -151,6 +151,122 @@ public class ChargerSocketRecheckShould
 
         await started.Socket.DisposeAsync();
         started.Provider.Dispose();
+    }
+
+    [Fact]
+    public async Task KeepTheConnectionWhenOnlyTheVersionRisesForARotationStart()
+    {
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(
+                ValidRecord with
+                {
+                    Version = 2,
+                    KeyVersion = 1,
+                    PendingKeyVersion = 2,
+                    PendingSalt = [1],
+                    PendingHash = [2],
+                    PendingIterations = 10,
+                }),
+        };
+        var started = await StartAsync(source, credentialVersion: 1, interval: TimeSpan.FromHours(1));
+
+        await TestWebSocket.UntilAsync(() => source.Calls.Count >= 1, "initial recheck");
+        await Task.Delay(80);
+
+        Assert.False(started.Consume.IsCompleted);
+        Assert.Empty(started.Ingress.Disconnects);
+
+        await StopAsync(started);
+    }
+
+    [Fact]
+    public async Task KeepTheConnectionThatUsedThePendingKeyWhenItBecomesCurrent()
+    {
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(
+                ValidRecord with { Version = 3, KeyVersion = 2 }),
+        };
+        var started = await StartAsync(source, credentialVersion: 2, interval: TimeSpan.FromHours(1));
+
+        await TestWebSocket.UntilAsync(() => source.Calls.Count >= 1, "initial recheck");
+        await Task.Delay(80);
+
+        Assert.False(started.Consume.IsCompleted);
+        Assert.Empty(started.Ingress.Disconnects);
+
+        await StopAsync(started);
+    }
+
+    [Fact]
+    public async Task CloseTheConnectionThatUsedTheOldKeyAfterPromotion()
+    {
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(
+                ValidRecord with { Version = 3, KeyVersion = 2 }),
+        };
+        var started = await StartAsync(source, credentialVersion: 1, interval: TimeSpan.FromHours(1));
+
+        await started.Consume.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Single(started.Ingress.Disconnects);
+        started.Ws.Mock.Verify(
+            ws => ws.CloseAsync(
+                WebSocketCloseStatus.NormalClosure,
+                "Credential changed",
+                It.IsAny<CancellationToken>()),
+            Times.AtLeastOnce);
+
+        await started.Socket.DisposeAsync();
+        started.Provider.Dispose();
+    }
+
+    [Fact]
+    public async Task KeepTheConnectionWhenThePendingKeyVersionStillMatches()
+    {
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(
+                ValidRecord with
+                {
+                    Version = 2,
+                    KeyVersion = 1,
+                    PendingKeyVersion = 2,
+                    PendingSalt = [1],
+                    PendingHash = [2],
+                    PendingIterations = 10,
+                }),
+        };
+        var started = await StartAsync(source, credentialVersion: 2, interval: TimeSpan.FromHours(1));
+
+        await TestWebSocket.UntilAsync(() => source.Calls.Count >= 1, "initial recheck");
+        await Task.Delay(80);
+
+        Assert.False(started.Consume.IsCompleted);
+        Assert.Empty(started.Ingress.Disconnects);
+
+        await StopAsync(started);
+    }
+
+    [Fact]
+    public async Task IgnoreAStaleRecordWhoseVersionIsBelowTheConnectionKeyVersion()
+    {
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(
+                ValidRecord with { Version = 2, KeyVersion = 1 }),
+        };
+        var started = await StartAsync(source, credentialVersion: 3, interval: TimeSpan.FromHours(1));
+
+        await TestWebSocket.UntilAsync(() => source.Calls.Count >= 1, "initial recheck");
+        await Task.Delay(80);
+
+        Assert.False(started.Consume.IsCompleted);
+        Assert.Empty(started.Ingress.Disconnects);
+
+        await StopAsync(started);
     }
 
     [Fact]

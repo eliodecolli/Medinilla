@@ -14,6 +14,7 @@ message QueuedMessageRequest {
 	string RoutingKey = 2;
 	Comms Payload = 3;
 	ChargerCredentialRequest CredentialRequest = 4;
+	ChargerKeyLoginReport KeyLoginReport = 5;
 }
 
 // CSMS -> WebApi. The receiving instance fans out by ClientIdentifier.

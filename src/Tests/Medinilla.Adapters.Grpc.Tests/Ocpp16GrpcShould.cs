@@ -317,5 +317,55 @@ public class Ocpp16GrpcShould : IDisposable
         _operations.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RotateAuthorizationKeyForwardsReplacePendingAndReturnsOnlyCorrelationId(bool replacePending)
+    {
+        string? messageId = null;
+        var seenReplace = false;
+        _operations.Setup(o => o.RotateAuthorizationKeyAsync(
+                ClientIdentifier,
+                replacePending,
+                It.IsAny<string>()))
+            .Callback<string, bool, string>((_, replace, id) =>
+            {
+                seenReplace = replace;
+                messageId = id;
+            })
+            .Returns(Task.CompletedTask);
+
+        var response = await _service.RotateAuthorizationKey(new RotateAuthorizationKeyRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+            ReplacePending = replacePending,
+        }, null!);
+
+        Assert.False(response.Error.HasError);
+        Assert.True(Guid.TryParse(response.CorrelationId, out _));
+        Assert.Equal(response.CorrelationId, messageId);
+        Assert.Equal(replacePending, seenReplace);
+    }
+
+    [Fact]
+    public async Task ReturnAConflictWithoutLeakingAKeyWhenARotationIsAlreadyPending()
+    {
+        _operations.Setup(o => o.RotateAuthorizationKeyAsync(
+                ClientIdentifier,
+                false,
+                It.IsAny<string>()))
+            .ThrowsAsync(new ProvisioningConflictException(
+                "A key rotation is already pending for 'station-1'. Set replace_pending to replace it."));
+
+        var response = await _service.RotateAuthorizationKey(new RotateAuthorizationKeyRequest
+        {
+            ClientIdentifier = ClientIdentifier,
+        }, null!);
+
+        Assert.True(response.Error.HasError);
+        Assert.Contains("replace_pending", response.Error.Message);
+        Assert.True(Guid.TryParse(response.CorrelationId, out _));
+    }
+
     public void Dispose() => _provider.Dispose();
 }

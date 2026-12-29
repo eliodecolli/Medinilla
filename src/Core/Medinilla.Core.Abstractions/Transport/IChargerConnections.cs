@@ -6,4 +6,13 @@ public interface IChargerConnections
     Task<bool> SendAsync(string chargerId, string connectionId, byte[] frame, CancellationToken ct = default);
 
     Task CloseAsync(string chargerId, string reason, CancellationToken ct = default);
+
+    // Keeps connections that logged in with this key version or a later one, so a
+    // message that arrives late cannot close a connection that uses a newer key.
+    Task CloseAsync(
+        string chargerId,
+        string reason,
+        int? keepCredentialKeyVersion,
+        CancellationToken ct = default) =>
+        CloseAsync(chargerId, reason, ct);
 }

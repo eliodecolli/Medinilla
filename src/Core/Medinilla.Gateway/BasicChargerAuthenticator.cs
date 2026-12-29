@@ -53,10 +53,9 @@ public sealed class BasicChargerAuthenticator(
         }
 
         var record = lookup.Record!;
-        if (!record.Revoked && ChargerCredentialHasher.Verify(record, password))
+        if (await TryAuthenticateAsync(chargerId, record, password, address, ct) is { } matched)
         {
-            _rateLimiter.RecordSuccess(chargerId, address);
-            return ChargerAuthenticationResult.Allow(record.Version);
+            return matched;
         }
 
         if (_rateLimiter.TryAcquireRefresh(chargerId))
@@ -75,15 +74,60 @@ public sealed class BasicChargerAuthenticator(
             }
 
             record = lookup.Record!;
-            if (!record.Revoked && ChargerCredentialHasher.Verify(record, password))
+            if (await TryAuthenticateAsync(chargerId, record, password, address, ct) is { } refreshed)
             {
-                _rateLimiter.RecordSuccess(chargerId, address);
-                return ChargerAuthenticationResult.Allow(record.Version);
+                return refreshed;
             }
         }
 
         _rateLimiter.RecordFailure(address);
         return ChargerAuthenticationResult.Rejected;
+    }
+
+    private async Task<ChargerAuthenticationResult?> TryAuthenticateAsync(
+        string chargerId,
+        ChargerCredentialRecord record,
+        byte[] password,
+        string address,
+        CancellationToken ct)
+    {
+        if (ChargerCredentialHasher.Verify(record, password))
+        {
+            _rateLimiter.RecordSuccess(chargerId, address);
+            return ChargerAuthenticationResult.Allow(record.EffectiveKeyVersion);
+        }
+
+        if (ChargerCredentialHasher.VerifyPending(record, password))
+        {
+            await ReportPendingKeyLoginAsync(chargerId, record.PendingKeyVersion!.Value, ct);
+            _rateLimiter.RecordSuccess(chargerId, address);
+            return ChargerAuthenticationResult.Allow(record.PendingKeyVersion.Value);
+        }
+
+        return null;
+    }
+
+    private async Task ReportPendingKeyLoginAsync(
+        string chargerId,
+        int keyVersion,
+        CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var reporter = scope.ServiceProvider.GetService<IChargerCredentialLoginReporter>();
+            if (reporter is not null)
+            {
+                await reporter.ReportPendingKeyLoginAsync(chargerId, keyVersion, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Could not report the pending key login for {ChargerId}.",
+                chargerId);
+        }
     }
 
     private async Task<ChargerCredentialLookupResult> LookupAsync(

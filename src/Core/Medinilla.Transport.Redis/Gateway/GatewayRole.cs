@@ -30,6 +30,7 @@ internal static class GatewayRole
             sp.GetRequiredService<RedisTransportOptions>()));
         services.TryAddSingleton<CredentialRequestTracker>();
         services.Replace(ServiceDescriptor.Scoped<IChargerCredentialSource, RedisChargerCredentialSource>());
+        services.Replace(ServiceDescriptor.Scoped<IChargerCredentialLoginReporter, RedisChargerCredentialLoginReporter>());
         services.AddSingleton(sp => new RedisCredentialDisconnectSubscriber(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.SubscriptionConnectionMultiplexer).GetSubscriber(),
             sp.GetRequiredService<IChargerConnections>(),

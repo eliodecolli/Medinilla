@@ -21,7 +21,7 @@ public class RedisChargerCredentialNotifierShould
             .Returns(Task.CompletedTask);
         var broadcaster = new Mock<ICredentialDisconnectBroadcaster>();
         broadcaster
-            .Setup(b => b.PublishAsync(CHARGER, true, It.IsAny<CancellationToken>()))
+            .Setup(b => b.PublishAsync(CHARGER, true, It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Callback(() => events.Add("broadcast"))
             .Returns(Task.CompletedTask);
         var notifier = new RedisChargerCredentialNotifier(cache.Object, broadcaster.Object);
@@ -36,6 +36,6 @@ public class RedisChargerCredentialNotifierShould
 
         Assert.Equal(["cache", "broadcast"], events);
         broadcaster.Verify(
-            b => b.PublishAsync(CHARGER, true, It.IsAny<CancellationToken>()), Times.Once);
+            b => b.PublishAsync(CHARGER, true, 2, It.IsAny<CancellationToken>()), Times.Once);
     }
 }

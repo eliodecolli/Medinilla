@@ -58,8 +58,11 @@ public static class ServiceExtensions
         services.AddScoped<ITariffService, TariffService>();
         services.AddScoped<ICommandExecutionService, CommandExecutionService>();
         services.AddScoped<IChargerService, ChargerService>();
-        services.AddScoped<IChargerProvisioningService, ChargerProvisioningService>();
+        services.AddScoped<ChargerProvisioningService>();
+        services.AddScoped<IChargerProvisioningService>(sp => sp.GetRequiredService<ChargerProvisioningService>());
+        services.AddScoped<IChargerCredentialRotationService>(sp => sp.GetRequiredService<ChargerProvisioningService>());
         services.AddScoped<IChargerCredentialSource, DatabaseChargerCredentialSource>();
+        services.AddScoped<IChargerCredentialLoginReporter, DatabaseChargerCredentialLoginReporter>();
         services.TryAddScoped<IChargerCredentialNotifier, NoOpChargerCredentialNotifier>();
 
         services.AddScoped<IApplicationEventEmitter, ApplicationEventEmitter>();

@@ -6,8 +6,10 @@ using Medinilla.Core.Ocpp16.Commands.Ocpp16;
 using Medinilla.Core.Ocpp16.DataAccess.Relational;
 using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.Services;
+using Medinilla.Core.Abstractions.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace Medinilla.Core.Ocpp16.Tests;
 
@@ -20,6 +22,7 @@ public class ConfigurationCommandsShould : IDisposable
     private readonly RecordingLogger<ChangeConfigurationCommand> _changeLogger = new();
     private readonly RecordingLogger<Ocpp16ConfigurationStore> _storeLogger = new();
     private readonly Ocpp16ConfigurationStore _store;
+    private readonly Mock<IChargerCredentialRotationService> _rotations = new();
 
     public ConfigurationCommandsShould()
     {
@@ -219,7 +222,7 @@ public class ConfigurationCommandsShould : IDisposable
             CreatedAt = Now.AddMinutes(-1),
         });
         await _context.SaveChangesAsync();
-        var command = new ChangeConfigurationCommand(_changeLogger, _store);
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
 
         var outcome = await command.HandleResponse(
             ClientIdentifier,
@@ -260,7 +263,7 @@ public class ConfigurationCommandsShould : IDisposable
             CreatedAt = Now.AddMinutes(-1),
         });
         await _context.SaveChangesAsync();
-        var command = new ChangeConfigurationCommand(_changeLogger, _store);
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
 
         var outcome = await command.HandleResponse(
             ClientIdentifier,
@@ -274,11 +277,64 @@ public class ConfigurationCommandsShould : IDisposable
             entry => Assert.DoesNotContain(secret, entry.Message, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("Accepted", "Accept", "Accepted", false)]
+    [InlineData("Rejected", "Reject", "Rejected", true)]
+    [InlineData("NotSupported", "Reject", "NotSupported", true)]
+    [InlineData("RebootRequired", "None", "RebootRequired", false)]
+    [InlineData("NotAStatus", "None", "Unknown", true)]
+    [InlineData("1", "None", "Unknown", true)]
+    public async Task RouteRotationRepliesByMessageIdWithoutUsingOcppStatusesInTheKernel(
+        string payloadStatus,
+        string expectedCall,
+        string expectedInfo,
+        bool expectedFailed)
+    {
+        await AddStationAsync();
+        _rotations
+            .Setup(r => r.AcceptRotationAsync(ClientIdentifier, "msg-rotation", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _rotations
+            .Setup(r => r.RejectRotationAsync(ClientIdentifier, "msg-rotation", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
+
+        var outcome = await command.HandleResponse(
+            ClientIdentifier,
+            new OcppCallResult("msg-rotation", $$"""{"status":"{{payloadStatus}}"}"""));
+
+        Assert.Equal(expectedFailed, outcome.Failed);
+        Assert.Equal(expectedInfo, outcome.Info);
+        _rotations.Verify(
+            r => r.AcceptRotationAsync(ClientIdentifier, "msg-rotation", It.IsAny<CancellationToken>()),
+            expectedCall == "Accept" ? Times.Once() : Times.Never());
+        _rotations.Verify(
+            r => r.RejectRotationAsync(ClientIdentifier, "msg-rotation", It.IsAny<CancellationToken>()),
+            expectedCall == "Reject" ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task KeepRotationPendingWhenTheReplyIsUnreadableOrACallError()
+    {
+        await AddStationAsync();
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
+
+        var unreadable = await command.HandleResponse(
+            ClientIdentifier,
+            new OcppCallResult("msg-rotation", null));
+        await command.HandleError(
+            ClientIdentifier,
+            new OcppCallError("msg-rotation", "GenericError", "echoed key")); 
+
+        Assert.True(unreadable.Failed);
+        _rotations.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task IgnoreARepeatedChangeConfigurationReplyWithoutAPendingChange()
     {
         await AddStationAsync();
-        var command = new ChangeConfigurationCommand(_changeLogger, _store);
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
 
         var outcome = await command.HandleResponse(
             ClientIdentifier,
@@ -303,7 +359,7 @@ public class ConfigurationCommandsShould : IDisposable
             CreatedAt = Now.AddMinutes(-1),
         });
         await _context.SaveChangesAsync();
-        var command = new ChangeConfigurationCommand(_changeLogger, _store);
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
 
         var outcome = await command.HandleResponse(
             ClientIdentifier,
@@ -328,7 +384,7 @@ public class ConfigurationCommandsShould : IDisposable
             CreatedAt = Now.AddMinutes(-1),
         });
         await _context.SaveChangesAsync();
-        var command = new ChangeConfigurationCommand(_changeLogger, _store);
+        var command = new ChangeConfigurationCommand(_changeLogger, _store, _rotations.Object);
 
         await ((Medinilla.Core.Routing.IOcppChargerCommand)command).HandleError(
             ClientIdentifier,

@@ -19,6 +19,10 @@ internal sealed class RedisChargerCredentialNotifier(
             return;
         }
 
-        await broadcaster.PublishAsync(chargerId, record.Revoked, ct);
+        await broadcaster.PublishAsync(
+            chargerId,
+            record.Revoked,
+            record.EffectiveKeyVersion,
+            ct);
     }
 }

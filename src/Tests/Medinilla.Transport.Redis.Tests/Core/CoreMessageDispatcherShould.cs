@@ -268,6 +268,31 @@ public class CoreMessageDispatcherShould : IDisposable
     }
 
     [Fact]
+    public async Task DispatchAKeyLoginReportToTheCredentialRotationService()
+    {
+        var rotations = new Mock<IChargerCredentialRotationService>();
+        rotations
+            .Setup(r => r.PromotePendingKeyAsync(CLIENT_ID, 3, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var services = new ServiceCollection();
+        services.AddScoped<IChargerCredentialRotationService>(_ => rotations.Object);
+        using var provider = services.BuildServiceProvider();
+        var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
+
+        await dispatcher.DispatchAsync(new WorkQueueMessage(new QueuedMessageRequest
+        {
+            ClientIdentifier = CLIENT_ID,
+            RoutingKey = ROUTING_KEY,
+            KeyLoginReport = new ChargerKeyLoginReport { KeyVersion = 3 },
+        }.ToByteArray()));
+
+        rotations.Verify(
+            r => r.PromotePendingKeyAsync(CLIENT_ID, 3, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _routerMock.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task WorkerDispatchesReceivedMessagesUntilStopped()
     {
         var frame = Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]");

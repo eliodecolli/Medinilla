@@ -12,6 +12,52 @@ public static class ChargerCredentialHasher
     {
         ArgumentNullException.ThrowIfNull(password);
 
+        var (salt, hash) = Hash(password);
+        return new ChargerCredentialRecord(
+            version,
+            false,
+            salt,
+            hash,
+            DefaultIterations,
+            version);
+    }
+
+    public static bool Verify(ChargerCredentialRecord record, byte[] password)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(password);
+
+        if (record.Revoked)
+        {
+            return false;
+        }
+
+        return VerifyHash(record.Salt, record.Hash, record.Iterations, password);
+    }
+
+    public static bool VerifyPending(ChargerCredentialRecord record, byte[] password)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(password);
+
+        if (record.Revoked
+            || record.PendingKeyVersion is null
+            || record.PendingSalt is null
+            || record.PendingHash is null
+            || record.PendingIterations is null)
+        {
+            return false;
+        }
+
+        return VerifyHash(
+            record.PendingSalt,
+            record.PendingHash,
+            record.PendingIterations.Value,
+            password);
+    }
+
+    private static (byte[] Salt, byte[] Hash) Hash(byte[] password)
+    {
         var salt = RandomNumberGenerator.GetBytes(SaltSize);
         var hash = Rfc2898DeriveBytes.Pbkdf2(
             password,
@@ -20,31 +66,27 @@ public static class ChargerCredentialHasher
             HashAlgorithmName.SHA256,
             HashSize);
 
-        return new ChargerCredentialRecord(version, false, salt, hash, DefaultIterations);
+        return (salt, hash);
     }
 
-    public static bool Verify(ChargerCredentialRecord record, byte[] password)
+    private static bool VerifyHash(byte[]? salt, byte[]? hash, int iterations, byte[] password)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        ArgumentNullException.ThrowIfNull(password);
-
-        if (record.Revoked
-            || record.Salt is null
-            || record.Salt.Length == 0
-            || record.Hash is null
-            || record.Hash.Length == 0
-            || record.Iterations <= 0)
+        if (salt is null
+            || salt.Length == 0
+            || hash is null
+            || hash.Length == 0
+            || iterations <= 0)
         {
             return false;
         }
 
         var candidate = Rfc2898DeriveBytes.Pbkdf2(
             password,
-            record.Salt,
-            record.Iterations,
+            salt,
+            iterations,
             HashAlgorithmName.SHA256,
-            record.Hash.Length);
+            hash.Length);
 
-        return CryptographicOperations.FixedTimeEquals(candidate, record.Hash);
+        return CryptographicOperations.FixedTimeEquals(candidate, hash);
     }
 }

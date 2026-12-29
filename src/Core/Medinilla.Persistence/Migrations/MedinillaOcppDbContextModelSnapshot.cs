@@ -205,6 +205,24 @@ namespace Medinilla.Persistence.Migrations
                     b.Property<int>("Iterations")
                         .HasColumnType("integer");
 
+                    b.Property<int>("KeyVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("PendingHash")
+                        .HasColumnType("bytea");
+
+                    b.Property<int?>("PendingIterations")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PendingKeyVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PendingMessageId")
+                        .HasColumnType("text");
+
+                    b.Property<byte[]>("PendingSalt")
+                        .HasColumnType("bytea");
+
                     b.Property<bool>("Revoked")
                         .HasColumnType("boolean");
 

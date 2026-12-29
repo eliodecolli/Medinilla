@@ -95,6 +95,46 @@ public class GatewayAuthenticationCompositionShould
             Times.Once);
     }
 
+    [Fact]
+    public async Task KeepConnectionsThatUsedTheCurrentKeyVersionOnAPasswordChange()
+    {
+        var connections = new Mock<IChargerConnections>();
+        var notifier = new GatewayChargerCredentialNotifier(connections.Object);
+        var changed = new ChargerCredentialRecord(3, false, [1], [2], 10, KeyVersion: 2);
+
+        await notifier.ChangedAsync("station-1", changed, disconnect: false, CancellationToken.None);
+        connections.Verify(
+            c => c.CloseAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+
+        await notifier.ChangedAsync("station-1", changed, disconnect: true, CancellationToken.None);
+        connections.Verify(
+            c => c.CloseAsync(
+                "station-1",
+                "Credential changed",
+                2,
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void UseTheDatabaseLoginReporterInTheMonolith()
+    {
+        var services = CompositionTestHelpers.CreateServices();
+        HostComposition.Configure(services, CompositionTestHelpers.Configuration(
+            ("ConnectionStrings:MedinillaCore", "Host=unused")));
+
+        using var provider = services.BuildProvider();
+        using var scope = provider.CreateScope();
+
+        Assert.IsType<DatabaseChargerCredentialLoginReporter>(
+            scope.ServiceProvider.GetRequiredService<IChargerCredentialLoginReporter>());
+    }
+
     private static void Configure(
         string host,
         IServiceCollection services,

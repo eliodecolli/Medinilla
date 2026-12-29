@@ -542,6 +542,63 @@ public class OcppCallRouterShould
     }
 
     [Fact]
+    public async Task KeepTheContentOfATruncatedErrorReplyOutOfTheLog()
+    {
+        const string secret = "0123456789abcdef0123456789abcdef01234567";
+        var (sut, _) = CreateSut();
+
+        await sut.HandleFrameAsync(CreateFrame($$"""[4,"msg-1","GenericError","Cannot set {{secret}}"""));
+
+        _loggerMock.Verify(
+            l => l.Log(
+                It.IsAny<LogLevel>(),
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((value, _) => value.ToString()!.Contains(secret)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+        _loggerMock.Verify(
+            l => l.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task StoreAndLogOnlyTheErrorCodeForAChangeConfigurationCallError()
+    {
+        const string secret = "0123456789abcdef0123456789abcdef01234567";
+        var fakeCommand = new FakeCommand("ChangeConfiguration") { HidesErrorText = true };
+        _commandsFactoryMock.Setup(f => f.GetCommand("ChangeConfiguration")).Returns(fakeCommand);
+
+        var (sut, table) = CreateSut();
+        await table.Add("ChangeConfiguration-secret", "ChangeConfiguration");
+
+        await sut.HandleFrameAsync(CreateFrame(
+            $$"""[4,"ChangeConfiguration-secret","GenericError","Cannot set AuthorizationKey {{secret}}",{"key":"{{secret}}"}]"""));
+
+        Assert.Equal(1, fakeCommand.HandleErrorCallCount);
+        _executionServiceMock.Verify(s => s.SetExecutionResult(
+            CLIENT_ID,
+            It.Is<ExecutionResult>(r =>
+                r.MessageId == "ChangeConfiguration-secret" &&
+                r.ActionName == "ChangeConfiguration" &&
+                r.Error &&
+                r.ErrorMessage == "GenericError")), Times.Once);
+        _loggerMock.Verify(
+            l => l.Log(
+                It.IsAny<LogLevel>(),
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((value, _) => value.ToString()!.Contains(secret)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+    }
+
+    [Fact]
     public async Task HandleFrameAsync_ForCallErrorWithNoRoute_DoesNotWriteToRouteTableAndClosesAuditRow()
     {
         _routeTableMock
@@ -787,6 +844,8 @@ public class OcppCallRouterShould
         public string? LastResponsePayload { get; private set; }
         public string? LastClientIdentifier { get; private set; }
         public int HandleResponseCallCount { get; private set; }
+        public bool HidesErrorText { get; init; }
+
         public int HandleErrorCallCount { get; private set; }
 
         public Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)

@@ -25,7 +25,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
     private Task? _recheckTask;
     private Task? _closeTask;
     private volatile bool _closing;
-    private int? _credentialVersion;
+    private int? _credentialKeyVersion;
 
     // Identifies this socket among successive connections of the same charger.
     private readonly Guid _connectionId = Guid.NewGuid();
@@ -36,6 +36,8 @@ internal sealed class ChargerSocket : IAsyncDisposable
 
     // serialises socket writes; deliveries arrive from the connection registry
     private readonly SemaphoreSlim _sendLock;
+
+    internal int? CredentialKeyVersion => _credentialKeyVersion;
 
     internal TimeSpan RecheckInterval { get; set; } = DefaultRecheckInterval;
 
@@ -150,7 +152,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
 
     private async Task<bool> RecheckCredentialAsync()
     {
-        if (_credentialVersion is not { } authenticatedVersion || _scopeFactory is null)
+        if (_credentialKeyVersion is not { } authenticatedKeyVersion || _scopeFactory is null)
         {
             return false;
         }
@@ -192,7 +194,13 @@ internal sealed class ChargerSocket : IAsyncDisposable
                     return true;
                 }
 
-                if (record.Version > authenticatedVersion)
+                if (record.Version < authenticatedKeyVersion)
+                {
+                    return false;
+                }
+
+                if (authenticatedKeyVersion != record.EffectiveKeyVersion
+                    && authenticatedKeyVersion != record.PendingKeyVersion)
                 {
                     _logger.LogWarning("[{ClientId}] Credential changed; closing connection", _clientIdentifier);
                     await CloseAsync("Credential changed");
@@ -437,7 +445,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
             throw new ArgumentNullException(nameof(protocol));
         }
 
-        _credentialVersion = credentialVersion;
+        _credentialKeyVersion = credentialVersion;
         var session = new ChargerSession(
             clientIdentifier,
             _connectionId.ToString(),
@@ -450,7 +458,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
         // Tell Core only after the connection is registered, so anything Core
         // sends once it knows about the connection can be delivered to this socket.
         await _ingress.ConnectAsync(session);
-        if (_credentialVersion is not null && _scopeFactory is not null)
+        if (_credentialKeyVersion is not null && _scopeFactory is not null)
         {
             await RecheckCredentialAsync();
             if (!_closing)

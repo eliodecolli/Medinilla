@@ -17,7 +17,15 @@ public sealed class GatewayChargerCredentialNotifier(
             return Task.CompletedTask;
         }
 
-        var reason = record.Revoked ? "Credential revoked" : "Credential changed";
-        return connections.CloseAsync(chargerId, reason, ct);
+        if (record.Revoked)
+        {
+            return connections.CloseAsync(chargerId, "Credential revoked", ct);
+        }
+
+        return connections.CloseAsync(
+            chargerId,
+            "Credential changed",
+            record.EffectiveKeyVersion,
+            ct);
     }
 }

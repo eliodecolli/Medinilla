@@ -94,6 +94,59 @@ public class PostgresPersistenceShould : IAsyncLifetime
             station => station.ClientIdentifier == "station-1"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LetAPasswordChangeWinOverAParallelRotationStep(bool accept)
+    {
+        if (_database is null) return;
+
+        await using (var setup = _database.CreateContext())
+        {
+            var service = CreateProvisioningService(setup);
+            var accountId = await service.CreateAccountAsync("account-1");
+            await service.CreateChargerAsync(accountId, "station-1", InitialPassword);
+            if (accept)
+            {
+                await service.StartRotationAsync("station-1", ParallelPasswordB, "msg-1", replacePending: false);
+            }
+        }
+
+        var barrier = new SaveChangesBarrier(2);
+        await using var passwordContext = _database.CreateContext(barrier);
+        await using var rotationContext = _database.CreateContext(barrier);
+        var passwordService = CreateProvisioningService(passwordContext);
+        var rotationService = CreateProvisioningService(rotationContext);
+
+        var errors = await Task.WhenAll(
+            CaptureAsync(async () => await passwordService.SetPasswordAsync("station-1", ParallelPasswordA)),
+            CaptureAsync(async () =>
+            {
+                if (accept)
+                {
+                    await rotationService.AcceptRotationAsync("station-1", "msg-1");
+                }
+                else
+                {
+                    await rotationService.StartRotationAsync(
+                        "station-1", ParallelPasswordB, "msg-1", replacePending: false);
+                }
+            }));
+
+        Assert.All(errors, Assert.Null);
+        await using var verify = _database.CreateContext();
+        var credential = await verify.Set<ChargerCredential>().SingleAsync();
+        Assert.True(ChargerCredentialHasher.Verify(ToRecord(credential), ParallelPasswordA));
+        if (accept)
+        {
+            Assert.Null(credential.PendingKeyVersion);
+        }
+        else
+        {
+            Assert.True(credential.PendingKeyVersion is null || credential.PendingKeyVersion > credential.KeyVersion);
+        }
+    }
+
     [Fact]
     public async Task UseEveryVersionOnceWhenTwoPasswordsChangeInParallelAndStoreTheLast()
     {

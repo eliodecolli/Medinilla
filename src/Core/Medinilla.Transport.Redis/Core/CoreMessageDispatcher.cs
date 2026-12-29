@@ -1,4 +1,5 @@
 using Medinilla.Core.Abstractions;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,6 +45,18 @@ public sealed class CoreMessageDispatcher(
         {
             var handler = scopedProvider.GetRequiredService<RedisCredentialRequestHandler>();
             await handler.HandleAsync(request);
+            return;
+        }
+
+        if (request.KeyLoginReport is not null)
+        {
+            var rotations = scopedProvider.GetService<IChargerCredentialRotationService>();
+            if (rotations is not null)
+            {
+                await rotations.PromotePendingKeyAsync(
+                    request.ClientIdentifier,
+                    request.KeyLoginReport.KeyVersion);
+            }
             return;
         }
 

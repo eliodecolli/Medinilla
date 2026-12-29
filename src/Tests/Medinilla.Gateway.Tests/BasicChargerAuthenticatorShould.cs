@@ -1,6 +1,7 @@
 using Medinilla.Core.Abstractions.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
 using System.Text;
@@ -18,17 +19,39 @@ public class BasicChargerAuthenticatorShould
     private static (BasicChargerAuthenticator Authenticator, ServiceProvider Provider) Create(
         FakeChargerCredentialSource source,
         FakeTimeProvider? time = null,
-        GatewayOptions? options = null)
+        GatewayOptions? options = null,
+        IChargerCredentialLoginReporter? reporter = null,
+        ILogger<BasicChargerAuthenticator>? logger = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<IChargerCredentialSource>(_ => source);
+        if (reporter is not null)
+        {
+            services.AddScoped<IChargerCredentialLoginReporter>(_ => reporter);
+        }
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var authenticator = new BasicChargerAuthenticator(
             options ?? new GatewayOptions(),
             provider.GetRequiredService<IServiceScopeFactory>(),
             time ?? new FakeTimeProvider(Start),
-            NullLogger<BasicChargerAuthenticator>.Instance);
+            logger ?? NullLogger<BasicChargerAuthenticator>.Instance);
         return (authenticator, provider);
+    }
+
+    private static ChargerCredentialRecord WithPending(
+        ChargerCredentialRecord current,
+        byte[] pendingPassword,
+        int pendingKeyVersion)
+    {
+        var pending = ChargerCredentialHasher.Create(pendingPassword, pendingKeyVersion);
+        return current with
+        {
+            Version = pendingKeyVersion,
+            PendingKeyVersion = pending.EffectiveKeyVersion,
+            PendingSalt = pending.Salt,
+            PendingHash = pending.Hash,
+            PendingIterations = pending.Iterations,
+        };
     }
 
     private static DefaultHttpContext Context(
@@ -176,6 +199,127 @@ public class BasicChargerAuthenticatorShould
         Assert.Equal(ChargerAuthenticationStatus.Allowed, result.Status);
         Assert.Equal(2, result.CredentialVersion);
         Assert.Equal([false, true], source.Calls.Select(call => call.Refresh));
+    }
+
+    [Fact]
+    public async Task AllowThePendingKeyAndReportItsKeyVersionWithoutRefreshing()
+    {
+        var pendingPassword = Encoding.UTF8.GetBytes("fedcba9876543210");
+        var record = WithPending(ValidRecord with { Version = 1, KeyVersion = 1 }, pendingPassword, 2);
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(record),
+        };
+        var reporter = new RecordingLoginReporter();
+        var (authenticator, provider) = Create(source, reporter: reporter);
+        using var _ = provider;
+
+        var result = await authenticator.AuthenticateAsync(
+            ChargerId,
+            Context(BasicHeader(ChargerId, pendingPassword)),
+            CancellationToken.None);
+
+        Assert.Equal(ChargerAuthenticationStatus.Allowed, result.Status);
+        Assert.Equal(2, result.CredentialVersion);
+        var report = Assert.Single(reporter.Calls);
+        Assert.Equal(ChargerId, report.ChargerId);
+        Assert.Equal(2, report.KeyVersion);
+        Assert.Single(source.Calls);
+        Assert.False(source.Calls[0].Refresh);
+    }
+
+    [Fact]
+    public async Task NotReportWhenTheCurrentKeyMatches()
+    {
+        var pendingPassword = Encoding.UTF8.GetBytes("fedcba9876543210");
+        var record = WithPending(ValidRecord with { Version = 1, KeyVersion = 1 }, pendingPassword, 2);
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(record),
+        };
+        var reporter = new RecordingLoginReporter();
+        var (authenticator, provider) = Create(source, reporter: reporter);
+        using var _ = provider;
+
+        var result = await authenticator.AuthenticateAsync(
+            ChargerId,
+            Context(BasicHeader(ChargerId, Password)),
+            CancellationToken.None);
+
+        Assert.Equal(ChargerAuthenticationStatus.Allowed, result.Status);
+        Assert.Equal(1, result.CredentialVersion);
+        Assert.Empty(reporter.Calls);
+        Assert.Single(source.Calls);
+    }
+
+    [Fact]
+    public async Task AllowThePendingKeyAfterRefreshingAStaleRecordAndReportIt()
+    {
+        var pendingPassword = Encoding.UTF8.GetBytes("fedcba9876543210");
+        var oldRecord = ValidRecord with { Version = 1, KeyVersion = 1 };
+        var newRecord = WithPending(oldRecord, pendingPassword, 2);
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, refresh) => ChargerCredentialLookupResult.Found(refresh ? newRecord : oldRecord),
+        };
+        var reporter = new RecordingLoginReporter();
+        var (authenticator, provider) = Create(source, reporter: reporter);
+        using var _ = provider;
+
+        var result = await authenticator.AuthenticateAsync(
+            ChargerId,
+            Context(BasicHeader(ChargerId, pendingPassword)),
+            CancellationToken.None);
+
+        Assert.Equal(ChargerAuthenticationStatus.Allowed, result.Status);
+        Assert.Equal(2, result.CredentialVersion);
+        Assert.Equal([false, true], source.Calls.Select(call => call.Refresh));
+        Assert.Equal(2, Assert.Single(reporter.Calls).KeyVersion);
+    }
+
+    [Fact]
+    public async Task LogAWarningButAllowTheLoginWhenReportingThePendingKeyFails()
+    {
+        var pendingPassword = Encoding.UTF8.GetBytes("fedcba9876543210");
+        var record = WithPending(ValidRecord with { Version = 1, KeyVersion = 1 }, pendingPassword, 2);
+        var source = new FakeChargerCredentialSource
+        {
+            Handler = (_, _) => ChargerCredentialLookupResult.Found(record),
+        };
+        var logger = new ListLogger<BasicChargerAuthenticator>();
+        var reporter = new ThrowingLoginReporter();
+        var (authenticator, provider) = Create(
+            source,
+            reporter: reporter,
+            logger: logger);
+        using var _ = provider;
+
+        var result = await authenticator.AuthenticateAsync(
+            ChargerId,
+            Context(BasicHeader(ChargerId, pendingPassword)),
+            CancellationToken.None);
+        var second = await authenticator.AuthenticateAsync(
+            ChargerId,
+            Context(BasicHeader(ChargerId, pendingPassword)),
+            CancellationToken.None);
+
+        Assert.Equal(ChargerAuthenticationStatus.Allowed, result.Status);
+        Assert.Equal(2, result.CredentialVersion);
+        Assert.Equal(ChargerAuthenticationStatus.Allowed, second.Status);
+        Assert.Equal(2, reporter.Attempts);
+        Assert.Contains(logger.Entries, entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.Message.Contains("Could not report the pending key login"));
+        Assert.All(
+            logger.Entries,
+            entry =>
+            {
+                Assert.DoesNotContain("fedcba9876543210", entry.Message);
+                Assert.DoesNotContain(
+                    Convert.ToHexString(pendingPassword),
+                    entry.Message,
+                    StringComparison.OrdinalIgnoreCase);
+            });
     }
 
     [Fact]
@@ -509,5 +653,35 @@ public class BasicChargerAuthenticatorShould
 
         await authenticator.AuthenticateAsync(ChargerId, context, CancellationToken.None);
         Assert.Equal(2, created);
+    }
+
+    private sealed record LoginReport(string ChargerId, int KeyVersion);
+
+    private sealed class RecordingLoginReporter : IChargerCredentialLoginReporter
+    {
+        public List<LoginReport> Calls { get; } = [];
+
+        public Task ReportPendingKeyLoginAsync(
+            string chargerId,
+            int keyVersion,
+            CancellationToken ct = default)
+        {
+            Calls.Add(new LoginReport(chargerId, keyVersion));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ThrowingLoginReporter : IChargerCredentialLoginReporter
+    {
+        public int Attempts { get; private set; }
+
+        public Task ReportPendingKeyLoginAsync(
+            string chargerId,
+            int keyVersion,
+            CancellationToken ct = default)
+        {
+            Attempts++;
+            throw new InvalidOperationException("Redis unavailable.");
+        }
     }
 }

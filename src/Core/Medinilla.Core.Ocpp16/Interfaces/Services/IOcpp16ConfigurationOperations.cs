@@ -18,5 +18,7 @@ public interface IOcpp16ConfigurationOperations
 
     Task ClearCacheAsync(string clientIdentifier, string messageId);
 
+    Task RotateAuthorizationKeyAsync(string clientIdentifier, bool replacePending, string messageId);
+
     Task<IReadOnlyList<StoredConfigurationEntry>> ListStoredConfigurationAsync(string clientIdentifier);
 }

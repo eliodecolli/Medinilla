@@ -51,6 +51,9 @@ public sealed class FakeCallRouter : IOcppCallRouter
         }
     }
 
+    public Task EnsureReachableAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
     public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
     {
         lock (_lock)

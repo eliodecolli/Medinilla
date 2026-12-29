@@ -8,6 +8,7 @@ import "Service/ocpp/UnlockConnectorAPI.proto";
 import "Service/ocpp/ChangeAvailabilityAPI.proto";
 import "Service/ocpp/ClearCacheAPI.proto";
 import "Service/ocpp/ListStoredConfigurationAPI.proto";
+import "Service/ocpp/RotateAuthorizationKeyAPI.proto";
 
 package medinilla.core.grpc;
 
@@ -18,4 +19,5 @@ service Ocpp16Service {
     rpc ChangeAvailability (ChangeAvailabilityRequest) returns (ChangeAvailabilityResponse) {}
     rpc ClearCache (ClearCacheRequest) returns (ClearCacheResponse) {}
     rpc ListStoredConfiguration (ListStoredConfigurationRequest) returns (ListStoredConfigurationResponse) {}
+    rpc RotateAuthorizationKey (RotateAuthorizationKeyRequest) returns (RotateAuthorizationKeyResponse) {}
 }

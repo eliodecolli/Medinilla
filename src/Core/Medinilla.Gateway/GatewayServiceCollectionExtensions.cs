@@ -55,6 +55,7 @@ public static class GatewayServiceCollectionExtensions
         services.TryAddSingleton<IChargerConnections>(sp => sp.GetRequiredService<ConnectionRegistry>());
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.TryAddScoped<IChargerCredentialSource, UnavailableChargerCredentialSource>();
+        services.TryAddScoped<IChargerCredentialLoginReporter, NoOpChargerCredentialLoginReporter>();
         services.TryAddSingleton<IChargerAuthenticator>(sp =>
         {
             var gatewayOptions = sp.GetRequiredService<GatewayOptions>();

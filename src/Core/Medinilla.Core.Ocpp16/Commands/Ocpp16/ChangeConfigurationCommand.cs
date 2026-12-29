@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
@@ -11,9 +12,12 @@ namespace Medinilla.Core.Ocpp16.Commands.Ocpp16;
 
 public sealed class ChangeConfigurationCommand(
     ILogger<ChangeConfigurationCommand> log,
-    IOcpp16ConfigurationStore store) : IOcppChargerCommand
+    IOcpp16ConfigurationStore store,
+    IChargerCredentialRotationService rotations) : IOcppChargerCommand
 {
     public string Action => OcppActionNames.ChangeConfiguration;
+
+    public bool HidesErrorText => true;
 
     public async Task<ExecutionOutcome> HandleResponse(string clientIdentifier, OcppCallResult result)
     {
@@ -46,6 +50,20 @@ public sealed class ChangeConfigurationCommand(
             clientIdentifier,
             result.MessageId,
             response.Status);
+        if (!applied.PendingFound)
+        {
+            switch (response.Status)
+            {
+                case ChangeConfigurationStatusEnum.Accepted:
+                    await rotations.AcceptRotationAsync(clientIdentifier, result.MessageId);
+                    break;
+                case ChangeConfigurationStatusEnum.Rejected:
+                case ChangeConfigurationStatusEnum.NotSupported:
+                    await rotations.RejectRotationAsync(clientIdentifier, result.MessageId);
+                    break;
+            }
+        }
+
         var failed = response.Status is not (
             ChangeConfigurationStatusEnum.Accepted or ChangeConfigurationStatusEnum.RebootRequired);
         var info = response.Status.ToString();

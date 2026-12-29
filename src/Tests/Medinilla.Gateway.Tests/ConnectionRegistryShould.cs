@@ -23,17 +23,20 @@ public class ConnectionRegistryShould
         Task Consume,
         ConcurrentQueue<byte[]> Sent);
 
-    private async Task<StartedSocket> StartSocketAsync(string clientId = TEST_CLIENT_ID)
+    private async Task<StartedSocket> StartSocketAsync(
+        string clientId = TEST_CLIENT_ID,
+        int? credentialVersion = null,
+        ConnectionRegistry? registry = null)
     {
         var ingress = new FakeChargerIngress();
         var socket = new ChargerSocket(
             NullLogger<ChargerSocket>.Instance,
             ingress,
-            _registry,
+            registry ?? _registry,
             new FakeMessageQueue());
         var ws = new OpenWebSocket();
         var sent = TestWebSocket.WireSendCapture(ws.Mock);
-        var consume = socket.Consume(ws.Mock.Object, clientId, TEST_PROTOCOL);
+        var consume = socket.Consume(ws.Mock.Object, clientId, TEST_PROTOCOL, credentialVersion);
         await ingress.Connected.WaitAsync(TimeSpan.FromSeconds(5));
         return new StartedSocket(socket, Assert.Single(ingress.Connects), ingress, ws, consume, sent);
     }
@@ -178,6 +181,50 @@ public class ConnectionRegistryShould
         started.Ws.Mock.Verify(ws => ws.Abort(), Times.Once);
         Assert.Single(started.Ingress.Disconnects);
         await started.Socket.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task KeepConnectionsThatUsedTheCurrentKeyVersionAndCloseTheOlderOnes()
+    {
+        var oldGateway = new ConnectionRegistry(NullLogger<ConnectionRegistry>.Instance);
+        var newGateway = new ConnectionRegistry(NullLogger<ConnectionRegistry>.Instance);
+        var old = await StartSocketAsync(credentialVersion: 1, registry: oldGateway);
+        var current = await StartSocketAsync(credentialVersion: 2, registry: newGateway);
+
+        await oldGateway.CloseAsync(TEST_CLIENT_ID, "Credential changed", keepCredentialKeyVersion: 2);
+        await newGateway.CloseAsync(TEST_CLIENT_ID, "Credential changed", keepCredentialKeyVersion: 2);
+        await old.Consume.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(80);
+
+        Assert.Single(old.Ingress.Disconnects);
+        old.Ws.Mock.Verify(
+            ws => ws.CloseAsync(
+                WebSocketCloseStatus.NormalClosure,
+                "Credential changed",
+                It.IsAny<CancellationToken>()),
+            Times.AtLeastOnce);
+        Assert.False(current.Consume.IsCompleted);
+        Assert.Empty(current.Ingress.Disconnects);
+
+        await current.Socket.DisposeAsync();
+        await old.Socket.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task KeepAConnectionThatUsesANewerKeyWhenALateMessageNamesAnOlderOne()
+    {
+        var newer = await StartSocketAsync(credentialVersion: 4);
+
+        await _registry.CloseAsync(TEST_CLIENT_ID, "Credential changed", keepCredentialKeyVersion: 3);
+
+        Assert.False(newer.Consume.IsCompleted);
+        newer.Ws.Mock.Verify(
+            ws => ws.CloseAsync(
+                It.IsAny<WebSocketCloseStatus>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+        await newer.Socket.DisposeAsync();
     }
 
     [Fact]

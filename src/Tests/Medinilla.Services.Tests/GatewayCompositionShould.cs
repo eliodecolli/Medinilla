@@ -37,6 +37,9 @@ public class GatewayCompositionShould
         Assert.Equal(
             typeof(RedisChargerCredentialSource),
             Assert.Single(services, d => d.ServiceType == typeof(IChargerCredentialSource)).ImplementationType);
+        Assert.Equal(
+            typeof(RedisChargerCredentialLoginReporter),
+            Assert.Single(services, d => d.ServiceType == typeof(IChargerCredentialLoginReporter)).ImplementationType);
         services.AssertSingle<IOcppMessageQueue>();
         Assert.Equal(3, services.Count(d => d.ServiceType == typeof(IHostedService)));
         Assert.Contains(services, d =>

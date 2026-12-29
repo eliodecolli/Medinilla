@@ -464,6 +464,9 @@ public class MedinillaGrpcShould : IDisposable
         public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default) =>
             Task.CompletedTask;
 
+        public Task EnsureReachableAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default) =>
+            Task.CompletedTask;
+
         public Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
         {
             LastRequest = request;

@@ -81,7 +81,14 @@ internal sealed class ConnectionRegistry(ILogger<ConnectionRegistry> logger) : I
         return await socket.WriteAsync(frame);
     }
 
-    public async Task CloseAsync(string chargerId, string reason, CancellationToken ct = default)
+    public Task CloseAsync(string chargerId, string reason, CancellationToken ct = default) =>
+        CloseAsync(chargerId, reason, keepCredentialKeyVersion: null, ct);
+
+    public async Task CloseAsync(
+        string chargerId,
+        string reason,
+        int? keepCredentialKeyVersion,
+        CancellationToken ct = default)
     {
         ChargerSocket[] sockets;
         lock (_lock)
@@ -91,7 +98,17 @@ internal sealed class ConnectionRegistry(ILogger<ConnectionRegistry> logger) : I
                 return;
             }
 
-            sockets = [.. connections.Sockets.Values];
+            sockets = connections.Sockets.Values
+                .Where(socket =>
+                    keepCredentialKeyVersion is null
+                    || socket.CredentialKeyVersion is null
+                    || socket.CredentialKeyVersion < keepCredentialKeyVersion)
+                .ToArray();
+        }
+
+        if (sockets.Length == 0)
+        {
+            return;
         }
 
         await Task.WhenAll(sockets.Select(socket => socket.CloseAsync(reason, ct)));

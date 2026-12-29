@@ -34,7 +34,7 @@ public class OcppCallRouter(
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error while parsing OCPP message. Payload: {Payload}", messageString);
+            _logger.LogError(ex, "Error while parsing OCPP message from {Charger} ({Length} characters).", frame.ChargerId, messageString.Length);
             await HandleInvalidFrameAsync(frame, parser, ct).ConfigureAwait(false);
             return;
         }
@@ -68,7 +68,7 @@ public class OcppCallRouter(
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error while parsing OCPP CALL_RESULT message. Payload: {Payload}", messageString);
+                    _logger.LogError(ex, "Error while parsing OCPP CALL_RESULT message.");
                     return;
                 }
 
@@ -85,7 +85,7 @@ public class OcppCallRouter(
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error while parsing OCPP CALL_ERROR message. Payload: {Payload}", messageString);
+                    _logger.LogError(ex, "Error while parsing OCPP CALL_ERROR message.");
                     return;
                 }
 
@@ -117,7 +117,13 @@ public class OcppCallRouter(
     public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default) =>
         Task.CompletedTask;
 
-    public async Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
+    public Task EnsureReachableAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default) =>
+        GetSupportedRouteAsync(chargerId, request, ct);
+
+    private async Task<ChargerRoute> GetSupportedRouteAsync(
+        string chargerId,
+        OcppCallRequest request,
+        CancellationToken ct)
     {
         var route = await routeTable.GetAsync(chargerId, ct).ConfigureAwait(false)
             ?? throw new ChargerNotConnectedException(chargerId);
@@ -134,6 +140,12 @@ public class OcppCallRouter(
             throw new OcppProtocolNotSupportedException(route.Protocol, message);
         }
 
+        return route;
+    }
+
+    public async Task SubmitCallAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default)
+    {
+        var route = await GetSupportedRouteAsync(chargerId, request, ct).ConfigureAwait(false);
         await executionService.RegisterExecution(chargerId, request.MessageId, request.Action).ConfigureAwait(false);
 
         var payload = Encoding.UTF8.GetBytes(request.Serialize());
@@ -353,10 +365,19 @@ public class OcppCallRouter(
 
     private async Task HandleCallErrorReplyAsync(string clientIdentifier, string action, OcppCallError error)
     {
-        _logger.LogError("({Action}) {mi}: Errored: {err}, Error Details: {errd}, Error Code: {errc}",
-            action, error.MessageId, error.ErrorDescription, error.ErrorDetails ?? "None", error.ErrorCode);
-
         var command = commandFactory.GetCommand(action);
+        var codeOnly = command?.HidesErrorText ?? false;
+        if (codeOnly)
+        {
+            _logger.LogError("({Action}) {mi}: Errored: Error Code: {errc}",
+                action, error.MessageId, error.ErrorCode);
+        }
+        else
+        {
+            _logger.LogError("({Action}) {mi}: Errored: {err}, Error Details: {errd}, Error Code: {errc}",
+                action, error.MessageId, error.ErrorDescription, error.ErrorDetails ?? "None", error.ErrorCode);
+        }
+
         if (command is not null)
         {
             try
@@ -372,7 +393,11 @@ public class OcppCallRouter(
 
         await executionService.SetExecutionResult(
             clientIdentifier,
-            new ExecutionResult(error.MessageId, action, true, error.ErrorDescription)).ConfigureAwait(false);
+            new ExecutionResult(
+                error.MessageId,
+                action,
+                true,
+                codeOnly ? error.ErrorCode : error.ErrorDescription)).ConfigureAwait(false);
     }
 
     private async Task RecordOutboundFailureAsync(string chargerId, string messageId, string action)

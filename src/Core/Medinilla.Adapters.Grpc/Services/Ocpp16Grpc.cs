@@ -133,6 +133,26 @@ internal sealed class Ocpp16Grpc(
         };
     }
 
+    public override async Task<RotateAuthorizationKeyResponse> RotateAuthorizationKey(
+        RotateAuthorizationKeyRequest request,
+        ServerCallContext context)
+    {
+        var messageId = Guid.NewGuid().ToString();
+        var error = await ExecuteAsync(
+            OcppActionNames.ChangeConfiguration,
+            request.ClientIdentifier,
+            messageId,
+            operations => operations.RotateAuthorizationKeyAsync(
+                request.ClientIdentifier,
+                request.ReplacePending,
+                messageId));
+        return new RotateAuthorizationKeyResponse
+        {
+            CorrelationId = messageId,
+            Error = error,
+        };
+    }
+
     public override async Task<ListStoredConfigurationResponse> ListStoredConfiguration(
         ListStoredConfigurationRequest request,
         ServerCallContext context)
@@ -200,6 +220,15 @@ internal sealed class Ocpp16Grpc(
             return NotConnectedError(e, actionName);
         }
         catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", clientIdentifier, actionName, e.Message);
+            return new Error
+            {
+                HasError = true,
+                Message = e.Message,
+            };
+        }
+        catch (ProvisioningConflictException e)
         {
             log.LogWarning("{ci}: {an}: {msg}", clientIdentifier, actionName, e.Message);
             return new Error

@@ -77,8 +77,20 @@ internal sealed class RedisCredentialDisconnectSubscriber(
                 return;
             }
 
-            var reason = message.Revoked ? "Credential revoked" : "Credential changed";
-            await connections.CloseAsync(message.ClientIdentifier, reason, CancellationToken.None);
+            if (message.Revoked)
+            {
+                await connections.CloseAsync(
+                    message.ClientIdentifier,
+                    "Credential revoked",
+                    CancellationToken.None);
+                return;
+            }
+
+            await connections.CloseAsync(
+                message.ClientIdentifier,
+                "Credential changed",
+                message.KeyVersion > 0 ? message.KeyVersion : null,
+                CancellationToken.None);
         }
         catch (Exception ex)
         {

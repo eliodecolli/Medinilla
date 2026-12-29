@@ -32,6 +32,7 @@
     <Protobuf Include="Service\ocpp\ChangeAvailabilityAPI.proto" />
     <Protobuf Include="Service\ocpp\ClearCacheAPI.proto" />
     <Protobuf Include="Service\ocpp\ListStoredConfigurationAPI.proto" />
+    <Protobuf Include="Service\ocpp\RotateAuthorizationKeyAPI.proto" />
     <Protobuf Include="Service\ocpp\OcppService.proto" />
     <Protobuf Include="Service\ocpp\Ocpp16Service.proto" />
     <Protobuf Include="Service\query\GetChargerAPI.proto" />
