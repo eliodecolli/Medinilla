@@ -24,6 +24,7 @@ public class MonolithLoggingShould
                 {
                     [$"{Loggers}:Console:{Sink}:Name"] = "File",
                     [$"{Loggers}:Console:{Sink}:Args:path"] = Path.Combine(folder, "console.log"),
+                    [$"{Loggers}:Loki:Args:uri"] = "http://127.0.0.1:1",
                     [$"{Loggers}:Webhooks:{Sink}:Args:path"] = Path.Combine(folder, "webhooks-.log"),
                 })
                 .Build();

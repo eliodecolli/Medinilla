@@ -77,6 +77,7 @@ public class LoggingShould
                 .AddJsonFile(settingsPath)
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["Serilog:WriteTo:Loki:Args:uri"] = "http://127.0.0.1:1",
                     ["Serilog:WriteTo:File:Args:path"] = Path.Combine(folder, "webhooks-.log"),
                 })
                 .Build();
