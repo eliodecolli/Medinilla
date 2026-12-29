@@ -28,12 +28,14 @@ internal sealed class Ocpp201Charger : IAsyncDisposable
             ? null
             : OcppWebSocketClient.CreateBasicAuthorization(chargerId, password);
         Ocpp201Charger? charger = null;
-        var connection = new OcppWebSocketClient(call => Task.FromResult(charger!.AnswerCall(call)));
+        var connection = new OcppWebSocketClient(call => Task.FromResult<string?>(charger!.AnswerCall(call)));
         await connection.ConnectAsync(host.WebSocketUri(chargerId), SubProtocol, authorization, ct);
         charger = new Ocpp201Charger(connection);
         connection.StartReceiving();
         return charger;
     }
+
+    public IReadOnlyList<JsonElement> ReceivedFrames => _connection.ReceivedFrames;
 
     public Task<JsonElement> BootAsync(CancellationToken ct = default) =>
         _connection.SendCallAsync(

@@ -18,11 +18,11 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
     private readonly ConcurrentQueue<JsonElement> _receivedFrames = new();
     private readonly TaskCompletionSource<(WebSocketCloseStatus? Status, string? Description)> _closed =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Func<IncomingCall, Task<string>> _onCall;
+    private readonly Func<IncomingCall, Task<string?>> _onCall;
     private Task? _receiveLoop;
     private int _disposed;
 
-    public OcppWebSocketClient(Func<IncomingCall, Task<string>> onCall)
+    public OcppWebSocketClient(Func<IncomingCall, Task<string?>> onCall)
     {
         _onCall = onCall;
     }
@@ -54,7 +54,16 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
     }
 
     public static string CreateBasicAuthorization(string identity, string password) =>
-        "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{identity}:{password}"));
+        CreateBasicAuthorization(identity, Encoding.UTF8.GetBytes(password));
+
+    public static string CreateBasicAuthorization(string identity, byte[] password)
+    {
+        var prefix = Encoding.UTF8.GetBytes(identity + ":");
+        var bytes = new byte[prefix.Length + password.Length];
+        prefix.CopyTo(bytes, 0);
+        password.CopyTo(bytes, prefix.Length);
+        return "Basic " + Convert.ToBase64String(bytes);
+    }
 
     public Task<(WebSocketCloseStatus? Status, string? Description)> WaitForCloseAsync(
         CancellationToken ct = default) => _closed.Task.WaitAsync(ct);
@@ -292,7 +301,10 @@ internal sealed class OcppWebSocketClient : IAsyncDisposable
             var action = root[2].GetString()!;
             var incoming = new IncomingCall(messageId, action, root.Clone());
             var responsePayload = await _onCall(incoming);
-            await SendTextAsync(BuildResultFrame(messageId, responsePayload), _loopCts.Token);
+            if (responsePayload is not null)
+            {
+                await SendTextAsync(BuildResultFrame(messageId, responsePayload), _loopCts.Token);
+            }
             return;
         }
 

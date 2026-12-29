@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text.Json;
+using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Provisioning;
 using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Simulator.Tests.Fixture;
@@ -74,6 +76,21 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AuthorizeAKnownTagCaseInsensitivelyAndRejectAnUnknownTag()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var accepted = await charger.AuthorizeAsync("DEADBEEF");
+        Assert.Equal(3, accepted[0].GetInt32());
+        Assert.Equal("Accepted", accepted[2].GetProperty("idTagInfo").GetProperty("status").GetString());
+
+        var unknown = await charger.AuthorizeAsync("NOT-A-TAG");
+        Assert.Equal(3, unknown[0].GetInt32());
+        Assert.Equal("Invalid", unknown[2].GetProperty("idTagInfo").GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task KeepRegistrationAcrossReconnectWithoutANewBoot()
     {
         await using var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
@@ -140,7 +157,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     public async Task CloseWithoutASubprotocolWhenTheClientOffersNone()
     {
         await _host.ProvisionChargerAsync("station-no-protocol", Password);
-        await using var connection = new OcppWebSocketClient(_ => Task.FromResult("{}"));
+        await using var connection = new OcppWebSocketClient(_ => Task.FromResult<string?>("{}"));
         await connection.ConnectAsync(
             _host.WebSocketUri("station-no-protocol"),
             subProtocol: null,
@@ -576,6 +593,588 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(180m, sample.Value);
     }
 
+    [Fact]
+    public async Task RunARemoteStartToFinishedChargeWithTheIssuedToken()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(call.Action switch
+        {
+            "RemoteStartTransaction" => """{"status":"Accepted"}""",
+            _ => "{}",
+        });
+
+        var authorizationUserId = await _host.GetAuthorizationUserIdAsync(ChargerId);
+        var start = await _host.OcppClient.RequestStartTransactionAsync(new RequestStartTransactionRequest
+        {
+            ClientIdentifier = ChargerId,
+            AuthorizationUserId = authorizationUserId.ToString("D"),
+            DurationSeconds = 3600,
+            RemoteStartId = 42,
+            ConnectorId = 1,
+        });
+
+        Assert.False(start.Error.HasError);
+        Assert.True(Guid.TryParse(start.CorrelationId, out _));
+        Assert.Equal("Central", start.Token.Type);
+        var token = start.Token.Token;
+        Assert.Equal(20, token.Length);
+
+        var remoteStartCall = await charger.WaitForCallAsync("RemoteStartTransaction");
+        AssertCall(
+            remoteStartCall,
+            start.CorrelationId,
+            "RemoteStartTransaction",
+            $$"""{"connectorId":1,"idTag":"{{token}}"}""");
+        await WaitForExecutionAsync(start.CorrelationId, "RemoteStartTransaction", false, "Accepted");
+
+        var startedAt = StartTime;
+        var startReply = await charger.StartTransactionAsync(1, token, 100m, startedAt);
+        Assert.Equal(3, startReply[0].GetInt32());
+        Assert.Equal("Accepted", startReply[2].GetProperty("idTagInfo").GetProperty("status").GetString());
+        var transactionId = startReply[2].GetProperty("transactionId").GetInt32();
+        Assert.True(transactionId > 0);
+
+        var meter = await charger.MeterValuesAsync(1, transactionId, startedAt.AddMinutes(5), "150");
+        Assert.Equal(3, meter[0].GetInt32());
+
+        var endedAt = startedAt.AddMinutes(10);
+        var stop = await charger.StopTransactionAsync(transactionId, 200m, endedAt, idTag: token, reason: "Local");
+        Assert.Equal(3, stop[0].GetInt32());
+        Assert.Equal("Accepted", stop[2].GetProperty("idTagInfo").GetProperty("status").GetString());
+
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(transactionId, stored.Number);
+        Assert.Equal(token, stored.PresentedToken);
+        Assert.NotNull(stored.IdTokenId);
+        Assert.Equal("Accepted", stored.AuthorizationStatus);
+        Assert.Equal(startedAt, stored.StartedAt);
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(100m, stored.EnergyWh);
+        Assert.Equal(TransactionStopReason.Local, stored.StopReason);
+    }
+
+    [Fact]
+    public async Task StopARunningChargeThroughTheRemoteStopCommand()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(call.Action switch
+        {
+            "RemoteStopTransaction" => """{"status":"Accepted"}""",
+            _ => "{}",
+        });
+
+        var start = await charger.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        var transactionId = start[2].GetProperty("transactionId").GetInt32();
+
+        var stopResponse = await _host.OcppClient.RequestStopTransactionAsync(new RequestStopTransactionRequest
+        {
+            ClientIdentifier = ChargerId,
+            TransactionId = transactionId.ToString(CultureInfo.InvariantCulture),
+        });
+
+        Assert.False(stopResponse.Error.HasError);
+        Assert.True(Guid.TryParse(stopResponse.CorrelationId, out _));
+        var stopCall = await charger.WaitForCallAsync("RemoteStopTransaction");
+        AssertCall(
+            stopCall,
+            stopResponse.CorrelationId,
+            "RemoteStopTransaction",
+            $$"""{"transactionId":{{transactionId}}}""");
+        await WaitForExecutionAsync(stopResponse.CorrelationId, "RemoteStopTransaction", false, "Accepted");
+
+        var endedAt = StartTime.AddMinutes(10);
+        var stop = await charger.StopTransactionAsync(
+            transactionId,
+            220m,
+            endedAt,
+            idTag: "deadbeef",
+            reason: "Remote");
+        Assert.Equal(3, stop[0].GetInt32());
+
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(120m, stored.EnergyWh);
+        Assert.Equal(TransactionStopReason.Remote, stored.StopReason);
+        Assert.Null(stored.ReviewReason);
+    }
+
+    [Fact]
+    public async Task SendBothResetsWithTheirOnePointSixPayloads()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "Reset" ? """{"status":"Accepted"}""" : "{}");
+
+        var soft = await _host.OcppClient.ResetAsync(new ResetRequest
+        {
+            ClientIdentifier = ChargerId,
+            Type = ResetType.Graceful,
+        });
+        Assert.False(soft.Error.HasError);
+        Assert.True(Guid.TryParse(soft.CorrelationId, out _));
+        var softCall = await charger.WaitForCallAsync("Reset");
+        AssertCall(softCall, soft.CorrelationId, "Reset", """{"type":"Soft"}""");
+        await WaitForExecutionAsync(soft.CorrelationId, "Reset", false, "Accepted");
+
+        var hard = await _host.OcppClient.ResetAsync(new ResetRequest
+        {
+            ClientIdentifier = ChargerId,
+            Type = ResetType.Forced,
+        });
+        Assert.False(hard.Error.HasError);
+        Assert.True(Guid.TryParse(hard.CorrelationId, out _));
+        var hardCall = await charger.WaitForCallAsync(
+            "Reset",
+            call => call[1].GetString() == hard.CorrelationId);
+        AssertCall(hardCall, hard.CorrelationId, "Reset", """{"type":"Hard"}""");
+        await WaitForExecutionAsync(hard.CorrelationId, "Reset", false, "Accepted");
+    }
+
+    [Fact]
+    public async Task ReadAndChangeConfigurationThroughTheOnePointSixCalls()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(call.Action switch
+        {
+            "GetConfiguration" =>
+                """{"configurationKey":[{"key":"HeartbeatInterval","readonly":false,"value":"30"}],"unknownKey":["OldKey"]}""",
+            "ChangeConfiguration" => """{"status":"Accepted"}""",
+            _ => "{}",
+        });
+
+        var get = await _host.Ocpp16Client.GetConfigurationAsync(new GetConfigurationRequest
+        {
+            ClientIdentifier = ChargerId,
+            Key = { "HeartbeatInterval", "OldKey" },
+        });
+        Assert.False(get.Error.HasError);
+        Assert.True(Guid.TryParse(get.CorrelationId, out _));
+        var getCall = await charger.WaitForCallAsync("GetConfiguration");
+        AssertCall(
+            getCall,
+            get.CorrelationId,
+            "GetConfiguration",
+            """{"key":["HeartbeatInterval","OldKey"]}""");
+        await WaitForExecutionAsync(get.CorrelationId, "GetConfiguration", false, "");
+
+        var initial = Assert.Single(await _host.GetStoredConfigurationAsync(ChargerId));
+        Assert.Equal("HeartbeatInterval", initial.Key);
+        Assert.Equal("30", initial.Value);
+        Assert.False(initial.ReadOnly);
+        Assert.False(initial.RebootRequired);
+        var initialUpdatedAt = initial.UpdatedAt;
+
+        var change = await _host.Ocpp16Client.ChangeConfigurationAsync(new ChangeConfigurationRequest
+        {
+            ClientIdentifier = ChargerId,
+            Key = "HeartbeatInterval",
+            Value = "60",
+        });
+        Assert.False(change.Error.HasError);
+        Assert.True(Guid.TryParse(change.CorrelationId, out _));
+        var changeCall = await charger.WaitForCallAsync("ChangeConfiguration");
+        AssertCall(
+            changeCall,
+            change.CorrelationId,
+            "ChangeConfiguration",
+            """{"key":"HeartbeatInterval","value":"60"}""");
+        await WaitForExecutionAsync(change.CorrelationId, "ChangeConfiguration", false, "Accepted");
+
+        Assert.Empty(await _host.GetPendingConfigurationChangesAsync(ChargerId));
+        var updated = Assert.Single(await _host.GetStoredConfigurationAsync(ChargerId));
+        Assert.Equal("60", updated.Value);
+        Assert.False(updated.RebootRequired);
+        Assert.True(updated.UpdatedAt >= initialUpdatedAt);
+        var listed = await _host.Ocpp16Client.ListStoredConfigurationAsync(
+            new ListStoredConfigurationRequest { ClientIdentifier = ChargerId });
+        Assert.False(listed.Error.HasError);
+        var listedKey = Assert.Single(listed.ConfigurationKey);
+        Assert.Equal("HeartbeatInterval", listedKey.Key);
+        Assert.Equal("60", listedKey.Value);
+    }
+
+    [Fact]
+    public async Task UnlockAConnectorThroughTheOnePointSixCall()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "UnlockConnector" ? """{"status":"Unlocked"}""" : "{}");
+
+        var unlock = await _host.Ocpp16Client.UnlockConnectorAsync(new UnlockConnectorRequest
+        {
+            ClientIdentifier = ChargerId,
+            ConnectorId = 2,
+        });
+        Assert.False(unlock.Error.HasError);
+        Assert.True(Guid.TryParse(unlock.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("UnlockConnector");
+        AssertCall(call, unlock.CorrelationId, "UnlockConnector", """{"connectorId":2}""");
+        await WaitForExecutionAsync(unlock.CorrelationId, "UnlockConnector", false, "Unlocked");
+    }
+
+    [Fact]
+    public async Task ChangeAvailabilityThroughTheOnePointSixCall()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "ChangeAvailability" ? """{"status":"Accepted"}""" : "{}");
+
+        var availability = await _host.Ocpp16Client.ChangeAvailabilityAsync(
+            new ChangeAvailabilityRequest
+            {
+                ClientIdentifier = ChargerId,
+                ConnectorId = 0,
+                Type = AvailabilityType.Inoperative,
+            });
+        Assert.False(availability.Error.HasError);
+        Assert.True(Guid.TryParse(availability.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("ChangeAvailability");
+        AssertCall(
+            call,
+            availability.CorrelationId,
+            "ChangeAvailability",
+            """{"connectorId":0,"type":"Inoperative"}""");
+        await WaitForExecutionAsync(availability.CorrelationId, "ChangeAvailability", false, "Accepted");
+    }
+
+    [Fact]
+    public async Task ClearCacheThroughTheOnePointSixCall()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "ClearCache" ? """{"status":"Accepted"}""" : "{}");
+
+        var clear = await _host.Ocpp16Client.ClearCacheAsync(new ClearCacheRequest
+        {
+            ClientIdentifier = ChargerId,
+        });
+        Assert.False(clear.Error.HasError);
+        Assert.True(Guid.TryParse(clear.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("ClearCache");
+        AssertCall(call, clear.CorrelationId, "ClearCache", "{}");
+        await WaitForExecutionAsync(clear.CorrelationId, "ClearCache", false, "Accepted");
+    }
+
+    [Fact]
+    public async Task RotateTheAuthorizationKeyWhenTheChargerAcceptsIt()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "ChangeConfiguration" ? """{"status":"Accepted"}""" : "{}");
+
+        var rotation = await _host.Ocpp16Client.RotateAuthorizationKeyAsync(
+            new RotateAuthorizationKeyRequest { ClientIdentifier = ChargerId });
+        Assert.False(rotation.Error.HasError);
+        Assert.True(Guid.TryParse(rotation.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("ChangeConfiguration");
+        var keyHex = AssertRotationKeyCall(call, rotation.CorrelationId);
+        var newKey = Convert.FromHexString(keyHex);
+        await WaitForExecutionAsync(rotation.CorrelationId, "ChangeConfiguration", false, "Accepted");
+
+        var close = await charger.WaitForCloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, close.Status);
+        Assert.Equal("Credential changed", close.Description);
+        await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+
+        await using var reconnected = await Ocpp16Charger.ConnectWithKeyAsync(_host, ChargerId, newKey);
+        var boot = await reconnected.BootAsync();
+        Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+
+        var credential = await _host.GetCredentialAsync(ChargerId);
+        Assert.Equal(2, credential.KeyVersion);
+        Assert.Null(credential.PendingKeyVersion);
+        Assert.Null(credential.PendingMessageId);
+        Assert.Empty(await _host.GetPendingConfigurationChangesAsync(ChargerId));
+        Assert.DoesNotContain(await _host.GetStoredConfigurationAsync(ChargerId), key => key.Key == "AuthorizationKey");
+    }
+
+    [Fact]
+    public async Task KeepTheOldKeyWhenTheChargerRejectsTheRotation()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "ChangeConfiguration" ? """{"status":"Rejected"}""" : "{}");
+
+        var rotation = await _host.Ocpp16Client.RotateAuthorizationKeyAsync(
+            new RotateAuthorizationKeyRequest { ClientIdentifier = ChargerId });
+        Assert.False(rotation.Error.HasError);
+        Assert.True(Guid.TryParse(rotation.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("ChangeConfiguration");
+        var keyHex = AssertRotationKeyCall(call, rotation.CorrelationId);
+        var newKey = Convert.FromHexString(keyHex);
+        await WaitForExecutionAsync(rotation.CorrelationId, "ChangeConfiguration", true, "Rejected");
+
+        var heartbeat = await charger.HeartbeatAsync();
+        Assert.Equal(3, heartbeat[0].GetInt32());
+        var credential = await _host.GetCredentialAsync(ChargerId);
+        Assert.Equal(1, credential.KeyVersion);
+        Assert.Null(credential.PendingKeyVersion);
+        await AssertConnectionRejectedAsync(ChargerId, newKey, "401");
+
+        await using var oldLogin = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        var boot = await oldLogin.BootAsync();
+        Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task KeepBothKeysUsableBeforeTheChargerRepliesToTheRotation()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "ChangeConfiguration" ? null : "{}");
+
+        var rotation = await _host.Ocpp16Client.RotateAuthorizationKeyAsync(
+            new RotateAuthorizationKeyRequest { ClientIdentifier = ChargerId });
+        Assert.False(rotation.Error.HasError);
+        Assert.True(Guid.TryParse(rotation.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("ChangeConfiguration");
+        var keyHex = AssertRotationKeyCall(call, rotation.CorrelationId);
+        var newKey = Convert.FromHexString(keyHex);
+        await WaitForExecutionAsync(rotation.CorrelationId, "ChangeConfiguration", false, "", expectedCompleted: false);
+
+        var heartbeat = await charger.HeartbeatAsync();
+        Assert.Equal(3, heartbeat[0].GetInt32());
+        await using var oldLogin = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        var oldBoot = await oldLogin.BootAsync();
+        Assert.Equal("Accepted", oldBoot[2].GetProperty("status").GetString());
+        var pendingCredential = await _host.GetCredentialAsync(ChargerId);
+        Assert.Equal(1, pendingCredential.KeyVersion);
+        Assert.Equal(2, pendingCredential.PendingKeyVersion);
+
+        await using var newLogin = await Ocpp16Charger.ConnectWithKeyAsync(_host, ChargerId, newKey);
+        var newBoot = await newLogin.BootAsync();
+        Assert.Equal("Accepted", newBoot[2].GetProperty("status").GetString());
+        var promoted = await _host.GetCredentialAsync(ChargerId);
+        Assert.Equal(2, promoted.KeyVersion);
+        Assert.Null(promoted.PendingKeyVersion);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SurviveALostRotationReplyFollowedByALoginWithEitherKey(bool loginWithNewKey)
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+        charger.OnCall = call => Task.FromResult<string?>(
+            call.Action == "ChangeConfiguration" ? null : "{}");
+
+        var rotation = await _host.Ocpp16Client.RotateAuthorizationKeyAsync(
+            new RotateAuthorizationKeyRequest { ClientIdentifier = ChargerId });
+        Assert.False(rotation.Error.HasError);
+        Assert.True(Guid.TryParse(rotation.CorrelationId, out _));
+        var call = await charger.WaitForCallAsync("ChangeConfiguration");
+        var keyHex = AssertRotationKeyCall(call, rotation.CorrelationId);
+        var newKey = Convert.FromHexString(keyHex);
+        charger.Drop();
+        await BoundedWait.UntilAsync(
+            async () => !(await GetChargerAsync(ChargerId)).Connected,
+            "GetCharger to report the charger as disconnected");
+        await WaitForExecutionAsync(rotation.CorrelationId, "ChangeConfiguration", true, "GenericError");
+
+        if (loginWithNewKey)
+        {
+            await using var newLogin = await Ocpp16Charger.ConnectWithKeyAsync(_host, ChargerId, newKey);
+            var boot = await newLogin.BootAsync();
+            Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+            var credential = await _host.GetCredentialAsync(ChargerId);
+            Assert.Equal(2, credential.KeyVersion);
+            Assert.Null(credential.PendingKeyVersion);
+            await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+        }
+        else
+        {
+            await using var oldLogin = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+            var oldBoot = await oldLogin.BootAsync();
+            Assert.Equal("Accepted", oldBoot[2].GetProperty("status").GetString());
+            var pending = await _host.GetCredentialAsync(ChargerId);
+            Assert.Equal(1, pending.KeyVersion);
+            Assert.Equal(2, pending.PendingKeyVersion);
+
+            await using var newLogin = await Ocpp16Charger.ConnectWithKeyAsync(_host, ChargerId, newKey);
+            var newBoot = await newLogin.BootAsync();
+            Assert.Equal("Accepted", newBoot[2].GetProperty("status").GetString());
+            var promoted = await _host.GetCredentialAsync(ChargerId);
+            Assert.Equal(2, promoted.KeyVersion);
+            Assert.Null(promoted.PendingKeyVersion);
+            await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+        }
+    }
+
+    [Fact]
+    public async Task RejectEveryOnePointSixCallToAChargerConnectedWithTwoPointZeroOne()
+    {
+        const string charger201Id = "station-201";
+        await _host.ProvisionChargerAsync(charger201Id, Password);
+        await using var charger = await Ocpp201Charger.ConnectAsync(_host, charger201Id, Password);
+        var boot = await charger.BootAsync();
+        Assert.Equal("Accepted", boot[2].GetProperty("status").GetString());
+        await BoundedWait.UntilAsync(async () =>
+        {
+            var connected = await GetChargerAsync(charger201Id);
+            return connected.Connected && connected.Protocol == Ocpp201Charger.SubProtocol;
+        }, "GetCharger to report the 2.0.1 connection");
+
+        var get = await _host.Ocpp16Client.GetConfigurationAsync(new GetConfigurationRequest
+        {
+            ClientIdentifier = charger201Id,
+            Key = { "HeartbeatInterval" },
+        });
+        AssertProtocolError(get.Error, get.CorrelationId, "GetConfiguration", charger201Id, Ocpp201Charger.SubProtocol, Ocpp16Charger.SubProtocol);
+
+        var change = await _host.Ocpp16Client.ChangeConfigurationAsync(new ChangeConfigurationRequest
+        {
+            ClientIdentifier = charger201Id,
+            Key = "HeartbeatInterval",
+            Value = "60",
+        });
+        AssertProtocolError(change.Error, change.CorrelationId, "ChangeConfiguration", charger201Id, Ocpp201Charger.SubProtocol, Ocpp16Charger.SubProtocol);
+
+        var unlock = await _host.Ocpp16Client.UnlockConnectorAsync(new UnlockConnectorRequest
+        {
+            ClientIdentifier = charger201Id,
+            ConnectorId = 1,
+        });
+        AssertProtocolError(unlock.Error, unlock.CorrelationId, "UnlockConnector", charger201Id, Ocpp201Charger.SubProtocol, Ocpp16Charger.SubProtocol);
+
+        var availability = await _host.Ocpp16Client.ChangeAvailabilityAsync(new ChangeAvailabilityRequest
+        {
+            ClientIdentifier = charger201Id,
+            ConnectorId = 0,
+            Type = AvailabilityType.Operative,
+        });
+        AssertProtocolError(availability.Error, availability.CorrelationId, "ChangeAvailability", charger201Id, Ocpp201Charger.SubProtocol, Ocpp16Charger.SubProtocol);
+
+        var clear = await _host.Ocpp16Client.ClearCacheAsync(new ClearCacheRequest
+        {
+            ClientIdentifier = charger201Id,
+        });
+        AssertProtocolError(clear.Error, clear.CorrelationId, "ClearCache", charger201Id, Ocpp201Charger.SubProtocol, Ocpp16Charger.SubProtocol);
+
+        var rotate = await _host.Ocpp16Client.RotateAuthorizationKeyAsync(new RotateAuthorizationKeyRequest
+        {
+            ClientIdentifier = charger201Id,
+        });
+        AssertProtocolError(rotate.Error, rotate.CorrelationId, "ChangeConfiguration", charger201Id, Ocpp201Charger.SubProtocol, Ocpp16Charger.SubProtocol);
+
+        var heartbeat = await charger.HeartbeatAsync();
+        Assert.Equal(3, heartbeat[0].GetInt32());
+        Assert.DoesNotContain(charger.ReceivedFrames, frame => frame[0].GetInt32() == 2);
+        Assert.Empty(await _host.GetPendingConfigurationChangesAsync(charger201Id));
+        var credential = await _host.GetCredentialAsync(charger201Id);
+        Assert.Equal(1, credential.KeyVersion);
+        Assert.Null(credential.PendingKeyVersion);
+    }
+
+    [Fact]
+    public async Task RejectEveryTwoPointZeroOneOnlyCallToAChargerConnectedWithOnePointSix()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var set = await _host.OcppClient.SetVariablesAsync(new SetVariablesRequest
+        {
+            ClientIdentifier = ChargerId,
+        });
+        AssertProtocolError(set.Error, set.CorrelationId, "SetVariables", ChargerId, Ocpp16Charger.SubProtocol, Ocpp201Charger.SubProtocol);
+
+        var get = await _host.OcppClient.GetVariablesAsync(new GetVariablesRequest
+        {
+            ClientIdentifier = ChargerId,
+        });
+        AssertProtocolError(get.Error, get.CorrelationId, "GetVariables", ChargerId, Ocpp16Charger.SubProtocol, Ocpp201Charger.SubProtocol);
+
+        var report = await _host.OcppClient.GetBaseReportAsync(new GetBaseReportRequest
+        {
+            ClientIdentifier = ChargerId,
+            ReportBase = "FullInventory",
+        });
+        AssertProtocolError(report.Error, report.CorrelationId, "GetBaseReport", ChargerId, Ocpp16Charger.SubProtocol, Ocpp201Charger.SubProtocol);
+
+        var heartbeat = await charger.HeartbeatAsync();
+        Assert.Equal(3, heartbeat[0].GetInt32());
+        Assert.DoesNotContain(charger.ReceivedFrames, frame => frame[0].GetInt32() == 2);
+    }
+
+    private async Task<CommandExecution> WaitForExecutionAsync(
+        string correlationId,
+        string expectedAction,
+        bool expectedError,
+        string expectedMessage,
+        bool expectedCompleted = true)
+    {
+        CommandExecution? match = null;
+        await BoundedWait.UntilAsync(async () =>
+        {
+            var fetched = await _host.OcppClient.FetchExecutedCommandsAsync(new FetchExecutedCommandsRequest
+            {
+                ClientIdentifier = ChargerId,
+            });
+            match = fetched.Executions.FirstOrDefault(execution =>
+                execution.CorrelationId == correlationId && execution.Completed == expectedCompleted);
+            return match is not null;
+        }, $"execution {expectedAction} for {correlationId}");
+
+        Assert.Equal(expectedAction, match!.ActionName);
+        Assert.Equal(expectedError, match.Error);
+        Assert.Equal(expectedMessage, match.ErrorMessage);
+        Assert.Equal(expectedCompleted, match.Completed);
+        return match;
+    }
+
+    private static void AssertCall(
+        JsonElement frame,
+        string correlationId,
+        string action,
+        string expectedPayload)
+    {
+        Assert.Equal(2, frame[0].GetInt32());
+        Assert.Equal(correlationId, frame[1].GetString());
+        Assert.Equal(action, frame[2].GetString());
+        Assert.Equal(expectedPayload, frame[3].GetRawText());
+    }
+
+    private static string AssertRotationKeyCall(JsonElement frame, string correlationId)
+    {
+        Assert.Equal(2, frame[0].GetInt32());
+        Assert.Equal(correlationId, frame[1].GetString());
+        Assert.Equal("ChangeConfiguration", frame[2].GetString());
+        var payload = frame[3];
+        Assert.Equal(2, payload.EnumerateObject().Count());
+        Assert.Equal("AuthorizationKey", payload.GetProperty("key").GetString());
+        var key = payload.GetProperty("value").GetString()!;
+        Assert.Matches("^[0-9a-f]{40}$", key);
+        Assert.Equal($$"""{"key":"AuthorizationKey","value":"{{key}}"}""", payload.GetRawText());
+        Assert.Equal(20, Convert.FromHexString(key).Length);
+        return key;
+    }
+
+    private static void AssertProtocolError(
+        Error error,
+        string correlationId,
+        string action,
+        string chargerId,
+        string actualProtocol,
+        string requiredProtocol)
+    {
+        Assert.True(error.HasError);
+        Assert.Equal(
+            $"Charger '{chargerId}' is connected with protocol '{actualProtocol}', " +
+            $"but action '{action}' requires protocol '{requiredProtocol}'.",
+            error.Message);
+        Assert.True(Guid.TryParse(correlationId, out _));
+    }
+
     private async Task<TransactionLifecycleEvent> WaitForLifecycleEventAsync(
         string eventType,
         string transactionId)
@@ -607,13 +1206,28 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         return match!;
     }
 
-    private async Task AssertConnectionRejectedAsync(string chargerId, string password, string statusCode)
+    private Task AssertConnectionRejectedAsync(string chargerId, string password, string statusCode) =>
+        AssertConnectionRejectedWithHeaderAsync(
+            chargerId,
+            OcppWebSocketClient.CreateBasicAuthorization(chargerId, password),
+            statusCode);
+
+    private Task AssertConnectionRejectedAsync(string chargerId, byte[] key, string statusCode) =>
+        AssertConnectionRejectedWithHeaderAsync(
+            chargerId,
+            OcppWebSocketClient.CreateBasicAuthorization(chargerId, key),
+            statusCode);
+
+    private async Task AssertConnectionRejectedWithHeaderAsync(
+        string chargerId,
+        string authorization,
+        string statusCode)
     {
-        await using var connection = new OcppWebSocketClient(_ => Task.FromResult("{}"));
+        await using var connection = new OcppWebSocketClient(_ => Task.FromResult<string?>("{}"));
         var exception = await Assert.ThrowsAsync<WebSocketException>(() => connection.ConnectAsync(
             _host.WebSocketUri(chargerId),
             Ocpp16Charger.SubProtocol,
-            OcppWebSocketClient.CreateBasicAuthorization(chargerId, password)));
+            authorization));
         Assert.Contains(statusCode, exception.Message);
     }
 

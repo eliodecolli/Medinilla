@@ -355,7 +355,7 @@ public class Ocpp201SimulatorShould : IAsyncLifetime
 
     private async Task AssertConnectionRejectedAsync(string chargerId, string password, string statusCode)
     {
-        await using var connection = new OcppWebSocketClient(_ => Task.FromResult("{}"));
+        await using var connection = new OcppWebSocketClient(_ => Task.FromResult<string?>("{}"));
         var exception = await Assert.ThrowsAsync<WebSocketException>(() => connection.ConnectAsync(
             _host.WebSocketUri(chargerId),
             Ocpp201Charger.SubProtocol,

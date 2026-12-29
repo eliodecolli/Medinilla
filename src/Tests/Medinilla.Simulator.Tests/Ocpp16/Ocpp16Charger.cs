@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Medinilla.Simulator.Tests.Fixture;
@@ -10,6 +11,7 @@ internal sealed class Ocpp16Charger : IAsyncDisposable
     public const string SubProtocol = "ocpp1.6";
 
     private readonly OcppWebSocketClient _connection;
+    private readonly ConcurrentQueue<JsonElement> _receivedCalls = new();
 
     private Ocpp16Charger(OcppWebSocketClient connection)
     {
@@ -18,20 +20,74 @@ internal sealed class Ocpp16Charger : IAsyncDisposable
 
     public IReadOnlyList<JsonElement> ReceivedFrames => _connection.ReceivedFrames;
 
-    public static async Task<Ocpp16Charger> ConnectAsync(
+    public Func<IncomingCall, Task<string?>> OnCall { get; set; } = _ => Task.FromResult<string?>("{}");
+
+    public static Task<Ocpp16Charger> ConnectAsync(
         SimulatorHost host,
         string chargerId,
         string? password,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        ConnectCoreAsync(
+            host,
+            chargerId,
+            password is null
+                ? null
+                : OcppWebSocketClient.CreateBasicAuthorization(chargerId, password),
+            ct);
+
+    public static Task<Ocpp16Charger> ConnectWithKeyAsync(
+        SimulatorHost host,
+        string chargerId,
+        byte[] key,
+        CancellationToken ct = default) =>
+        ConnectCoreAsync(
+            host,
+            chargerId,
+            OcppWebSocketClient.CreateBasicAuthorization(chargerId, key),
+            ct);
+
+    private static async Task<Ocpp16Charger> ConnectCoreAsync(
+        SimulatorHost host,
+        string chargerId,
+        string? authorization,
+        CancellationToken ct)
     {
-        var authorization = password is null
-            ? null
-            : OcppWebSocketClient.CreateBasicAuthorization(chargerId, password);
-        var connection = new OcppWebSocketClient(_ => Task.FromResult("{}"));
+        Ocpp16Charger? charger = null;
+        var connection = new OcppWebSocketClient(call => charger!.AnswerCallAsync(call));
         await connection.ConnectAsync(host.WebSocketUri(chargerId), SubProtocol, authorization, ct);
-        var charger = new Ocpp16Charger(connection);
+        charger = new Ocpp16Charger(connection);
         connection.StartReceiving();
         return charger;
+    }
+
+    public async Task<JsonElement> WaitForCallAsync(
+        string action,
+        Func<JsonElement, bool>? predicate = null,
+        TimeSpan? timeout = null)
+    {
+        JsonElement? match = null;
+        await BoundedWait.UntilAsync(() =>
+        {
+            foreach (var call in _receivedCalls)
+            {
+                if (call[2].GetString() != action)
+                {
+                    continue;
+                }
+
+                if (predicate is not null && !predicate(call))
+                {
+                    continue;
+                }
+
+                match = call;
+                return true;
+            }
+
+            return false;
+        }, $"charger to receive {action}", timeout);
+
+        return match!.Value;
     }
 
     public Task<JsonElement> BootAsync(CancellationToken ct = default) =>
@@ -215,6 +271,12 @@ internal sealed class Ocpp16Charger : IAsyncDisposable
     public Task CloseAsync() => _connection.CloseAsync();
 
     public ValueTask DisposeAsync() => _connection.DisposeAsync();
+
+    private async Task<string?> AnswerCallAsync(IncomingCall call)
+    {
+        _receivedCalls.Enqueue(call.Frame);
+        return await OnCall(call);
+    }
 
     private static string FormatTimestamp(DateTime timestamp) =>
         timestamp.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);

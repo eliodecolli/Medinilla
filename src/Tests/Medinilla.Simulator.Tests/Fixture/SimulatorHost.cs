@@ -6,6 +6,7 @@ using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Gateway;
 using Medinilla.Services.Monolith;
 using Microsoft.AspNetCore.Builder;
@@ -43,11 +44,14 @@ internal sealed class SimulatorHost : IAsyncDisposable
 
         _grpcChannel = GrpcChannel.ForAddress(grpcAddress);
         OcppClient = new OcppService.OcppServiceClient(_grpcChannel);
+        Ocpp16Client = new Ocpp16Service.Ocpp16ServiceClient(_grpcChannel);
         QueryClient = new QueryService.QueryServiceClient(_grpcChannel);
         ProvisioningClient = new ProvisioningService.ProvisioningServiceClient(_grpcChannel);
     }
 
     public OcppService.OcppServiceClient OcppClient { get; }
+
+    public Ocpp16Service.Ocpp16ServiceClient Ocpp16Client { get; }
 
     public QueryService.QueryServiceClient QueryClient { get; }
 
@@ -181,6 +185,37 @@ internal sealed class SimulatorHost : IAsyncDisposable
             .Where(sample => sample.ChargingStationId == stationId)
             .OrderBy(sample => sample.Timestamp)
             .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<StoredConfigurationKey>> GetStoredConfigurationAsync(string chargerId)
+    {
+        await using var context = new TestDbContext(CreateOptions(_databaseName));
+        var stationId = await GetStationIdAsync(context, chargerId);
+        return await context.Set<StoredConfigurationKey>()
+            .AsNoTracking()
+            .Where(key => key.ChargingStationId == stationId)
+            .OrderBy(key => key.Key)
+            .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<PendingConfigurationChange>> GetPendingConfigurationChangesAsync(
+        string chargerId)
+    {
+        await using var context = new TestDbContext(CreateOptions(_databaseName));
+        var stationId = await GetStationIdAsync(context, chargerId);
+        return await context.Set<PendingConfigurationChange>()
+            .AsNoTracking()
+            .Where(change => change.ChargingStationId == stationId)
+            .ToListAsync();
+    }
+
+    public async Task<ChargerCredential> GetCredentialAsync(string chargerId)
+    {
+        await using var context = new TestDbContext(CreateOptions(_databaseName));
+        var stationId = await GetStationIdAsync(context, chargerId);
+        return await context.Set<ChargerCredential>()
+            .AsNoTracking()
+            .SingleAsync(credential => credential.ChargingStationId == stationId);
     }
 
     private static Task<Guid> GetStationIdAsync(MedinillaOcppDbContext context, string chargerId) =>
