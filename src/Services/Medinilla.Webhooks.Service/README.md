@@ -59,6 +59,14 @@ wrapper's `EventTimestamp` is the UTC processing-completion instant. Charge/tran
 specific timestamps are inside the event payload where applicable. `EventData` is the
 raw serialized event-specific protobuf, not base64 or JSON.
 
+`TransactionLifecycleEvent` carries `charger_id`, `account_id`, the public `transaction_id`
+(OCPP 2.0.1 `WireId`, or the numeric transaction ID as text for OCPP 1.6 and unmatched stops),
+`timestamp` (start time for `transaction.started`, end time for `transaction.ended`), optional
+`consumption_wh` when energy is known, and optional `review_reason` when the transaction was
+flagged (`ConflictingStop`, `MeterWentBackwards`, `PossibleMissedStop`, `StopWithoutId`,
+`SupersededByNewStart` or `UnknownTransactionId`). Retried starts and stops, conflicting stops
+and duplicate meter values do not emit duplicate lifecycle events.
+
 Every event-specific payload includes `account_id`, the owning account UUID in canonical
 `D` format. It is taken from the charging station already loaded for the operation; no
 additional per-event account lookup is performed.

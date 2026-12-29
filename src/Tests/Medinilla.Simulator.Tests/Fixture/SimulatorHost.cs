@@ -161,6 +161,34 @@ internal sealed class SimulatorHost : IAsyncDisposable
             .SingleAsync();
     }
 
+    public async Task<IReadOnlyList<Transaction>> GetTransactionsAsync(string chargerId)
+    {
+        await using var context = new TestDbContext(CreateOptions(_databaseName));
+        var stationId = await GetStationIdAsync(context, chargerId);
+        return await context.Set<Transaction>()
+            .AsNoTracking()
+            .Where(transaction => transaction.ChargingStationId == stationId)
+            .OrderBy(transaction => transaction.Number)
+            .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<TransactionSample>> GetSamplesAsync(string chargerId)
+    {
+        await using var context = new TestDbContext(CreateOptions(_databaseName));
+        var stationId = await GetStationIdAsync(context, chargerId);
+        return await context.Set<TransactionSample>()
+            .AsNoTracking()
+            .Where(sample => sample.ChargingStationId == stationId)
+            .OrderBy(sample => sample.Timestamp)
+            .ToListAsync();
+    }
+
+    private static Task<Guid> GetStationIdAsync(MedinillaOcppDbContext context, string chargerId) =>
+        context.Set<ChargingStation>()
+            .Where(station => station.ClientIdentifier == chargerId)
+            .Select(station => station.Id)
+            .SingleAsync();
+
     public async ValueTask DisposeAsync()
     {
         await _app.StopAsync();

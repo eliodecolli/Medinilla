@@ -32,6 +32,10 @@ Supported OCPP 1.6 messages from charger to CSMS:
 | --- |
 | Boot Notification |
 | Heartbeat |
+| Authorize |
+| Start Transaction |
+| Meter Values |
+| Stop Transaction |
 | Status Notification |
 | Data Transfer |
 

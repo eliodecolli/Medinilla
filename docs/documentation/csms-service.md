@@ -160,8 +160,31 @@ Implementation pieces:
 
 - `ChargingStation.RegistrationStatus` is `Pending`, `Accepted` or `Rejected`. `BootNotification` sets it to `Accepted`. Until then the router refuses every other CALL with `SecurityError`.
 - Tokens are matched on `IdToken.NormalizedToken` (trimmed, upper case), so case does not matter. Remote start tokens are 20 random base32 characters.
-- `TransactionService` stores every transaction event that is not a replayed sequence number, whatever the authorization result. The result goes back to the charger and is saved in `TransactionEvent.AuthorizationStatus`. Authorization runs only when the message carries a token.
-- Each transaction has one `TransactionSnapshot`, created with its first event. `StartedAt` and `EndedAt` are filled as those events arrive, in any order. `Consumption` is calculated on `Ended` and again for any later event. The ended webhook is sent once.
+- Transactions live in `Transaction` (`core_transactions`). `Number` is a positive, database-generated, unique transaction ID; OCPP 1.6 returns it on `StartTransaction` and has no `WireId`. OCPP 2.0.1 stores the charger's ID in `WireId`. The public ID in webhooks is `WireId`, or `Number` as text when `WireId` is null.
+- A `Transaction` keeps the presented token and optional matched token even when authorization fails, the stored `AuthorizationStatus`, nullable `StartedAt`/`MeterStartWh` and `EndedAt`/`MeterStopWh`, `EnergyWh` (1.6: stop minus start; 2.0.1: calculated from samples), `StopReason`/`RawStopReason`, `StopToken`, `IdConfirmed`, the `StartKey`/`StopKey` retry keys and a `Version` concurrency token. `Transaction` rows and `TransactionSample` rows are linked optionally, so readings outside a transaction are still stored.
+- `TransactionSample` deduplicates by station, optional transaction, optional EVSE/connector, timestamp, measurand, location, context and phase; a repeated reading is skipped, a differing value keeps the first and logs a warning. Units are normalised to base units (`kWh` to `Wh`, `kW` to `W`, `kvarh` to `varh`, and so on).
+- 2.0.1 `TransactionEvent` rows stay in the 2.0.1 module and are deduplicated by station, transaction ID and sequence number. Its transaction service stores every non-replayed event whatever the authorization result.
+- OCPP 1.6 `StartTransaction` always stores the transaction and returns an integer ID and the real authorization status. A retry with the same connector, normalised `idTag`, timestamp and `meterStart` returns the original ID and stored status without another check or webhook. An older open transaction on the same connector is marked `SupersededByNewStart`.
+- OCPP 1.6 `MeterValues` links a known positive ID (also after stop) and sets `IdConfirmed`; absent, zero or unknown IDs store samples without a transaction; `-1` links only when exactly one open, unconfirmed transaction on that connector fits.
+- OCPP 1.6 `StopTransaction` ends a known open transaction, sets `EnergyWh` and the stop reason (default `Local`), and clears `SupersededByNewStart`/`PossibleMissedStop`. A repeated stop keeps the first end; different values set `ConflictingStop` without a second webhook. An unknown positive ID is stored once as an unmatched transaction with `UnknownTransactionId`. `-1` merges only when the message carries an `idTag` matching exactly one open candidate whose real ID was never confirmed; otherwise it stores an unmatched `StopWithoutId` transaction and, if exactly one candidate fitted, flags that candidate `PossibleMissedStop`. A merged or linked `-1` stop never sets `IdConfirmed`.
+- Unique indexes on `(ChargingStationId, WireId)`, `(ChargingStationId, StartKey)`, `(ChargingStationId, StopKey)`, `Number` and the sample natural key protect retries and parallel replicas. `ConflictRetry` clears the change tracker and reruns the work up to five attempts after a unique violation or concurrency conflict.
+
+### Review reasons
+
+`Transaction.ReviewReason` is set when a record is incomplete or conflicting:
+
+| Review reason | Meaning |
+| --- | --- |
+| `ConflictingStop` | A later stop for the same transaction differs in time or `meterStop`; the first end is kept. |
+| `MeterWentBackwards` | `meterStop` is below `meterStart`; `EnergyWh` stays null. |
+| `PossibleMissedStop` | A `-1` stop named exactly one open candidate but its `idTag` was missing or different. |
+| `StopWithoutId` | A `-1` stop could not be merged (no `idTag`, no candidate, or several candidates); stored unmatched. |
+| `SupersededByNewStart` | A newer start on the same connector arrived while this transaction was open. |
+| `UnknownTransactionId` | A stop named an unknown positive transaction ID; stored unmatched. |
+
+### Transaction webhooks
+
+`transaction.started` and `transaction.ended` are emitted once per transaction after the commit, from a `TransactionLifecycleSnapshot`. `TransactionLifecycleEvent` carries `charger_id`, `account_id`, the public `transaction_id`, `timestamp` (start time for started, end time for ended), optional `consumption_wh` when energy is known, and optional `review_reason` when the transaction was flagged. Retried starts/stops, conflicting stops and duplicate samples emit no additional lifecycle event. Unauthorized 1.6 starts still emit `transaction.started` and are stored. Unmatched stops emit `transaction.ended` with a review reason and no consumption.
 
 ## Query service
 

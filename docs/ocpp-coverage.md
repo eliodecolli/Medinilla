@@ -224,8 +224,14 @@ The OCPP 1.6 module (`src/Core/Medinilla.Core.Ocpp16/`) registers its profile an
 |---|---|
 | BootNotification | Implemented |
 | Heartbeat | Implemented |
+| Authorize | Implemented |
+| StartTransaction | Implemented |
+| MeterValues | Implemented |
+| StopTransaction | Implemented |
 | StatusNotification | Implemented |
 | DataTransfer | Implemented |
+
+`Authorize` matches tokens case-insensitively and returns `expiryDate` when the token has one. `StartTransaction` always stores the transaction and returns an integer `transactionId`, even for an `Invalid` or `Blocked` tag; a retry with the same connector, normalised `idTag`, timestamp and `meterStart` returns the original ID and stored status. `MeterValues` links known positive IDs (also after stop), leaves absent, zero or unknown IDs unlinked, and links `-1` only when exactly one open, unconfirmed transaction on that connector fits. `StopTransaction` ends known IDs (a differing retry sets `ConflictingStop` and keeps the first end), stores unknown positive IDs as unmatched with `UnknownTransactionId`, and merges `-1` only when the message has an `idTag` matching exactly one open candidate; otherwise it stores an unmatched `StopWithoutId` stop and flags a single candidate as `PossibleMissedStop`. Transaction lifecycle webhooks carry the numeric ID as text and a `review_reason` when set; unmatched stops have no consumption.
 
 `DataTransfer` has no supported vendor yet and always replies `UnknownVendorId` without data. `StatusNotification` connector 0 updates the station itself; connectors 1 and above update connector rows with no EVSE ID. Missing timestamps use server time, and `NoError` is stored as no error code.
 

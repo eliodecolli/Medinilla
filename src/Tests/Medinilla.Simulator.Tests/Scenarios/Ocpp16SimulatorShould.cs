@@ -4,6 +4,8 @@ using System.Text.Json;
 using Medinilla.Adapters.Grpc.Contracts.Provisioning;
 using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
+using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Simulator.Tests.Fixture;
 using Medinilla.Simulator.Tests.Framing;
 using Medinilla.Simulator.Tests.Ocpp16;
@@ -16,6 +18,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     private const string ChargerId = "station-16";
     private const string Password = "0123456789abcdef";
     private const string NewPassword = "fedcba9876543210";
+    private static readonly DateTime StartTime = new(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
 
     private SimulatorHost _host = null!;
 
@@ -263,6 +266,345 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(WebSocketCloseStatus.NormalClosure, close.Status);
         Assert.Equal("Credential revoked", close.Description);
         await AssertConnectionRejectedAsync(ChargerId, Password, "401");
+    }
+
+    [Fact]
+    public async Task RunAFullChargeAndEmitLifecycleWebhooks()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var start = await charger.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        Assert.Equal(3, start[0].GetInt32());
+        var startPayload = start[2];
+        Assert.Equal("Accepted", startPayload.GetProperty("idTagInfo").GetProperty("status").GetString());
+        var transactionId = startPayload.GetProperty("transactionId").GetInt32();
+        Assert.True(transactionId > 0);
+
+        var meter = await charger.MeterValuesAsync(1, transactionId, StartTime.AddMinutes(5), "150");
+        Assert.Equal(3, meter[0].GetInt32());
+        Assert.Equal("{}", meter[2].GetRawText());
+
+        var endedAt = StartTime.AddMinutes(10);
+        var stop = await charger.StopTransactionAsync(
+            transactionId,
+            200m,
+            endedAt,
+            idTag: "deadbeef",
+            reason: "Local",
+            transactionData: [(endedAt, "200")]);
+        Assert.Equal(3, stop[0].GetInt32());
+        Assert.Equal("Accepted", stop[2].GetProperty("idTagInfo").GetProperty("status").GetString());
+
+        var startedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionStarted,
+            transactionId.ToString());
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            transactionId.ToString());
+
+        Assert.Equal(ChargerId, startedEvent.ChargerId);
+        Assert.False(startedEvent.HasConsumptionWh);
+        Assert.False(startedEvent.HasReviewReason);
+        Assert.Equal(StartTime, startedEvent.Timestamp.ToDateTime());
+        Assert.NotEqual(Guid.Empty, Guid.Parse(startedEvent.AccountId));
+        Assert.Equal(ChargerId, endedEvent.ChargerId);
+        Assert.True(endedEvent.HasConsumptionWh);
+        Assert.Equal(100d, endedEvent.ConsumptionWh);
+        Assert.False(endedEvent.HasReviewReason);
+        Assert.Equal(endedAt, endedEvent.Timestamp.ToDateTime());
+
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(transactionId, stored.Number);
+        Assert.Equal(StartTime, stored.StartedAt);
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(100m, stored.EnergyWh);
+        Assert.Equal(TransactionStopReason.Local, stored.StopReason);
+        var samples = await _host.GetSamplesAsync(ChargerId);
+        Assert.Equal(2, samples.Count);
+        Assert.All(samples, sample => Assert.Equal(stored.Id, sample.TransactionId));
+    }
+
+    [Fact]
+    public async Task DeliverQueuedOfflineTransactionAfterReconnect()
+    {
+        var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await first.BootAsync();
+        first.Drop();
+        await BoundedWait.UntilAsync(
+            async () => !(await GetChargerAsync(ChargerId)).Connected,
+            "GetCharger to report the charger as disconnected");
+        await first.DisposeAsync();
+
+        await using var second = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await BoundedWait.UntilAsync(
+            async () => (await GetChargerAsync(ChargerId)).Connected,
+            "GetCharger to report the charger as reconnected");
+
+        var start = await second.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        Assert.Equal(3, start[0].GetInt32());
+        var transactionId = start[2].GetProperty("transactionId").GetInt32();
+        Assert.True(transactionId > 0);
+
+        var meter = await second.MeterValuesAsync(1, transactionId, StartTime.AddMinutes(5), "150");
+        Assert.Equal(3, meter[0].GetInt32());
+
+        var endedAt = StartTime.AddMinutes(10);
+        var stop = await second.StopTransactionAsync(
+            transactionId,
+            200m,
+            endedAt,
+            idTag: "deadbeef",
+            reason: "PowerLoss");
+        Assert.Equal(3, stop[0].GetInt32());
+
+        var startedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionStarted,
+            transactionId.ToString());
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            transactionId.ToString());
+        Assert.Equal(StartTime, startedEvent.Timestamp.ToDateTime());
+        Assert.Equal(endedAt, endedEvent.Timestamp.ToDateTime());
+        Assert.True(endedEvent.HasConsumptionWh);
+        Assert.Equal(100d, endedEvent.ConsumptionWh);
+
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(StartTime, stored.StartedAt);
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(TransactionStopReason.PowerLoss, stored.StopReason);
+    }
+
+    [Fact]
+    public async Task ReturnTheSameIdOnARetriedStartAndEmitOneEndedWebhookOnARetriedStop()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var firstStart = await charger.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        Assert.Equal(3, firstStart[0].GetInt32());
+        var transactionId = firstStart[2].GetProperty("transactionId").GetInt32();
+        var secondStart = await charger.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        Assert.Equal(3, secondStart[0].GetInt32());
+        Assert.Equal(transactionId, secondStart[2].GetProperty("transactionId").GetInt32());
+
+        await WaitForLifecycleEventAsync(WebhookEventTypes.TransactionStarted, transactionId.ToString());
+
+        var endedAt = StartTime.AddMinutes(10);
+        var firstStop = await charger.StopTransactionAsync(transactionId, 200m, endedAt, idTag: "deadbeef");
+        var secondStop = await charger.StopTransactionAsync(transactionId, 200m, endedAt, idTag: "deadbeef");
+        Assert.Equal(3, firstStop[0].GetInt32());
+        Assert.Equal(3, secondStop[0].GetInt32());
+
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            transactionId.ToString());
+        Assert.Equal(100d, endedEvent.ConsumptionWh);
+        await Task.Delay(200);
+
+        var webhooks = _host.Webhooks.Events.Select(captured => captured.Event).ToList();
+        Assert.Single(webhooks, webhook => webhook.EventType == WebhookEventTypes.TransactionStarted);
+        Assert.Single(webhooks, webhook => webhook.EventType == WebhookEventTypes.TransactionEnded);
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(transactionId, stored.Number);
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Null(stored.ReviewReason);
+    }
+
+    [Fact]
+    public async Task RecordAnUnauthorizedStartWithAnIntegerIdAndItsCharge()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var start = await charger.StartTransactionAsync(1, "NOT-A-TAG", 100m, StartTime);
+        Assert.Equal(3, start[0].GetInt32());
+        var startPayload = start[2];
+        Assert.Equal("Invalid", startPayload.GetProperty("idTagInfo").GetProperty("status").GetString());
+        var transactionId = startPayload.GetProperty("transactionId").GetInt32();
+        Assert.True(transactionId > 0);
+
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal("Invalid", stored.AuthorizationStatus);
+        Assert.Equal("NOT-A-TAG", stored.PresentedToken);
+        Assert.Equal(StartTime, stored.StartedAt);
+        var startedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionStarted,
+            transactionId.ToString());
+        Assert.Equal(ChargerId, startedEvent.ChargerId);
+
+        var endedAt = StartTime.AddMinutes(10);
+        var stop = await charger.StopTransactionAsync(transactionId, 150m, endedAt);
+        Assert.Equal(3, stop[0].GetInt32());
+        Assert.Equal("{}", stop[2].GetRawText());
+
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            transactionId.ToString());
+        Assert.True(endedEvent.HasConsumptionWh);
+        Assert.Equal(50d, endedEvent.ConsumptionWh);
+        stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(50m, stored.EnergyWh);
+    }
+
+    [Fact]
+    public async Task MergeAStopWithMinusOneWhenTheIdTagMatches()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var start = await charger.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        var transactionId = start[2].GetProperty("transactionId").GetInt32();
+        var endedAt = StartTime.AddMinutes(10);
+
+        var stop = await charger.StopTransactionAsync(-1, 200m, endedAt, idTag: "deadbeef");
+
+        Assert.Equal(3, stop[0].GetInt32());
+        Assert.Equal("Accepted", stop[2].GetProperty("idTagInfo").GetProperty("status").GetString());
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(transactionId, stored.Number);
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(100m, stored.EnergyWh);
+        Assert.Equal("deadbeef", stored.StopToken);
+        Assert.False(stored.IdConfirmed);
+        Assert.Null(stored.ReviewReason);
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            transactionId.ToString());
+        Assert.Equal(100d, endedEvent.ConsumptionWh);
+        Assert.False(endedEvent.HasReviewReason);
+    }
+
+    [Fact]
+    public async Task StoreAMinusOneStopWithoutIdTagAsUnmatched()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var start = await charger.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        var transactionId = start[2].GetProperty("transactionId").GetInt32();
+        var endedAt = StartTime.AddMinutes(10);
+
+        var stop = await charger.StopTransactionAsync(-1, 200m, endedAt);
+
+        Assert.Equal(3, stop[0].GetInt32());
+        Assert.Equal("{}", stop[2].GetRawText());
+        var transactions = await _host.GetTransactionsAsync(ChargerId);
+        Assert.Equal(2, transactions.Count);
+        var candidate = Assert.Single(transactions, transaction => transaction.Number == transactionId);
+        Assert.Null(candidate.EndedAt);
+        Assert.Equal(TransactionReviewReason.PossibleMissedStop, candidate.ReviewReason);
+        var unmatched = Assert.Single(transactions, transaction => transaction.Number != transactionId);
+        Assert.Null(unmatched.StartedAt);
+        Assert.Equal(endedAt, unmatched.EndedAt);
+        Assert.Null(unmatched.EnergyWh);
+        Assert.Equal(TransactionReviewReason.StopWithoutId, unmatched.ReviewReason);
+        Assert.NotNull(unmatched.StopKey);
+
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            unmatched.Number.ToString());
+        Assert.False(endedEvent.HasConsumptionWh);
+        Assert.Equal("StopWithoutId", endedEvent.ReviewReason);
+        Assert.DoesNotContain(
+            _host.Webhooks.Events,
+            captured =>
+                captured.Event.EventType == WebhookEventTypes.TransactionEnded &&
+                TransactionLifecycleEvent.Parser.ParseFrom(captured.Event.EventData).TransactionId
+                    == transactionId.ToString());
+    }
+
+    [Fact]
+    public async Task StoreMeterValuesOutsideATransaction()
+    {
+        await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await charger.BootAsync();
+
+        var absent = await charger.MeterValuesAsync(1, null, StartTime, "120");
+        Assert.Equal(3, absent[0].GetInt32());
+        Assert.Equal("{}", absent[2].GetRawText());
+        var minusOne = await charger.MeterValuesAsync(1, -1, StartTime.AddMinutes(1), "130");
+        Assert.Equal(3, minusOne[0].GetInt32());
+        Assert.Equal("{}", minusOne[2].GetRawText());
+
+        var samples = await _host.GetSamplesAsync(ChargerId);
+        Assert.Equal(2, samples.Count);
+        Assert.All(samples, sample => Assert.Null(sample.TransactionId));
+        Assert.Empty(await _host.GetTransactionsAsync(ChargerId));
+    }
+
+    [Fact]
+    public async Task ContinueAChargeAfterReconnecting()
+    {
+        var first = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await first.BootAsync();
+        var start = await first.StartTransactionAsync(1, "deadbeef", 100m, StartTime);
+        var transactionId = start[2].GetProperty("transactionId").GetInt32();
+        first.Drop();
+        await BoundedWait.UntilAsync(
+            async () => !(await GetChargerAsync(ChargerId)).Connected,
+            "GetCharger to report the charger as disconnected");
+        await first.DisposeAsync();
+
+        await using var second = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
+        await BoundedWait.UntilAsync(
+            async () => (await GetChargerAsync(ChargerId)).Connected,
+            "GetCharger to report the charger as reconnected");
+
+        var meter = await second.MeterValuesAsync(1, transactionId, StartTime.AddMinutes(5), "180");
+        Assert.Equal(3, meter[0].GetInt32());
+        var endedAt = StartTime.AddMinutes(10);
+        var stop = await second.StopTransactionAsync(transactionId, 250m, endedAt, idTag: "deadbeef");
+        Assert.Equal(3, stop[0].GetInt32());
+
+        var startedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionStarted,
+            transactionId.ToString());
+        var endedEvent = await WaitForLifecycleEventAsync(
+            WebhookEventTypes.TransactionEnded,
+            transactionId.ToString());
+        Assert.Equal(ChargerId, startedEvent.ChargerId);
+        Assert.Equal(150d, endedEvent.ConsumptionWh);
+
+        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Equal(transactionId, stored.Number);
+        Assert.Equal(endedAt, stored.EndedAt);
+        Assert.Equal(150m, stored.EnergyWh);
+        var sample = Assert.Single(await _host.GetSamplesAsync(ChargerId));
+        Assert.Equal(stored.Id, sample.TransactionId);
+        Assert.Equal(180m, sample.Value);
+    }
+
+    private async Task<TransactionLifecycleEvent> WaitForLifecycleEventAsync(
+        string eventType,
+        string transactionId)
+    {
+        TransactionLifecycleEvent? match = null;
+        await BoundedWait.UntilAsync(
+            () =>
+            {
+                foreach (var captured in _host.Webhooks.Events)
+                {
+                    if (captured.Event.EventType != eventType)
+                    {
+                        continue;
+                    }
+
+                    var payload = TransactionLifecycleEvent.Parser.ParseFrom(captured.Event.EventData);
+                    if (payload.TransactionId != transactionId)
+                    {
+                        continue;
+                    }
+
+                    match = payload;
+                    return true;
+                }
+
+                return false;
+            },
+            $"webhook {eventType} for transaction {transactionId}");
+        return match!;
     }
 
     private async Task AssertConnectionRejectedAsync(string chargerId, string password, string statusCode)

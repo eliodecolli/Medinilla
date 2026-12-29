@@ -43,6 +43,120 @@ internal sealed class Ocpp16Charger : IAsyncDisposable
     public Task<JsonElement> HeartbeatAsync(CancellationToken ct = default) =>
         _connection.SendCallAsync("Heartbeat", "{}", ct);
 
+    public Task<JsonElement> AuthorizeAsync(string idTag, CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["idTag"] = idTag,
+        };
+        return _connection.SendCallAsync("Authorize", JsonSerializer.Serialize(payload), ct);
+    }
+
+    public Task<JsonElement> StartTransactionAsync(
+        int connectorId,
+        string idTag,
+        decimal meterStart,
+        DateTime timestamp,
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["connectorId"] = connectorId,
+            ["idTag"] = idTag,
+            ["meterStart"] = meterStart,
+            ["timestamp"] = FormatTimestamp(timestamp),
+        };
+        return _connection.SendCallAsync("StartTransaction", JsonSerializer.Serialize(payload), ct);
+    }
+
+    public Task<JsonElement> StopTransactionAsync(
+        int transactionId,
+        decimal meterStop,
+        DateTime timestamp,
+        string? idTag = null,
+        string? reason = null,
+        IReadOnlyList<(DateTime Timestamp, string Value)>? transactionData = null,
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["transactionId"] = transactionId,
+            ["meterStop"] = meterStop,
+            ["timestamp"] = FormatTimestamp(timestamp),
+        };
+        if (idTag is not null)
+        {
+            payload["idTag"] = idTag;
+        }
+
+        if (reason is not null)
+        {
+            payload["reason"] = reason;
+        }
+
+        if (transactionData is not null)
+        {
+            payload["transactionData"] = transactionData
+                .Select(reading => new Dictionary<string, object?>
+                {
+                    ["timestamp"] = FormatTimestamp(reading.Timestamp),
+                    ["sampledValue"] = new[]
+                    {
+                        new Dictionary<string, object?>
+                        {
+                            ["value"] = reading.Value,
+                        },
+                    },
+                })
+                .ToArray();
+        }
+
+        return _connection.SendCallAsync("StopTransaction", JsonSerializer.Serialize(payload), ct);
+    }
+
+    public Task<JsonElement> MeterValuesAsync(
+        int connectorId,
+        int? transactionId,
+        DateTime timestamp,
+        string value,
+        string? measurand = null,
+        string? unit = null,
+        CancellationToken ct = default)
+    {
+        var sampledValue = new Dictionary<string, object?>
+        {
+            ["value"] = value,
+        };
+        if (measurand is not null)
+        {
+            sampledValue["measurand"] = measurand;
+        }
+
+        if (unit is not null)
+        {
+            sampledValue["unit"] = unit;
+        }
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["connectorId"] = connectorId,
+            ["meterValue"] = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["timestamp"] = FormatTimestamp(timestamp),
+                    ["sampledValue"] = new[] { sampledValue },
+                },
+            },
+        };
+        if (transactionId.HasValue)
+        {
+            payload["transactionId"] = transactionId.Value;
+        }
+
+        return _connection.SendCallAsync("MeterValues", JsonSerializer.Serialize(payload), ct);
+    }
+
     public Task<JsonElement> StatusNotificationAsync(
         int connectorId,
         string status,
