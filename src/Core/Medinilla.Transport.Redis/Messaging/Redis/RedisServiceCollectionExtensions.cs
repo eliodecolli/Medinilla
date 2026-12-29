@@ -31,11 +31,11 @@ public static class RedisServiceCollectionExtensions
         services.AddKeyedSingleton(RedisUtils.SubscriptionConnectionMultiplexer,
             (_, _) => ConnectionMultiplexer.Connect(subscriptionOptions));
 
-        services.AddScoped<IMessagePublisher>(sp => new RedisSender(
+        services.AddSingleton<IMessagePublisher>(sp => new RedisSender(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.ProducerConnectionMultiplexer))
         );
 
-        services.AddScoped<IReceiver>(sp => new RedisReceiver(
+        services.AddSingleton<IReceiver>(sp => new RedisReceiver(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(RedisUtils.ConsumerConnectionMultiplexer),
             sp.GetRequiredService<ILogger<IReceiver>>())
         );
