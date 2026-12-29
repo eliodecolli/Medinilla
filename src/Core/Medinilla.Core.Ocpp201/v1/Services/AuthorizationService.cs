@@ -28,12 +28,14 @@ public sealed class AuthorizationService(
         {
             var chargingStation = await context.GetChargingStation(clientIdentifier);
             var status = AuthorizeStatus.Accepted;
+            DateTime? tokenExpiry = null;
 
             try
             {
                 var tokenEntity = request.IdToken is null
                     ? null
                     : chargingStation.IdTokens.FirstOrDefault(t => t.Token == request.IdToken.Token);
+                tokenExpiry = tokenEntity?.ExpiryDate;
 
                 if (request.IdToken is not null && tokenEntity is null)
                 {
@@ -58,7 +60,7 @@ public sealed class AuthorizationService(
                 return AuthorizationProcessingResult.AuthorizationError(ex.Message);
             }
 
-            return AuthorizationProcessingResult.Completed(GenerateResponse(status));
+            return AuthorizationProcessingResult.Completed(GenerateResponse(status, tokenExpiry));
         }
         catch (AggregateRootNotFoundException)
         {
@@ -66,16 +68,24 @@ public sealed class AuthorizationService(
         }
     }
 
-    private static AuthorizeResponse GenerateResponse(string status)
+    private static AuthorizeResponse GenerateResponse(string status, DateTime? cacheExpiryDateTime)
     {
         return new AuthorizeResponse
         {
             IdTokenInfo = new IdTokenInfo
             {
                 Status = status,
-                CacheExpiryDateTime = DateTime.Now,
+                CacheExpiryDateTime = AsUtc(cacheExpiryDateTime),
             },
             CertificateStatus = AuthorizeCertificateStatus.NoCertificateAvailable,
         };
     }
+
+    private static DateTime? AsUtc(DateTime? value) => value?.Kind switch
+    {
+        null => null,
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.Value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value.Value, DateTimeKind.Utc),
+    };
 }

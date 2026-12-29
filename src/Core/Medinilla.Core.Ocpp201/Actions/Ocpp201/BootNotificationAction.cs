@@ -9,7 +9,8 @@ namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
 
 public sealed class BootNotificationAction(
     IChargingStationBootingService service,
-    ILogger<BootNotificationAction> _logger) : IOcppAction
+    ILogger<BootNotificationAction> _logger,
+    TimeProvider timeProvider) : IOcppAction
 {
     public string ActionName => OcppActionNames.BootNotification;
 
@@ -35,7 +36,7 @@ public sealed class BootNotificationAction(
                 {
                     ReasonCode = BootReasonCode.BootError.Code,
                     AdditionalInfo = BootReasonCode.BootError.Detail,
-                })),
+                }, timeProvider.GetUtcNow().UtcDateTime)),
                 Error = null,
                 ReturnToCS = true,
             };
@@ -47,7 +48,7 @@ public sealed class BootNotificationAction(
             {
                 ReasonCode = BootReasonCode.BootOk.Code,
                 AdditionalInfo = BootReasonCode.BootOk.Detail,
-            })),
+            }, timeProvider.GetUtcNow().UtcDateTime)),
             Error = null,
             ReturnToCS = true
         };

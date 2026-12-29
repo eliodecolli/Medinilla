@@ -16,9 +16,13 @@ public class BootNotificationActionShould
 {
     private readonly Mock<IChargingStationBootingService> _service = new();
 
+    private readonly FakeTimeProvider _timeProvider =
+        new(new DateTimeOffset(2026, 1, 2, 15, 0, 0, TimeSpan.Zero));
+
     private BootNotificationAction CreateAction() => new(
         _service.Object,
-        NullLogger<BootNotificationAction>.Instance);
+        NullLogger<BootNotificationAction>.Instance,
+        _timeProvider);
 
     [Fact]
     public async Task ReturnAcceptedWhenTheServiceProcessesTheBoot()
@@ -33,6 +37,7 @@ public class BootNotificationActionShould
         var response = result.Result.As<BootNotificationResponse>();
         Assert.Equal(RegistrationStatusEnum.Accepted, response.Status);
         Assert.Equal(BootReasonCode.BootOk.Code, response.StatusInfo.ReasonCode);
+        Assert.Contains("\"currentTime\":\"2026-01-02T15:00:00Z\"", result.Result.Payload);
     }
 
     [Fact]
@@ -65,5 +70,10 @@ public class BootNotificationActionShould
             "message-1",
             OcppActionNames.BootNotification,
             OcppPayloadSerializer.SerializePayload(request));
+    }
+
+    private sealed class FakeTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }

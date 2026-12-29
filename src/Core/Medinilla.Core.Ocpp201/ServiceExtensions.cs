@@ -13,6 +13,7 @@ using Medinilla.Core.Ocpp201.v1;
 using Medinilla.Core.Ocpp201.v1.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Medinilla.Core.Ocpp201;
 
@@ -58,6 +59,7 @@ public static class ServiceExtensions
         configure?.Invoke(options);
 
         services.AddOcppJson();
+        services.TryAddSingleton<TimeProvider>(TimeProvider.System);
 
         if (options.ConfigureDbContext is not null)
         {

@@ -1,4 +1,4 @@
-﻿using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
+using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using System.Text.Json.Serialization;
 
 namespace Medinilla.Core.Ocpp201.DataTypes.Contracts;
@@ -6,12 +6,12 @@ namespace Medinilla.Core.Ocpp201.DataTypes.Contracts;
 public sealed class BootNotificationResponse
 {
     [JsonConstructor]
-    public BootNotificationResponse(int interval, RegistrationStatusEnum status, StatusInfo? statusInfo)
+    public BootNotificationResponse(int interval, RegistrationStatusEnum status, StatusInfo? statusInfo, DateTime currentTime)
     {
         Interval = interval;
         Status = status;
         StatusInfo = statusInfo;
-        CurrentTime = DateTime.Now;
+        CurrentTime = currentTime;
     }
 
     public DateTime CurrentTime { get; private set; }

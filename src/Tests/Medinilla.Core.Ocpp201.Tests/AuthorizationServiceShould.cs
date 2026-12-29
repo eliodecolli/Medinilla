@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.Logic.Authorization;
@@ -38,8 +39,14 @@ public class AuthorizationServiceShould : IDisposable
     [Fact]
     public async Task ResolveAKnownTokenAndPreserveThePipelineOutcome()
     {
+        var expiry = new DateTime(2030, 1, 2, 15, 0, 0, DateTimeKind.Utc);
         var station = await AddStation();
-        station.IdTokens.Add(new DbIdToken { Token = "token-1", IdType = DbIdTokenType.ISO14443 });
+        station.IdTokens.Add(new DbIdToken
+        {
+            Token = "token-1",
+            IdType = DbIdTokenType.ISO14443,
+            ExpiryDate = expiry,
+        });
         await _context.SaveChangesAsync();
         var request = CreateRequest("token-1");
 
@@ -49,8 +56,26 @@ public class AuthorizationServiceShould : IDisposable
         Assert.NotNull(outcome.Response);
         Assert.Equal(AuthorizeStatus.Accepted, outcome.Response.IdTokenInfo.Status);
         Assert.Equal(AuthorizeCertificateStatus.NoCertificateAvailable, outcome.Response.CertificateStatus);
-        Assert.NotNull(outcome.Response.IdTokenInfo.CacheExpiryDateTime);
+        Assert.Equal(expiry, outcome.Response.IdTokenInfo.CacheExpiryDateTime);
+        Assert.Contains("2030-01-02T15:00:00Z", OcppPayloadSerializer.SerializePayload(outcome.Response));
         _algorithm.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OmitCacheExpiryWhenTheTokenHasNone()
+    {
+        var station = await AddStation();
+        station.IdTokens.Add(new DbIdToken { Token = "token-1", IdType = DbIdTokenType.ISO14443 });
+        await _context.SaveChangesAsync();
+
+        var outcome = await CreateService().ProcessAuthorization("station-1", CreateRequest("token-1"));
+
+        Assert.Equal(AuthorizationProcessingStatus.Completed, outcome.Status);
+        Assert.Null(outcome.Response!.IdTokenInfo.CacheExpiryDateTime);
+        Assert.DoesNotContain(
+            "cacheExpiryDateTime",
+            OcppPayloadSerializer.SerializePayload(outcome.Response),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
