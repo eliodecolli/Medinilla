@@ -33,9 +33,10 @@ public static class GatewayEndpointExtensions
                 return;
             }
 
-            if (!await authenticator.AuthenticateAsync(clientIdentifier, httpContext, httpContext.RequestAborted))
+            var authentication = await authenticator.AuthenticateAsync(clientIdentifier, httpContext, httpContext.RequestAborted);
+            if (!authentication.IsAllowed)
             {
-                await WriteHttpResponse(httpContext, "Unauthorized.", StatusCodes.Status401Unauthorized);
+                await WriteAuthenticationFailure(httpContext, authentication.Status);
                 return;
             }
 
@@ -63,7 +64,7 @@ public static class GatewayEndpointExtensions
             var socket = httpContext.RequestServices.GetRequiredService<ChargerSocket>();
             try
             {
-                await socket.Consume(webSocket, clientIdentifier, protocol);
+                await socket.Consume(webSocket, clientIdentifier, protocol, authentication.CredentialVersion);
             }
             finally
             {
@@ -72,6 +73,25 @@ public static class GatewayEndpointExtensions
 
             logger.LogInformation("Dropped connection from {ClientId}", clientIdentifier);
         });
+    }
+
+    private static async Task WriteAuthenticationFailure(HttpContext context, ChargerAuthenticationStatus status)
+    {
+        var (body, code) = status switch
+        {
+            ChargerAuthenticationStatus.Unknown => ("Unknown charger.", StatusCodes.Status404NotFound),
+            ChargerAuthenticationStatus.InsecureTransport => ("HTTPS is required.", StatusCodes.Status403Forbidden),
+            ChargerAuthenticationStatus.TooManyAttempts => ("Too many authentication attempts.", StatusCodes.Status429TooManyRequests),
+            ChargerAuthenticationStatus.Unavailable => ("Authentication is unavailable.", StatusCodes.Status503ServiceUnavailable),
+            _ => ("Unauthorized.", StatusCodes.Status401Unauthorized),
+        };
+
+        if (code == StatusCodes.Status401Unauthorized)
+        {
+            context.Response.Headers.WWWAuthenticate = "Basic realm=\"ocpp\"";
+        }
+
+        await WriteHttpResponse(context, body, code);
     }
 
     private static async Task WriteHttpResponse(HttpContext context, string response, int code)

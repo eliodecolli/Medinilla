@@ -37,6 +37,9 @@ public class RedisDeliveryReaderShould
 
             return OnSend is not null ? OnSend(chargerId, connectionId, frame, ct) : Task.FromResult(true);
         }
+
+        public Task CloseAsync(string chargerId, string reason, CancellationToken ct = default)
+            => Task.CompletedTask;
     }
 
     private readonly Mock<IReceiver> _receiverMock = new();

@@ -1,5 +1,6 @@
 using Medinilla.Adapters.Grpc;
 using Medinilla.Core;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Ocpp16;
 using Medinilla.Core.Ocpp201;
 using Medinilla.Gateway;
@@ -9,6 +10,7 @@ using Medinilla.Transport.Webhooks;
 using Medinilla.Transport.Webhooks.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace Medinilla.Services.Monolith;
@@ -28,7 +30,8 @@ public static class HostComposition
         });
         services.AddOcpp201();
         services.AddOcpp16();
-        services.AddOcppWebSocketGateway();
+        services.AddOcppWebSocketGateway(configuration, environment);
+        services.Replace(ServiceDescriptor.Scoped<IChargerCredentialNotifier, GatewayChargerCredentialNotifier>());
         services.AddWebhooks(o => configuration.GetSection(WebhookOptions.SectionName).Bind(o));
         services.AddGrpcAdapter();
         services.AddInProcessTransport();

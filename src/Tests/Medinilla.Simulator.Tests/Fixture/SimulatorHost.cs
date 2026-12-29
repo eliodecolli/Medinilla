@@ -66,6 +66,8 @@ internal sealed class SimulatorHost : IAsyncDisposable
                 ["ConnectionStrings:MedinillaCore"] = "Host=unused",
                 ["ASPNETCORE_ENVIRONMENT"] = "Development",
                 ["Provisioning:AutoRegisterAccountName"] = "MedinillaTest-Core",
+                ["Gateway:AllowAnonymous"] = "true",
+                ["Gateway:AllowInsecureTransport"] = "true",
                 ["Ocpp:Sequencing:InboundQueueLimit"] = "10",
                 ["Ocpp:Sequencing:CallTimeout"] = "00:00:20",
                 ["Ocpp:Sequencing:SweepInterval"] = "00:00:01",
@@ -96,6 +98,7 @@ internal sealed class SimulatorHost : IAsyncDisposable
             ReplaceDbContext(builder.Services, databaseName);
 
             var app = builder.Build();
+            app.UseOcppGatewayForwardedHeaders();
             app.UseWebSockets();
             app.MapOcppWebSocketGateway();
             app.MapGrpcAdapter();

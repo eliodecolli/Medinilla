@@ -15,9 +15,9 @@ public class GatewayEndpointShould
 {
     private const string TEST_CLIENT_ID = "TEST-CHARGER-001";
 
-    private sealed class StubAuthenticator(bool result) : IChargerAuthenticator
+    private sealed class StubAuthenticator(ChargerAuthenticationResult result) : IChargerAuthenticator
     {
-        public Task<bool> AuthenticateAsync(string chargerId, HttpContext context, CancellationToken ct = default)
+        public Task<ChargerAuthenticationResult> AuthenticateAsync(string chargerId, HttpContext context, CancellationToken ct = default)
             => Task.FromResult(result);
     }
 
@@ -37,7 +37,12 @@ public class GatewayEndpointShould
                 {
                     services.AddSingleton(authenticator);
                 }
-                services.AddOcppWebSocketGateway(configure);
+                services.AddOcppWebSocketGateway(options =>
+                {
+                    options.AllowAnonymous = true;
+                    options.AllowInsecureTransport = true;
+                    configure?.Invoke(options);
+                });
             })
             .Configure(app =>
             {
@@ -64,7 +69,7 @@ public class GatewayEndpointShould
     [Fact]
     public async Task Return401WhenAuthenticatorRejects()
     {
-        using var server = CreateServer(new FakeChargerIngress(), new StubAuthenticator(false));
+        using var server = CreateServer(new FakeChargerIngress(), new StubAuthenticator(ChargerAuthenticationResult.Rejected));
         var wsClient = server.CreateWebSocketClient();
         wsClient.ConfigureRequest = request =>
             request.Headers["Sec-WebSocket-Protocol"] = OcppProtocols.Ocpp201;

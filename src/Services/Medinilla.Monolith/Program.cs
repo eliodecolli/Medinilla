@@ -23,6 +23,7 @@ HostComposition.Configure(builder.Services, builder.Configuration, builder.Envir
 
 var app = builder.Build();
 
+app.UseOcppGatewayForwardedHeaders();
 app.UseWebSockets();
 app.MapOcppWebSocketGateway();
 app.MapGrpcAdapter();

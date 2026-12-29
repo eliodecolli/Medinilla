@@ -513,6 +513,9 @@ public class CrossReplicaRedisShould
 
             return delivered;
         }
+
+        public Task CloseAsync(string chargerId, string reason, CancellationToken ct = default)
+            => sink.CloseAsync(chargerId, reason, ct);
     }
 
     private sealed class RecordingConnections : IChargerConnections
@@ -526,6 +529,9 @@ public class CrossReplicaRedisShould
             _sent.Enqueue(new SentConnection(chargerId, connectionId, frame));
             return Task.FromResult(true);
         }
+
+        public Task CloseAsync(string chargerId, string reason, CancellationToken ct = default)
+            => Task.CompletedTask;
     }
 
     private sealed class TestErrorVocabulary(

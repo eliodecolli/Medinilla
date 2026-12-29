@@ -133,7 +133,7 @@ public class ChargerSocketShould
         wsMock.Verify(ws => ws.CloseAsync(
             WebSocketCloseStatus.NormalClosure,
             "Service disposing",
-            CancellationToken.None), Times.AtLeastOnce);
+            It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]

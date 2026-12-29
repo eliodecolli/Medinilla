@@ -156,5 +156,8 @@ public class InProcessTransportShould
             Frame = frame;
             return Task.FromResult(Result);
         }
+
+        public Task CloseAsync(string chargerId, string reason, CancellationToken ct = default)
+            => Task.CompletedTask;
     }
 }
