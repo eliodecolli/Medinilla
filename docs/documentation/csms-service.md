@@ -60,17 +60,17 @@ An envelope without `Payload` is logged and dropped. Exceptions are caught and l
 
 | Method | Behaviour |
 | --- | --- |
-| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR. |
-| `HandleDisconnectAsync(chargerId, connectionId)` | Reads the route; un-boots the charger (`DisconnectClient` sets `Booted = false`) only when the route is gone or still belongs to this connection. Does not remove the route; no lane work. |
+| `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR. An invalid CALL with a readable message id gets a `FormatViolation` CALLERROR; without one it is logged and dropped. Invalid replies are logged and dropped. |
+| `HandleDisconnectAsync(chargerId, connectionId)` | Does nothing. A disconnect leaves `RegistrationStatus` unchanged, so a charger can reconnect without a new `BootNotification`. |
 | `SubmitCallAsync(chargerId, request)` | Reads the route (`ChargerNotConnectedException` when absent), registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
 
-The router only reads the route table (`IChargerRouteTable.GetAsync`). Replies (CALLRESULT/CALLERROR), including the synthetic CALLERRORs produced by the socket's queue, never write the route table.
+The router only reads the route table (`IChargerRouteTable.GetAsync`). `ChargerService` reads it to fill `connected`, with one `GetManyAsync` call per page. Replies (CALLRESULT/CALLERROR), including the synthetic CALLERRORs produced by the socket's queue, never write the route table.
 
 ### Charger route table
 
-`IChargerRouteTable` (`Medinilla.Core.Abstractions/Sequencing/IChargerRouteTable.cs`) has `GetAsync`, `RegisterAsync`, `RefreshAsync` and `UnregisterAsync`, using `ChargerRoute(RoutingKey, ConnectionId)`.
+`IChargerRouteTable` (`Medinilla.Core.Abstractions/Sequencing/IChargerRouteTable.cs`) has `GetAsync`, `GetManyAsync`, `RegisterAsync`, `RefreshAsync` and `UnregisterAsync`, using `ChargerRoute(RoutingKey, ConnectionId)`.
 
-- `RedisChargerRouteTable` (`Transport.Redis/Core/RedisChargerRouteTable.cs`) stores `medinilla.ocpp.route.{chargerId}` as `routingKey|connectionId` with a 90-second TTL (`OcppSequencing.RouteTtl`). `RegisterAsync` sets the value unconditionally. `RefreshAsync` extends the TTL only if the stored value is still equal to the route; if that condition fails, it re-creates the key only when it is missing. `UnregisterAsync` deletes the key only when the stored value matches the route. The gateway owns writes: `RedisChargerIngress` registers on connect and unregisters on disconnect, and `GatewayRouteKeeper` refreshes tracked routes every 30 seconds (`OcppSequencing.RouteRefreshInterval`). Core only calls `GetAsync`.
+- `RedisChargerRouteTable` (`Transport.Redis/Core/RedisChargerRouteTable.cs`) stores `medinilla.ocpp.route.{chargerId}` as `routingKey|connectionId` with a 90-second TTL (`OcppSequencing.RouteTtl`). `RegisterAsync` sets the value unconditionally. `RefreshAsync` extends the TTL only if the stored value is still equal to the route; if that condition fails, it re-creates the key only when it is missing. `UnregisterAsync` deletes the key only when the stored value matches the route. The gateway owns writes: `RedisChargerIngress` registers on connect and unregisters on disconnect, and `GatewayRouteKeeper` refreshes tracked routes every 30 seconds (`OcppSequencing.RouteRefreshInterval`). Core only calls `GetAsync` and `GetManyAsync`.
 - `InMemoryChargerRouteTable` (`Transport.InProcess/Sequencing/InMemoryChargerRouteTable.cs`) keeps the same rules in memory: unconditional register, refresh only re-creates a missing key (never overwrites a newer route), and unregister only removes a matching route. `InProcessChargerIngress` registers the route on connect and unregisters it on disconnect before calling the router. There is no keeper or expiry.
 
 ### Inbound call path
@@ -153,6 +153,13 @@ Implementation pieces:
 | `Medinilla.Core.Ocpp201/DataAccess/Relational/Models/Audit/CommandExecution.cs` | EF entity; mapped to table `core_command_executions` with an index on `MessageId` |
 | `Medinilla.Core.Ocpp201/DataAccess/Relational/UnitOfWork/CommandExecutionUnitOfWork.cs` | `CreateExecution` / `FetchExecution` / `FetchExecutions` |
 | `Medinilla.Core.Ocpp201/v1/Services/CommandExecutionService.cs` | `ICommandExecutionService` implementation |
+
+## Registration, tokens and transactions
+
+- `ChargingStation.RegistrationStatus` is `Pending`, `Accepted` or `Rejected`. `BootNotification` sets it to `Accepted`. Until then the router refuses every other CALL with `SecurityError`.
+- Tokens are matched on `IdToken.NormalizedToken` (trimmed, upper case), so case does not matter. Remote start tokens are 20 random base32 characters.
+- `TransactionService` stores every transaction event that is not a replayed sequence number, whatever the authorization result. The result goes back to the charger and is saved in `TransactionEvent.AuthorizationStatus`. Authorization runs only when the message carries a token.
+- Each transaction has one `TransactionSnapshot`, created with its first event. `StartedAt` and `EndedAt` are filled as those events arrive, in any order. `Consumption` is calculated on `Ended` and again for any later event. The ended webhook is sent once.
 
 ## Query service
 

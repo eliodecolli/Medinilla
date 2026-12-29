@@ -92,8 +92,8 @@ socket in gateway memory by the socket's `OcppJMessageQueue` (`Medinilla.Sequenc
   `HandleFrameAsync`, `HandleDisconnectAsync`, `SubmitCallAsync`. On a CALL frame the router
   validates, executes the action and sends the reply using the route table, falling back to the
   frame's routing key and connection id. Replies, including the synthetic CALLERRORs, never write
-  the route table. `HandleDisconnectAsync` marks the charger offline only when the route is gone or
-  still belongs to the disconnecting connection.
+  the route table. `HandleDisconnectAsync` does nothing: a disconnect does not change the charger's
+  registration, and `connected` comes from the route table.
 - `SubmitCallAsync` reads the route table (`ChargerNotConnectedException` when absent), opens
   the command audit row, adds the routing-table entry, and sends the CALL through
   `IChargerTransport`. A failure records `"Error contacting charging station"`, removes the

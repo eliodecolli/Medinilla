@@ -176,6 +176,10 @@ namespace Medinilla.Core.Ocpp201.DataAccess.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("NormalizedToken")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Token")
                         .IsRequired()
                         .HasColumnType("text");
@@ -184,7 +188,7 @@ namespace Medinilla.Core.Ocpp201.DataAccess.Migrations
 
                     b.HasIndex("AuthorizationUserId");
 
-                    b.HasIndex("ChargingStationId", "Token");
+                    b.HasIndex("ChargingStationId", "NormalizedToken");
 
                     b.ToTable("core_id_token", (string)null);
                 });
@@ -320,9 +324,6 @@ namespace Medinilla.Core.Ocpp201.DataAccess.Migrations
                     b.Property<Guid>("AuthorizationDetailsId")
                         .HasColumnType("uuid");
 
-                    b.Property<bool>("Booted")
-                        .HasColumnType("boolean");
-
                     b.Property<string>("ClientIdentifier")
                         .IsRequired()
                         .HasColumnType("text");
@@ -343,6 +344,10 @@ namespace Medinilla.Core.Ocpp201.DataAccess.Migrations
 
                     b.Property<DateTime?>("ModifiedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RegistrationStatus")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<string>("Vendor")
                         .IsRequired()
@@ -414,6 +419,9 @@ namespace Medinilla.Core.Ocpp201.DataAccess.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("AuthorizationStatus")
+                        .HasColumnType("text");
 
                     b.Property<int?>("CableMaxCurrent")
                         .HasColumnType("integer");
@@ -540,7 +548,7 @@ namespace Medinilla.Core.Ocpp201.DataAccess.Migrations
                     b.Property<DateTime?>("EndedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateTime>("StartedAt")
+                    b.Property<DateTime?>("StartedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("TransactionId")

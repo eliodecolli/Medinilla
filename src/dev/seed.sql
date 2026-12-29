@@ -14,7 +14,7 @@ DELETE FROM public.core_component_variables;
 DELETE FROM public.core_charger_components;
 DELETE FROM public.core_report_base_statuses;
 DELETE FROM public.core_transactions_event;
-DELETE FROM public.core_transactions_snapshot;
+DELETE FROM public.core_transaction_snapshots;
 DELETE FROM public.core_id_token;
 DELETE FROM public.core_auth_user;
 DELETE FROM public.core_auth_details;
