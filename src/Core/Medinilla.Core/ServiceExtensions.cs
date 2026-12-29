@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Authorization;
 using Medinilla.Core.Configuration;
 using Medinilla.Core.DataAccess.Relational;
@@ -28,6 +29,7 @@ public static class ServiceExtensions
         configure?.Invoke(options);
 
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddOcppJson();
 
         if (options.ConfigureDbContext is not null)
         {

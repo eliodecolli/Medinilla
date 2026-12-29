@@ -1,7 +1,6 @@
-﻿using Medinilla.Core.Ocpp201.Interfaces;
-using Medinilla.Core.Abstractions.WAMP;
+﻿using Medinilla.Core.Abstractions.WAMP;
 
-namespace Medinilla.Core.Ocpp201.Actions;
+namespace Medinilla.Core.Routing;
 
 public interface IOcppAction
 {

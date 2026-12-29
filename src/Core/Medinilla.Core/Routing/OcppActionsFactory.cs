@@ -1,6 +1,7 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
-namespace Medinilla.Core.Ocpp201.Actions;
+namespace Medinilla.Core.Routing;
 
 public class OcppActionsFactory : IOcppActionsFactory
 {
@@ -8,7 +9,9 @@ public class OcppActionsFactory : IOcppActionsFactory
     private readonly ILogger<OcppActionsFactory> _logger;
 
 
-    public OcppActionsFactory(ILogger<OcppActionsFactory> logger, IEnumerable<IOcppAction> registeredActions)
+    public OcppActionsFactory(
+        ILogger<OcppActionsFactory> logger,
+        [FromKeyedServices] IEnumerable<IOcppAction> registeredActions)
     {
         _logger = logger;
         _registry = new Dictionary<string, IOcppAction>();

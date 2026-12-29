@@ -1,10 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Medinilla.Core.Ocpp201.Commands;
+namespace Medinilla.Core.Routing;
 
 public class OcppChargerCommandsFactory(
     ILogger<OcppChargerCommandsFactory> _logger,
-    IEnumerable<IOcppChargerCommand> registeredCommands) : IOcppChargerCommandFactory
+    [FromKeyedServices] IEnumerable<IOcppChargerCommand> registeredCommands) : IOcppChargerCommandFactory
 {
     private readonly Dictionary<string, IOcppChargerCommand> _registry =
         registeredCommands.ToDictionary(c => c.Action);

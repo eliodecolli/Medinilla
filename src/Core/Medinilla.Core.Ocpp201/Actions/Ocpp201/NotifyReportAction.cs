@@ -2,11 +2,16 @@ using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
 using Medinilla.Core.Abstractions.WAMP;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Medinilla.Core.Routing;
 
 namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
 
-public sealed class NotifyReportAction(ILogger<NotifyReportAction> logger, IChargerConfigService service) : IOcppAction
+public sealed class NotifyReportAction(
+    ILogger<NotifyReportAction> logger,
+    IChargerConfigService service,
+    [FromKeyedServices] OcppProtocolProfile profile) : IOcppAction
 {
     public string ActionName => OcppActionNames.NotifyReport;
 
@@ -31,7 +36,7 @@ public sealed class NotifyReportAction(ILogger<NotifyReportAction> logger, IChar
             {
                 return new RpcResult()
                 {
-                    Error = call.CreateErrorResult<NotifyReportResponse>(OcppCallError.ErrorCodes.OccurrenceConstraintViolation,
+                    Error = call.CreateErrorResult<NotifyReportResponse>(profile.Errors.OccurrenceConstraintViolation,
                         $"SeqNo {request.SeqNo} is invalid")
                 };
             }
@@ -49,7 +54,7 @@ public sealed class NotifyReportAction(ILogger<NotifyReportAction> logger, IChar
                 return new RpcResult()
                 {
                     Error = call.CreateErrorResult<NotifyReportResponse>(
-                        OcppCallError.ErrorCodes.OccurrenceConstraintViolation,
+                        profile.Errors.OccurrenceConstraintViolation,
                         $"Request {request.RequestId} marked as completed but we haven't received all the sequences")
                 };
             }

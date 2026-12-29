@@ -1,7 +1,7 @@
-using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Services;
 
-namespace Medinilla.Core.Ocpp201.Commands;
+namespace Medinilla.Core.Routing;
 
 public interface IOcppChargerCommand
 {

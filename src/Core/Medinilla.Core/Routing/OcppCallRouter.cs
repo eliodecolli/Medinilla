@@ -1,21 +1,20 @@
-using Medinilla.Core.Ocpp201.Actions;
-using Medinilla.Core.Ocpp201.Commands;
-using Medinilla.Core.Ocpp201.Interfaces;
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
+using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Exceptions;
 using Medinilla.Core.Services;
-using Medinilla.Core.Abstractions;
-using Medinilla.Core.Abstractions.WAMP;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Text;
 
-namespace Medinilla.Core.Ocpp201.v1;
+namespace Medinilla.Core.Routing;
 
 public class OcppCallRouter(
     ILogger<OcppCallRouter> _logger,
+    [FromKeyedServices] OcppProtocolProfile profile,
     IRouterServices services,
-    IOcppActionsFactory actionsFactory,
-    IOcppChargerCommandFactory commandFactory,
+    [FromKeyedServices] IOcppActionsFactory actionsFactory,
+    [FromKeyedServices] IOcppChargerCommandFactory commandFactory,
     BaseOcppRoutingTable outboundTable,
     ICommandExecutionService executionService,
     IChargerTransport transport,
@@ -95,6 +94,12 @@ public class OcppCallRouter(
 
             default:
             {
+                if (!profile.ReplyToUnknownMessageType)
+                {
+                    _logger.LogWarning("Ignoring unsupported OCPP message type. Payload: {Payload}", messageString);
+                    return;
+                }
+
                 var messageId = parser.TryExtractMessageId();
                 if (messageId is null)
                 {
@@ -177,7 +182,7 @@ public class OcppCallRouter(
 
         var error = new OcppCallError(
             messageId,
-            OcppCallError.ErrorCodes.FormatViolation,
+            profile.Errors.FormatViolation,
             "Invalid OCPP message.",
             "{}");
         return SendReplyAsync(frame, error.ToByteArray(), ct);

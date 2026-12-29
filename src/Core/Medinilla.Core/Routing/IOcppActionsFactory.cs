@@ -1,4 +1,4 @@
-﻿namespace Medinilla.Core.Ocpp201.Actions;
+﻿namespace Medinilla.Core.Routing;
 
 public interface IOcppActionsFactory
 {

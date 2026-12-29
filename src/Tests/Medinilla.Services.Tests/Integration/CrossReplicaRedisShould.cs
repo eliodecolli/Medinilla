@@ -2,11 +2,8 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Core.Abstractions.WAMP;
-using Medinilla.Core.Ocpp201.Actions;
-using Medinilla.Core.Ocpp201.Commands;
-using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Services;
-using Medinilla.Core.Ocpp201.v1;
+using Medinilla.Core.Routing;
 using Medinilla.RealTime.Redis;
 using Medinilla.Sequencing;
 using Medinilla.Transport.Redis;
@@ -383,6 +380,10 @@ public class CrossReplicaRedisShould
 
             var router = new OcppCallRouter(
                 NullLogger<OcppCallRouter>.Instance,
+                new OcppProtocolProfile(
+                    OcppProtocols.Ocpp201,
+                    new TestErrorVocabulary(),
+                    ReplyToUnknownMessageType: true),
                 RouterServices,
                 Actions,
                 Commands,
@@ -483,6 +484,12 @@ public class CrossReplicaRedisShould
             _sent.Enqueue(new SentConnection(chargerId, connectionId, frame));
             return Task.FromResult(true);
         }
+    }
+
+    private sealed class TestErrorVocabulary : IOcppErrorVocabulary
+    {
+        public string FormatViolation => "FormatViolation";
+        public string OccurrenceConstraintViolation => "OccurrenceConstraintViolation";
     }
 
     private sealed class TestAction(

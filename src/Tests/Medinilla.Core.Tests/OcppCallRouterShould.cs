@@ -1,16 +1,10 @@
-using Medinilla.Core.Ocpp201.Actions;
-using Medinilla.Core.Ocpp201.Commands;
-using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.Core.Ocpp201.v1;
-using Medinilla.Core.DataAccess.Relational;
-using Medinilla.Core.Ocpp201.DataAccess.Relational;
-using Medinilla.Core.DataAccess.Relational.Enums;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
-using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Exceptions;
+using Medinilla.Core.Routing;
 using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -19,7 +13,7 @@ using Moq;
 using System.Text;
 using DbChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 
-namespace Medinilla.Core.Ocpp201.Tests;
+namespace Medinilla.Core.Tests;
 
 public class OcppCallRouterShould
 {
@@ -54,11 +48,21 @@ public class OcppCallRouterShould
             .Returns(Task.CompletedTask);
     }
 
-    private (OcppCallRouter Router, FakeRoutingTable Table) CreateSut()
+    private static OcppProtocolProfile CreateProfile(
+        string formatViolation = "FormatViolation",
+        string occurrenceConstraintViolation = "OccurrenceConstraintViolation",
+        bool replyToUnknownMessageType = true) =>
+        new(
+            "test",
+            new TestErrorVocabulary(formatViolation, occurrenceConstraintViolation),
+            replyToUnknownMessageType);
+
+    private (OcppCallRouter Router, FakeRoutingTable Table) CreateSut(OcppProtocolProfile? profile = null)
     {
         var table = new FakeRoutingTable();
         var router = new OcppCallRouter(
             _loggerMock.Object,
+            profile ?? CreateProfile(),
             _routerServicesMock.Object,
             _actionsFactoryMock.Object,
             _commandsFactoryMock.Object,
@@ -273,6 +277,26 @@ public class OcppCallRouterShould
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task HandleFrameAsync_ForUnsupportedMessageType_WhenProfileIgnoresUnknownTypes_LogsAndSendsNothing()
+    {
+        var (sut, _) = CreateSut(CreateProfile(replyToUnknownMessageType: false));
+
+        await sut.HandleFrameAsync(CreateFrame("[99,\"msg-1\"]"));
+
+        _transportMock.Verify(t => t.SendAsync(
+            It.IsAny<string>(),
+            It.IsAny<ChargerRoute>(),
+            It.IsAny<byte[]>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Warning,
+            It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains("[99")),
+            It.IsAny<Exception>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+    }
+
     [Theory]
     [InlineData("[2,\"msg-1\",\"Heartbeat\"]")]
     [InlineData("[2,\"msg-1\",\"Heartbeat\",{]")]
@@ -288,7 +312,21 @@ public class OcppCallRouterShould
             Route,
             It.Is<byte[]>(b =>
                 Encoding.UTF8.GetString(b).Contains("msg-1") &&
-                Encoding.UTF8.GetString(b).Contains(OcppCallError.ErrorCodes.FormatViolation)),
+                Encoding.UTF8.GetString(b).Contains("FormatViolation")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleFrameAsync_ForCallWithReadableIdAndInvalidBody_UsesProfileFormatViolationSpelling()
+    {
+        var (sut, _) = CreateSut(CreateProfile(formatViolation: "FormationViolation"));
+
+        await sut.HandleFrameAsync(CreateFrame("[2,\"msg-1\",\"Heartbeat\",{]"));
+
+        _transportMock.Verify(t => t.SendAsync(
+            CLIENT_ID,
+            Route,
+            It.Is<byte[]>(b => Encoding.UTF8.GetString(b).Contains("\"FormationViolation\"")),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -605,6 +643,7 @@ public class OcppCallRouterShould
         var table = new FakeRoutingTable();
         var router = new OcppCallRouter(
             _loggerMock.Object,
+            CreateProfile(),
             routerServices,
             _actionsFactoryMock.Object,
             _commandsFactoryMock.Object,
@@ -673,8 +712,16 @@ public class OcppCallRouterShould
         }
     }
 
+    private sealed class TestErrorVocabulary(
+        string formatViolation,
+        string occurrenceConstraintViolation) : IOcppErrorVocabulary
+    {
+        public string FormatViolation { get; } = formatViolation;
+        public string OccurrenceConstraintViolation { get; } = occurrenceConstraintViolation;
+    }
+
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options, [new Ocpp201EntityModelContributor()])
+        : MedinillaOcppDbContext(options, [])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

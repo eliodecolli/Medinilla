@@ -1,4 +1,4 @@
-namespace Medinilla.Core.Ocpp201.Commands;
+namespace Medinilla.Core.Routing;
 
 public interface IOcppChargerCommandFactory
 {
