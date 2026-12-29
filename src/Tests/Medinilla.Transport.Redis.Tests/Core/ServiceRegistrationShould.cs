@@ -9,6 +9,7 @@ using Medinilla.Transport.Redis.Credentials;
 using Medinilla.Transport.Redis.Events;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Moq;
 
 namespace Medinilla.Transport.Redis.Tests.Core;
 
@@ -22,6 +23,7 @@ public class ServiceRegistrationShould
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton(Mock.Of<IChargerCredentialSource>());
         services.AddRedisTransport(o => o.Uri = redisUri)
             .ForCore()
             .ForEventPublisher()
