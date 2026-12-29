@@ -100,12 +100,12 @@ bash migrate.sh apply
 From the repository root:
 
 ```bash
-ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Monolith
+dotnet run --project src/Services/Medinilla.Monolith
 ```
 
 Charging stations connect to `ws://localhost:5033/ws/{clientIdentifier}` and negotiate the OCPP version with the `Sec-WebSocket-Protocol` header. Offer `ocpp2.0.1` for an OCPP 2.0.1 charger or `ocpp1.6` for an OCPP 1.6J charger. The gateway picks the first configured subprotocol the charger offered, in preference order (`ocpp2.0.1`, then `ocpp1.6`); if none matches or none is offered, the handshake completes without a subprotocol and the server closes the socket with `ProtocolError` before creating a session. The gRPC API listens on port 5005.
 
-By default, chargers authenticate with HTTP Basic: the username is the charger identifier in the URL and the password is the one returned when the charger was provisioned. `appsettings.Development.json` enables plain `ws://`, anonymous connections and auto-registration for local runs; for auto-registration to create stations, seed the development account once with `bash src/dev/seed.sh` (it wipes the dev application tables). Production keeps the strict base settings: provision accounts and chargers through the `ProvisioningService` gRPC API, which has no authentication itself and must stay on a private network, and configure `Gateway:TrustedProxies` when TLS is terminated by a reverse proxy. See [Charger Authentication](docs/documentation/charger-authentication.md).
+By default, chargers authenticate with HTTP Basic: the username is the charger identifier in the URL and the password is the one returned when the charger was provisioned. `dotnet run` starts in the `Development` environment (`Properties/launchSettings.json`), where `appsettings.Development.json` enables plain `ws://`, anonymous connections and auto-registration for local runs; for auto-registration to create stations, seed the development account once with `bash src/dev/seed.sh` (it wipes the dev application tables). Production keeps the strict base settings: provision accounts and chargers through the `ProvisioningService` gRPC API, which has no authentication itself and must stay on a private network, and configure `Gateway:TrustedProxies` when TLS is terminated by a reverse proxy. See [Charger Authentication](docs/documentation/charger-authentication.md).
 
 ### Run the distributed services
 
@@ -118,12 +118,12 @@ By default, chargers authenticate with HTTP Basic: the username is the charger i
 Start Postgres and Redis, apply the migrations, then run each process in its own terminal from the repository root:
 
 ```bash
-ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Core.Service
-ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Services/Medinilla.Core.WebApi
+dotnet run --project src/Services/Medinilla.Core.Service
+dotnet run --project src/Services/Medinilla.Core.WebApi
 dotnet run --project src/Services/Medinilla.Webhooks.Service
 ```
 
-`ASPNETCORE_ENVIRONMENT=Development` loads the development settings for the gateway and core. Redis defaults to `localhost:6379`.
+`dotnet run` uses the `Development` environment through each project's `Properties/launchSettings.json`. Running a built or published binary directly defaults to `Production`. Redis defaults to `localhost:6379`.
 
 ### Run with Docker
 
