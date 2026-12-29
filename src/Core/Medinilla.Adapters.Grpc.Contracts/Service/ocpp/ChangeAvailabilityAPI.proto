@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Service";
+
+import "Contracts/ocpp/AvailabilityType.proto";
+import "Service/ocpp/Error.proto";
+
+package medinilla.core.grpc;
+
+message ChangeAvailabilityRequest {
+    string client_identifier = 1;
+    int32 connector_id = 2;
+    AvailabilityType type = 3;
+}
+
+message ChangeAvailabilityResponse {
+    Error error = 1;
+    string correlation_id = 2;
+}

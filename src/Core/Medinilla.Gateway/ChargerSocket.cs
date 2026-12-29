@@ -1,4 +1,6 @@
-﻿using Medinilla.Core.Abstractions.Transport;
+using Medinilla.Core.Abstractions.Security;
+using Medinilla.Core.Abstractions.Transport;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Net.WebSockets;
 
@@ -6,16 +8,24 @@ namespace Medinilla.Gateway;
 
 internal sealed class ChargerSocket : IAsyncDisposable
 {
+    private static readonly TimeSpan DefaultRecheckInterval = TimeSpan.FromMinutes(5);
+
     private readonly ILogger<ChargerSocket> _logger;
     private readonly IChargerIngress _ingress;
     private readonly ConnectionRegistry _registry;
     private readonly IOcppMessageQueue _queue;
+    private readonly IServiceScopeFactory? _scopeFactory;
     private readonly CancellationTokenSource _cts;
+    private readonly Lock _closeLock = new();
 
     private WebSocket? _webSocket;
     private string? _clientIdentifier;
     private ChargerSession? _session;
     private Task? _sweepTask;
+    private Task? _recheckTask;
+    private Task? _closeTask;
+    private volatile bool _closing;
+    private int? _credentialKeyVersion;
 
     // Identifies this socket among successive connections of the same charger.
     private readonly Guid _connectionId = Guid.NewGuid();
@@ -27,16 +37,24 @@ internal sealed class ChargerSocket : IAsyncDisposable
     // serialises socket writes; deliveries arrive from the connection registry
     private readonly SemaphoreSlim _sendLock;
 
+    internal int? CredentialKeyVersion => _credentialKeyVersion;
+
+    internal TimeSpan RecheckInterval { get; set; } = DefaultRecheckInterval;
+
+    internal TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     public ChargerSocket(
         ILogger<ChargerSocket> logger,
         IChargerIngress ingress,
         ConnectionRegistry registry,
-        IOcppMessageQueue queue)
+        IOcppMessageQueue queue,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _ingress = ingress ?? throw new ArgumentNullException(nameof(ingress));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        _scopeFactory = scopeFactory;
 
         _cts = new CancellationTokenSource();
         _sendLock = new SemaphoreSlim(1, 1);
@@ -79,6 +97,160 @@ internal sealed class ChargerSocket : IAsyncDisposable
         finally
         {
             _sendLock.Release();
+        }
+    }
+
+    // The caller's token only stops the waiting, never the close itself.
+    internal Task CloseAsync(string reason, CancellationToken ct = default)
+    {
+        lock (_closeLock)
+        {
+            _closing = true;
+            _closeTask ??= Task.Run(() => CloseCoreAsync(reason), CancellationToken.None);
+            return _closeTask.WaitAsync(ct);
+        }
+    }
+
+    private async Task CloseCoreAsync(string reason)
+    {
+        try
+        {
+            if (_webSocket is { State: WebSocketState.Open } webSocket)
+            {
+                await CloseWebSocketAsync(webSocket, reason);
+            }
+        }
+        finally
+        {
+            // Only now: cancelling a pending receive aborts the socket, and the
+            // charger would never see the close frame and its reason.
+            await _cts.CancelAsync();
+        }
+    }
+
+    private async Task CloseWebSocketAsync(WebSocket webSocket, string reason)
+    {
+        using var timeout = new CancellationTokenSource(CloseTimeout);
+        try
+        {
+            await _sendLock.WaitAsync(timeout.Token);
+            try
+            {
+                await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, reason, timeout.Token);
+            }
+            finally
+            {
+                _sendLock.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[{ClientId}] Aborting a websocket that did not close in time", _clientIdentifier);
+            webSocket.Abort();
+        }
+    }
+
+    private async Task<bool> RecheckCredentialAsync()
+    {
+        if (_credentialKeyVersion is not { } authenticatedKeyVersion || _scopeFactory is null)
+        {
+            return false;
+        }
+
+        ChargerCredentialLookupResult result;
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var source = scope.ServiceProvider.GetRequiredService<IChargerCredentialSource>();
+            result = await source.GetAsync(_clientIdentifier!, refresh: false, _cts.Token);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[{ClientId}] Could not recheck credential; keeping connection", _clientIdentifier);
+            return false;
+        }
+
+        switch (result.Status)
+        {
+            case ChargerCredentialLookupStatus.Unavailable:
+                _logger.LogWarning("[{ClientId}] Could not recheck credential; keeping connection", _clientIdentifier);
+                return false;
+
+            case ChargerCredentialLookupStatus.Unknown:
+                _logger.LogWarning("[{ClientId}] Credential is no longer known; closing connection", _clientIdentifier);
+                await CloseAsync("Credential no longer exists");
+                return true;
+
+            case ChargerCredentialLookupStatus.Found:
+                var record = result.Record!;
+                if (record.Revoked)
+                {
+                    _logger.LogWarning("[{ClientId}] Credential revoked; closing connection", _clientIdentifier);
+                    await CloseAsync("Credential revoked");
+                    return true;
+                }
+
+                if (record.Version < authenticatedKeyVersion)
+                {
+                    return false;
+                }
+
+                if (authenticatedKeyVersion != record.EffectiveKeyVersion
+                    && authenticatedKeyVersion != record.PendingKeyVersion)
+                {
+                    _logger.LogWarning("[{ClientId}] Credential changed; closing connection", _clientIdentifier);
+                    await CloseAsync("Credential changed");
+                    return true;
+                }
+
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    private async Task RecheckLoopAsync()
+    {
+        if (RecheckInterval <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        using var timer = new PeriodicTimer(RecheckInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                if (await RecheckCredentialAsync())
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task StopRecheckAsync()
+    {
+        var recheckTask = _recheckTask;
+        if (recheckTask is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await recheckTask;
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -242,19 +414,11 @@ internal sealed class ChargerSocket : IAsyncDisposable
             }
 
             await StopSweepAsync();
+            await StopRecheckAsync();
             await EndAsync();
+            await CloseAsync("Service disposing");
 
-            if (_webSocket != null)
-            {
-                if (_webSocket.State == WebSocketState.Open)
-                {
-                    await _webSocket.CloseAsync(
-                        WebSocketCloseStatus.NormalClosure,
-                        "Service disposing",
-                        CancellationToken.None);
-                }
-                _webSocket.Dispose();
-            }
+            _webSocket?.Dispose();
         }
         catch (Exception ex)
         {
@@ -267,7 +431,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
         }
     }
 
-    public async Task Consume(WebSocket webSocket, string clientIdentifier, string protocol)
+    public async Task Consume(WebSocket webSocket, string clientIdentifier, string protocol, int? credentialVersion = null)
     {
         if (_disposed)
         {
@@ -281,6 +445,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
             throw new ArgumentNullException(nameof(protocol));
         }
 
+        _credentialKeyVersion = credentialVersion;
         var session = new ChargerSession(
             clientIdentifier,
             _connectionId.ToString(),
@@ -293,9 +458,17 @@ internal sealed class ChargerSocket : IAsyncDisposable
         // Tell Core only after the connection is registered, so anything Core
         // sends once it knows about the connection can be delivered to this socket.
         await _ingress.ConnectAsync(session);
+        if (_credentialKeyVersion is not null && _scopeFactory is not null)
+        {
+            await RecheckCredentialAsync();
+            if (!_closing)
+            {
+                _recheckTask = RecheckLoopAsync();
+            }
+        }
         _sweepTask = SweepLoopAsync(session);
 
-        while (!_cts.Token.IsCancellationRequested && IsConnectionOpen())
+        while (!_closing && !_cts.Token.IsCancellationRequested && IsConnectionOpen())
         {
             if (_webSocket.CloseStatus.HasValue)
             {
@@ -307,7 +480,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
             }
 
             var received = await WebSocketResponse();
-            if (received != null)
+            if (received != null && !_closing)
             {
                 _logger.LogInformation(
                     "[{ClientId}] Received {ByteCount} bytes",
@@ -326,6 +499,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
 
         await _cts.CancelAsync();
         await StopSweepAsync();
+        await StopRecheckAsync();
         await EndAsync();
     }
 }

@@ -123,9 +123,19 @@ public enum MeasurandEnum
     PowerReactiveImport,
 
     /// <summary>
+    /// Revolutions per minute
+    /// </summary>
+    RPM,
+
+    /// <summary>
     /// State of Charge in percentage
     /// </summary>
     SoC,
+
+    /// <summary>
+    /// Temperature
+    /// </summary>
+    Temperature,
 
     /// <summary>
     /// Voltage

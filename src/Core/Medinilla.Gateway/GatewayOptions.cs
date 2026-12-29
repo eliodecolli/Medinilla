@@ -4,6 +4,14 @@ namespace Medinilla.Gateway;
 
 public sealed class GatewayOptions
 {
-    // Subprotocols this gateway accepts, in preference order. The first is the fallback.
-    public List<string> Protocols { get; set; } = [OcppProtocols.Ocpp201];
+    public const string SectionName = "Gateway";
+
+    // Subprotocols this gateway accepts, in preference order.
+    public List<string> Protocols { get; set; } = [OcppProtocols.Ocpp201, OcppProtocols.Ocpp16];
+
+    public bool AllowAnonymous { get; set; }
+
+    public bool AllowInsecureTransport { get; set; }
+
+    public List<string> TrustedProxies { get; set; } = [];
 }

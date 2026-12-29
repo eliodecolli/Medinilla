@@ -29,9 +29,8 @@ public sealed class OcppCallResult : BaseOcppMessage
 
     public byte[] ToByteArray()
     {
-        var payload = string.Compare(Payload, "null") == 0 ? "{}" : Payload;
+        var payload = NormalizeJson(Payload);
 
-        var responseString = $"[{(int)MessageType},\"{MessageId}\",{payload}]";
-        return Encoding.UTF8.GetBytes(responseString);
+        return WriteFrame(writer => writer.WriteRawValue(payload));
     }
 }

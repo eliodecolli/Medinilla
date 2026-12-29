@@ -6,7 +6,9 @@
 
 Medinilla is a CSMS. **Actions** are messages received from the charger
 (`src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/`); **Commands** are messages sent to the
-charger (`src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/`).
+charger (`src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/`). Both are keyed services under
+`OcppProtocols.Ocpp201`; see [Architecture](documentation/architecture.md#kernel-and-modules) for the
+kernel and module structure.
 
 The OCPP 2.0.1 specification (Part 2, Edition 2, 2022-12-15) is organised into
 **functional blocks** (A through P). The Application Guide defines a minimum
@@ -14,7 +16,8 @@ set of use cases that must be implemented for OCPP 2.0.1 compliance — see
 [Base implementation reference](#base-implementation-reference) below. The
 complete per-message catalogue is in the bottom tables.
 
-Source: `docs/OCPP-2.0.1_part2_specification_edition2.pdf`.
+Source: `docs/OCPP-2.0.1_part2_specification_edition2.pdf`. For OCPP 1.6J, see
+[OCPP 1.6 Coverage](ocpp-1.6-coverage.md).
 
 ## Base implementation reference
 
@@ -26,7 +29,7 @@ the messages they need.
 | Use case | Message(s) | Status |
 |---|---|---|
 | B01 - Cold Boot Charging Station | BootNotification | Implemented |
-| B02 - Cold Boot - Pending | BootNotification | Implemented |
+| B02 - Cold Boot - Pending | BootNotification | **Partial** — `BootNotification` never returns `Pending` |
 | B03 - Cold Boot - Rejected | BootNotification | Implemented |
 | B04 - Offline Behavior Idle Charging Station | StatusNotification | Implemented |
 
@@ -55,8 +58,9 @@ the messages they need.
 
 | Use case | Message(s) | Status |
 |---|---|---|
-| F01 - Request Start Transaction | RequestStartTransaction | Implemented |
-| F02 - Request Stop Transaction | RequestStopTransaction | Implemented |
+| F01 - Remote Start Transaction - Cable Plugin First | RequestStartTransaction | Implemented |
+| F02 - Remote Start Transaction - Remote Start First | RequestStartTransaction | Implemented |
+| F03 - Remote Stop Transaction | RequestStopTransaction | Implemented |
 
 ### Transaction Mechanism
 
@@ -83,7 +87,7 @@ the messages they need.
 
 | Use case | Message(s) | Status |
 |---|---|---|
-| G05 - Lock Failure | StatusNotification | Implemented |
+| G05 - Lock Failure | NotifyEvent | **Missing** |
 | N07 - Alert Event | NotifyEvent | **Missing** |
 
 ### Transaction related Meter values
@@ -99,25 +103,31 @@ the messages they need.
 | P01 - Data Transfer to the Charging Station | DataTransfer | **Missing** |
 | P02 - Data Transfer to the CSMS | DataTransfer | **Missing** |
 
-**Base compliance result: 16 of 17 use case groups covered.** The missing
-ones are G03/G04 (ChangeAvailability), N07 (Alert Event), and P01/P02
+**Base compliance result: 22 of 29 listed use cases are implemented, 1 is partial
+(B02), and 6 are missing.** The missing ones are G03/G04
+(ChangeAvailability), G05 (Lock Failure), N07 (Alert Event), and P01/P02
 (Data Transfer).
 
 Extra messages implemented beyond the base: Heartbeat (G02),
-SecurityEventNotification (A04), RequestStartTransaction (F01),
-RequestStopTransaction (F02).
+SecurityEventNotification (A04).
+
+`Authorize` rejects requests carrying `Certificate` or `ISO15118CertificateHashData` with
+`NotSupported`. `SecurityEventNotification` logs and acknowledges only. `Heartbeat` returns
+server time without storing state. Handler limits and command RPCs are in
+[Message Flows](documentation/message-flows.md) and
+[CSMS Service → gRPC mapping](documentation/csms-service.md#grpc-mapping).
 
 ## Functional blocks
 
 | Block | Use cases | Medinilla coverage |
 |---|---|---|
 | A. Security | A01–A05 | **Partial** — `SecurityEventNotification` (A04) only |
-| B. Provisioning | B01–B12 | **Partial** — BootNotification (B01–B03), SetVariables (B05), GetVariables (B06), GetBaseReport/NotifyReport (B07) |
+| B. Provisioning | B01–B12 | **Partial** — BootNotification (B01–B03; B02 never returns Pending), StatusNotification (B04), SetVariables (B05), GetVariables (B06), GetBaseReport/NotifyReport (B07), Reset (B11–B12) |
 | C. Authorization | C01–C16 | **Partial** — Authorize (C01) only |
 | D. LocalAuthorizationList Management | D01–D02 | **None** |
-| E. Transactions | E01–E15 | **Partial** — TransactionEvent (E01–E13) |
-| F. RemoteControl | F01–F06 | **Partial** — RequestStartTransaction (F01), RequestStopTransaction (F02) |
-| G. Availability | G01–G05 | **Partial** — Heartbeat (G02), StatusNotification (G01, G05) |
+| E. Transactions | E01–E15 | **Partial** — TransactionEvent (E01–E08, one of E09–E13) |
+| F. RemoteControl | F01–F06 | **Partial** — RequestStartTransaction (F01–F02), RequestStopTransaction (F03) |
+| G. Availability | G01–G05 | **Partial** — Heartbeat (G02), StatusNotification (G01); ChangeAvailability (G03–G04) and NotifyEvent (G05) missing |
 | H. Reservation | H01–H04 | **None** |
 | I. TariffAndCost | I01–I06 | **None** |
 | J. MeterValues | J01–J03 | **Partial** — J02 covered via TransactionEvent; standalone `MeterValues` not supported |
@@ -128,7 +138,7 @@ RequestStopTransaction (F02).
 | O. DisplayMessage | O01–O06 | **None** |
 | P. DataTransfer | P01–P02 | **None** |
 
-**6 of 16 blocks are partial. 10 of 16 are not started.** None are complete.
+**7 of 16 blocks are partial. 9 of 16 are not started.** None are complete.
 
 ## Charger → CSMS (Actions)
 
@@ -136,24 +146,28 @@ RequestStopTransaction (F02).
 |---|---|---|---|---|
 | 1 | Authorize | C. Authorization | p. 353 | Implemented |
 | 2 | BootNotification | B. Provisioning | p. 353 | Implemented |
-| 3 | FirmwareStatusNotification | L. FirmwareManagement | p. 359 | Missing |
-| 4 | Heartbeat | G. Availability | p. 366 | Implemented |
-| 5 | LogStatusNotification | N. Diagnostics | p. 367 | Missing |
-| 6 | MeterValues | J. MeterValues | p. 367 | Missing |
-| 7 | NotifyChargingLimit | K. SmartCharging | p. 367 | Missing |
-| 8 | NotifyCustomerInformation | N. Diagnostics | p. 368 | Missing |
-| 9 | NotifyDisplayMessages | O. DisplayMessage | p. 368 | Missing |
-| 10 | NotifyEVChargingNeeds | K. SmartCharging | p. 369 | Missing |
-| 11 | NotifyEVChargingSchedule | K. SmartCharging | p. 369 | Missing |
-| 12 | NotifyEvent | N. Diagnostics | p. 370 | Missing |
-| 13 | NotifyMonitoringReport | N. Diagnostics | p. 370 | Missing |
-| 14 | NotifyReport | B. Provisioning | p. 371 | Implemented |
-| 15 | PublishFirmwareStatusNotification | L. FirmwareManagement | p. 372 | Missing |
-| 16 | ReportChargingProfiles | K. SmartCharging | p. 372 | Missing |
-| 17 | ReservationStatusUpdate | H. Reservation | p. 374 | Missing |
-| 18 | SecurityEventNotification | A. Security | p. 375 | Implemented |
-| 19 | StatusNotification | G. Availability | p. 380 | Implemented |
-| 20 | TransactionEvent | E. Transactions | p. 381 | Implemented |
+| 3 | ClearedChargingLimit | K. SmartCharging | p. 356 | Missing |
+| 4 | FirmwareStatusNotification | L. FirmwareManagement | p. 359 | Missing |
+| 5 | Get15118EVCertificate | M. ISO 15118 CertMgmt | p. 360 | Missing |
+| 6 | GetCertificateStatus | M. ISO 15118 CertMgmt | p. 361 | Missing |
+| 7 | Heartbeat | G. Availability | p. 366 | Implemented |
+| 8 | LogStatusNotification | N. Diagnostics | p. 367 | Missing |
+| 9 | MeterValues | J. MeterValues | p. 367 | Missing |
+| 10 | NotifyChargingLimit | K. SmartCharging | p. 367 | Missing |
+| 11 | NotifyCustomerInformation | N. Diagnostics | p. 368 | Missing |
+| 12 | NotifyDisplayMessages | O. DisplayMessage | p. 368 | Missing |
+| 13 | NotifyEVChargingNeeds | K. SmartCharging | p. 369 | Missing |
+| 14 | NotifyEVChargingSchedule | K. SmartCharging | p. 369 | Missing |
+| 15 | NotifyEvent | N. Diagnostics | p. 370 | Missing |
+| 16 | NotifyMonitoringReport | N. Diagnostics | p. 370 | Missing |
+| 17 | NotifyReport | B. Provisioning | p. 371 | Implemented |
+| 18 | PublishFirmwareStatusNotification | L. FirmwareManagement | p. 372 | Missing |
+| 19 | ReportChargingProfiles | K. SmartCharging | p. 372 | Missing |
+| 20 | ReservationStatusUpdate | H. Reservation | p. 374 | Missing |
+| 21 | SecurityEventNotification | A. Security | p. 375 | Implemented |
+| 22 | SignCertificate | M. ISO 15118 CertMgmt | p. 380 | Missing |
+| 23 | StatusNotification | G. Availability | p. 380 | Implemented |
+| 24 | TransactionEvent | E. Transactions | p. 381 | Implemented |
 
 ## CSMS → Charger (Commands)
 
@@ -165,49 +179,46 @@ RequestStopTransaction (F02).
 | 4 | ClearCache | C. Authorization | p. 355 | Missing |
 | 5 | ClearChargingProfile | K. SmartCharging | p. 356 | Missing |
 | 6 | ClearDisplayMessage | O. DisplayMessage | p. 356 | Missing |
-| 7 | ClearedChargingLimit | K. SmartCharging | p. 356 | Missing |
-| 8 | ClearVariableMonitoring | N. Diagnostics | p. 357 | Missing |
-| 9 | CostUpdated | I. TariffAndCost | p. 357 | Missing |
-| 10 | CustomerInformation | N. Diagnostics | p. 358 | Missing |
-| 11 | DataTransfer | P. DataTransfer | p. 358 | Missing |
-| 12 | DeleteCertificate | M. ISO 15118 CertMgmt | p. 359 | Missing |
-| 13 | Get15118EVCertificate | M. ISO 15118 CertMgmt | p. 360 | Missing |
-| 14 | GetBaseReport | B. Provisioning | p. 360 | Implemented |
-| 15 | GetCertificateStatus | M. ISO 15118 CertMgmt | p. 361 | Missing |
-| 16 | GetChargingProfiles | K. SmartCharging | p. 361 | Missing |
-| 17 | GetCompositeSchedule | K. SmartCharging | p. 362 | Missing |
-| 18 | GetDisplayMessages | O. DisplayMessage | p. 362 | Missing |
-| 19 | GetInstalledCertificateIds | M. ISO 15118 CertMgmt | p. 363 | Missing |
-| 20 | GetLocalListVersion | D. LocalAuthList Mgmt | p. 363 | Missing |
-| 21 | GetLog | N. Diagnostics | p. 363 | Missing |
-| 22 | GetMonitoringReport | N. Diagnostics | p. 364 | Missing |
-| 23 | GetReport | B. Provisioning | p. 365 | Missing |
-| 24 | GetTransactionStatus | E. Transactions | p. 365 | Missing |
-| 25 | GetVariables | B. Provisioning | p. 366 | Implemented |
-| 26 | InstallCertificate | M. ISO 15118 CertMgmt | p. 366 | Missing |
-| 27 | PublishFirmware | L. FirmwareManagement | p. 371 | Missing |
-| 28 | RequestStartTransaction | F. RemoteControl | p. 373 | Implemented |
-| 29 | RequestStopTransaction | F. RemoteControl | p. 373 | Implemented |
-| 30 | ReserveNow | H. Reservation | p. 374 | Missing |
-| 31 | Reset | B. Provisioning | p. 375 | Implemented |
-| 32 | SendLocalList | D. LocalAuthList Mgmt | p. 375 | Missing |
-| 33 | SetChargingProfile | K. SmartCharging | p. 376 | Missing |
-| 34 | SetDisplayMessage | O. DisplayMessage | p. 377 | Missing |
-| 35 | SetMonitoringBase | N. Diagnostics | p. 377 | Missing |
-| 36 | SetMonitoringLevel | N. Diagnostics | p. 378 | Missing |
-| 37 | SetNetworkProfile | B. Provisioning | p. 379 | Missing |
-| 38 | SetVariableMonitoring | N. Diagnostics | p. 379 | Missing |
-| 39 | SetVariables | B. Provisioning | p. 379 | Implemented |
-| 40 | SignCertificate | M. ISO 15118 CertMgmt | p. 380 | Missing |
-| 41 | TriggerMessage | F. RemoteControl | p. 382 | Missing |
-| 42 | UnlockConnector | F. RemoteControl | p. 383 | Missing |
-| 43 | UnpublishFirmware | L. FirmwareManagement | p. 383 | Missing |
-| 44 | UpdateFirmware | L. FirmwareManagement | p. 384 | Missing |
+| 7 | ClearVariableMonitoring | N. Diagnostics | p. 357 | Missing |
+| 8 | CostUpdated | I. TariffAndCost | p. 357 | Missing |
+| 9 | CustomerInformation | N. Diagnostics | p. 358 | Missing |
+| 10 | DataTransfer | P. DataTransfer | p. 358 | Missing |
+| 11 | DeleteCertificate | M. ISO 15118 CertMgmt | p. 359 | Missing |
+| 12 | GetBaseReport | B. Provisioning | p. 360 | Implemented |
+| 13 | GetChargingProfiles | K. SmartCharging | p. 361 | Missing |
+| 14 | GetCompositeSchedule | K. SmartCharging | p. 362 | Missing |
+| 15 | GetDisplayMessages | O. DisplayMessage | p. 362 | Missing |
+| 16 | GetInstalledCertificateIds | M. ISO 15118 CertMgmt | p. 363 | Missing |
+| 17 | GetLocalListVersion | D. LocalAuthList Mgmt | p. 363 | Missing |
+| 18 | GetLog | N. Diagnostics | p. 363 | Missing |
+| 19 | GetMonitoringReport | N. Diagnostics | p. 364 | Missing |
+| 20 | GetReport | B. Provisioning | p. 365 | Missing |
+| 21 | GetTransactionStatus | E. Transactions | p. 365 | Missing |
+| 22 | GetVariables | B. Provisioning | p. 366 | Implemented |
+| 23 | InstallCertificate | M. ISO 15118 CertMgmt | p. 366 | Missing |
+| 24 | PublishFirmware | L. FirmwareManagement | p. 371 | Missing |
+| 25 | RequestStartTransaction | F. RemoteControl | p. 373 | Implemented |
+| 26 | RequestStopTransaction | F. RemoteControl | p. 373 | Implemented |
+| 27 | ReserveNow | H. Reservation | p. 374 | Missing |
+| 28 | Reset | B. Provisioning | p. 375 | Implemented |
+| 29 | SendLocalList | D. LocalAuthList Mgmt | p. 375 | Missing |
+| 30 | SetChargingProfile | K. SmartCharging | p. 376 | Missing |
+| 31 | SetDisplayMessage | O. DisplayMessage | p. 377 | Missing |
+| 32 | SetMonitoringBase | N. Diagnostics | p. 377 | Missing |
+| 33 | SetMonitoringLevel | N. Diagnostics | p. 378 | Missing |
+| 34 | SetNetworkProfile | B. Provisioning | p. 379 | Missing |
+| 35 | SetVariableMonitoring | N. Diagnostics | p. 379 | Missing |
+| 36 | SetVariables | B. Provisioning | p. 379 | Implemented |
+| 37 | TriggerMessage | F. RemoteControl | p. 382 | Missing |
+| 38 | UnlockConnector | F. RemoteControl | p. 383 | Missing |
+| 39 | UnpublishFirmware | L. FirmwareManagement | p. 383 | Missing |
+| 40 | UpdateFirmware | L. FirmwareManagement | p. 384 | Missing |
 
 ## Summary
 
 | Bucket | Total | Implemented | Missing |
 |---|---|---|---|
-| Charger → CSMS (Actions) | 20 | 7 | 13 |
-| CSMS → Charger (Commands) | 44 | 6 | 38 |
+| Charger → CSMS (Actions) | 24 | 7 | 17 |
+| CSMS → Charger (Commands) | 40 | 6 | 34 |
 | **Overall** | **64** | **13** | **51** |
+

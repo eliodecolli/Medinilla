@@ -11,6 +11,7 @@ __pycache__
 
 # Temporary plans and agent task specs; never committed
 docs/plans/
+docs/lookahead/
 
 # Local tool and editor state
 docs/.obsidian/

@@ -15,8 +15,8 @@ boundary OCPP itself uses for `CALL`s:
 
 | Our term | Folder | Direction | Source-of-truth files |
 | --- | --- | --- | --- |
-| **Action** | `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<Name>Action.cs` | Charger → CSMS | Class implementing `IOcppAction` (`src/Core/Medinilla.Core.Ocpp201/Actions/IOcppAction.cs:6`) |
-| **Command** | `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/<Name>Command.cs` | CSMS → Charger | Class implementing `IOcppChargerCommand` (`src/Core/Medinilla.Core.Ocpp201/Commands/IOcppChargerCommand.cs:6`) |
+| **Action** | `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<Name>Action.cs` | Charger → CSMS | Class implementing `IOcppAction` (`src/Core/Medinilla.Core/Routing/IOcppAction.cs:5`) |
+| **Command** | `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/<Name>Command.cs` | CSMS → Charger | Class implementing `IOcppChargerCommand` (`src/Core/Medinilla.Core/Routing/IOcppChargerCommand.cs:6`) |
 
 **Both are OCPP actions** in the protocol sense. The internal split exists only
 because our code treats the two directions differently (inbound has no gRPC
@@ -50,10 +50,11 @@ Do **not** trust the doc as the source of truth — read the code:
    - the `Action` property on the class, and/or
    - the same `OcppActionNames.cs` constants.
 3. **Sanity-check** by reading `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs`:
-   - The `AddOcppActions` block lists every `services.AddScoped<IOcppAction, …Action>()`
-     — that is the authoritative set of inbound actions.
+   - The `AddOcppActions` block lists every
+     `services.AddKeyedScoped<IOcppAction, …Action>(OcppProtocols.Ocpp201)` — that is the
+     authoritative set of inbound actions.
    - The `AddOcppChargerCommands` block lists every
-     `services.AddScoped<IOcppChargerCommand, …Command>()` — that is the
+     `services.AddKeyedScoped<IOcppChargerCommand, …Command>(OcppProtocols.Ocpp201)` — that is the
      authoritative set of outbound commands.
 
    If a class exists on disk but is not registered in
@@ -137,7 +138,7 @@ Before finishing, re-read `docs/ocpp-coverage.md` once more and check:
   `Overall.Total = Actions.Total + Commands.Total`, etc.
 - **Every implemented message is in exactly one of the two per-direction
   tables**, and every implemented message has `Status = Implemented`.
-- **Every `Implemented` row in the per-direction tables has a matching
+- **Every `Implemented` row in the per-direction tables has a matching keyed
   registration in `ServiceExtensions.cs`** and a constant in
   `OcppActionNames.cs`.
 - **No row was added, removed, or reordered** in the per-message tables or

@@ -1,8 +1,10 @@
-using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
+using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions.WAMP;
 using Microsoft.Extensions.Logging;
+using Medinilla.Core.Routing;
 
 namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
 
@@ -18,7 +20,12 @@ public sealed class StatusNotificationAction(
 
         try
         {
-            await service.ProcessNotification(clientIdentifier, request);
+            var report = new ConnectorStatusReport(
+                request.EvseId,
+                request.ConnectorId ?? 1,
+                Enum.Parse<ConnectorStatus>(request.ConnectorStatus.ToString()),
+                request.Timestamp);
+            await service.ProcessNotification(clientIdentifier, report);
 
             return new RpcResult()
             {

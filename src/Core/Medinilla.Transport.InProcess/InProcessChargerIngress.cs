@@ -12,7 +12,7 @@ internal sealed class InProcessChargerIngress(IServiceProvider serviceProvider) 
             .GetRequiredService<IChargerRouteTable>()
             .RegisterAsync(
                 session.ChargerId,
-                new ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId),
+                new ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol),
                 ct);
 
     public async Task FrameAsync(ChargerSession session, byte[] frame, CancellationToken ct = default)
@@ -34,7 +34,7 @@ internal sealed class InProcessChargerIngress(IServiceProvider serviceProvider) 
             .GetRequiredService<IChargerRouteTable>()
             .UnregisterAsync(
                 session.ChargerId,
-                new ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId),
+                new ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol),
                 ct);
 
         using var scope = serviceProvider.CreateScope();

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Wipes and reseeds the dev Postgres with the bootstrap test account.
+# Wipes and reseeds the dev Postgres with the development auto-registration account.
 #
 # WARNING: This deletes all rows from the public core_* application tables
-# before creating the 'MedinillaTest-Core' account required by
-# ChargingStationBooting.
-# Stations, connectors, users, and transactions are then created by the
-# application at runtime.
+# before creating the 'MedinillaTest-Core' account.
+#
+# The account is only for development auto-registration: it is used when
+# Provisioning:AutoRegisterAccountName is set (development settings) and an
+# unknown charger that got past the gateway boots. Provision production chargers
+# through the gRPC ProvisioningService instead.
 #
 # Usage:
 #   ./dev/seed.sh
@@ -36,4 +38,4 @@ docker exec -i "$CONTAINER" \
     psql -U medinilla -d medinilla -v ON_ERROR_STOP=1 < "$SQL_FILE"
 
 echo
-echo "Seed complete. 'MedinillaTest-Core' account is ready for new BootNotifications."
+echo "Seed complete. 'MedinillaTest-Core' is ready for development auto-registration."

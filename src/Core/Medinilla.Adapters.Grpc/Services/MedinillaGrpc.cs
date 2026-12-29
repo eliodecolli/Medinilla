@@ -1,9 +1,9 @@
-﻿using Grpc.Core;
+using Grpc.Core;
 using Medinilla.Adapters.Grpc.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Service;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.v1.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.Exceptions;
+using Medinilla.Core.Services;
 using Medinilla.Adapters.Grpc.Mapping;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
@@ -35,9 +35,9 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
 
     public override async Task<SetVariablesResponse> SetVariables(SetVariablesRequest request, ServerCallContext context)
     {
+        var messageId = Guid.NewGuid().ToString();
         try
         {
-            var messageId = Guid.NewGuid().ToString();
             log.LogInformation("Request: {an} msgId={mi} ci={ci}",
                 OcppActionNames.SetVariables,
                 messageId,
@@ -49,6 +49,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             await SubmitAsync(request.ClientIdentifier, ocppRequest);
             return new SetVariablesResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -59,7 +60,21 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
         {
             return new SetVariablesResponse()
             {
+                CorrelationId = messageId,
                 Error = NotConnectedError(e, OcppActionNames.SetVariables)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.SetVariables, e.Message);
+            return new SetVariablesResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -67,6 +82,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.SetVariables, e.Message);
             return new SetVariablesResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = true,
@@ -78,9 +94,9 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
 
     public override async Task<GetVariablesResponse> GetVariables(GetVariablesRequest request, ServerCallContext context)
     {
+        var messageId = Guid.NewGuid().ToString();
         try
         {
-            var messageId = Guid.NewGuid().ToString();
             log.LogInformation("Request: {an} msgId={mi} ci={ci}",
                 OcppActionNames.GetVariables,
                 messageId,
@@ -92,6 +108,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             await SubmitAsync(request.ClientIdentifier, ocppRequest);
             return new GetVariablesResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -102,7 +119,21 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
         {
             return new GetVariablesResponse()
             {
+                CorrelationId = messageId,
                 Error = NotConnectedError(e, OcppActionNames.GetVariables)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.GetVariables, e.Message);
+            return new GetVariablesResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -110,6 +141,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.GetVariables, e.Message);
             return new GetVariablesResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = true,
@@ -121,9 +153,9 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
 
     public override async Task<GetBaseReportResponse> GetBaseReport(GetBaseReportRequest request, ServerCallContext context)
     {
+        var messageId = Guid.NewGuid().ToString();
         try
         {
-            var messageId = Guid.NewGuid().ToString();
             log.LogInformation("Request: {an} msgId={mi} ci={ci}",
                 OcppActionNames.GetBaseReport,
                 messageId,
@@ -135,6 +167,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             await SubmitAsync(request.ClientIdentifier, ocppRequest);
             return new GetBaseReportResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -145,7 +178,21 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
         {
             return new GetBaseReportResponse()
             {
+                CorrelationId = messageId,
                 Error = NotConnectedError(e, OcppActionNames.GetBaseReport)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.GetBaseReport, e.Message);
+            return new GetBaseReportResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -153,6 +200,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.GetBaseReport, e.Message);
             return new GetBaseReportResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = true,
@@ -164,20 +212,20 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
 
     public override async Task<ResetResponse> Reset(ResetRequest request, ServerCallContext context)
     {
+        var messageId = Guid.NewGuid().ToString();
         try
         {
-            var messageId = Guid.NewGuid().ToString();
             log.LogInformation("Request: {an} msgId={mi} ci={ci}",
                 OcppActionNames.Reset,
                 messageId,
                 request.ClientIdentifier);
 
-            var payload = MedinillaMapping.MapReset(request);
-
-            var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.Reset, OcppPayloadSerializer.SerializePayload(payload));
-            await SubmitAsync(request.ClientIdentifier, ocppRequest);
+            using var scope = serviceProvider.CreateScope();
+            var commandService = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+            await commandService.ResetAsync(MedinillaMapping.MapChargerResetRequest(request, messageId));
             return new ResetResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -188,7 +236,34 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
         {
             return new ResetResponse()
             {
+                CorrelationId = messageId,
                 Error = NotConnectedError(e, OcppActionNames.Reset)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.Reset, e.Message);
+            return new ResetResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
+            };
+        }
+        catch (InvalidChargerCommandException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.Reset, e.Message);
+            return new ResetResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -196,6 +271,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.Reset, e.Message);
             return new ResetResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = true,
@@ -236,31 +312,17 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 request.ClientIdentifier);
 
             using var scope = serviceProvider.CreateScope();
-            var tokenService = scope.ServiceProvider.GetRequiredService<IIdTokenService>();
-            var router = scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(OcppProtocols.Ocpp201);
-
-            var payload = MedinillaMapping.MapRequestStartTransaction(request);
-            payload.IdToken = await tokenService.GenerateCentralToken(
-                request.ClientIdentifier,
-                authUserId,
-                request.DurationSeconds,
-                messageId);
-
-            var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.RequestStartTransaction, OcppPayloadSerializer.SerializePayload(payload));
-            await SubmitAsync(request.ClientIdentifier, ocppRequest, router);
+            var commandService = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+            var result = await commandService.StartAsync(
+                MedinillaMapping.MapChargerStartCommand(request, authUserId, messageId));
             return new RequestStartTransactionResponse()
             {
                 Token = new IdToken()
                 {
-                    Token = payload.IdToken.Token,
-                    Type = payload.IdToken.Type.ToString(),
-                    AdditionalInfo = payload.IdToken.AdditionalInfo is not null ? new AdditionalTokenInfo()
-                    {
-                        AdditionalIdToken = payload.IdToken.AdditionalInfo.AdditionalIdToken,
-                        Type = payload.IdToken.AdditionalInfo.Type
-                    } : null
+                    Token = result.Token.Token,
+                    Type = result.Token.Type.ToString(),
                 },
-                CorrelationId = messageId,
+                CorrelationId = result.CorrelationId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -287,6 +349,16 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
                 Error = NotConnectedError(e, OcppActionNames.RequestStartTransaction)
             };
         }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.RequestStartTransaction, e.Message);
+            return StartTransactionError(messageId, e.Message);
+        }
+        catch (InvalidChargerCommandException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.RequestStartTransaction, e.Message);
+            return StartTransactionError(messageId, e.Message);
+        }
         catch (Exception e)
         {
             log.LogError(e, "{ci}: {an}: Failed to start transaction msgId={mi}",
@@ -297,20 +369,20 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
 
     public override async Task<RequestStopTransactionResponse> RequestStopTransaction(RequestStopTransactionRequest request, ServerCallContext context)
     {
+        var messageId = Guid.NewGuid().ToString();
         try
         {
-            var messageId = Guid.NewGuid().ToString();
             log.LogInformation("Request: {an} msgId={mi} ci={ci}",
                 OcppActionNames.RequestStopTransaction,
                 messageId,
                 request.ClientIdentifier);
 
-            var payload = MedinillaMapping.MapRequestStopTransaction(request);
-
-            var ocppRequest = new OcppCallRequest(messageId, OcppActionNames.RequestStopTransaction, OcppPayloadSerializer.SerializePayload(payload));
-            await SubmitAsync(request.ClientIdentifier, ocppRequest);
+            using var scope = serviceProvider.CreateScope();
+            var commandService = scope.ServiceProvider.GetRequiredService<IChargerCommandService>();
+            await commandService.StopAsync(MedinillaMapping.MapChargerStopRequest(request, messageId));
             return new RequestStopTransactionResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = false,
@@ -321,7 +393,34 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
         {
             return new RequestStopTransactionResponse()
             {
+                CorrelationId = messageId,
                 Error = NotConnectedError(e, OcppActionNames.RequestStopTransaction)
+            };
+        }
+        catch (OcppProtocolNotSupportedException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.RequestStopTransaction, e.Message);
+            return new RequestStopTransactionResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
+            };
+        }
+        catch (InvalidChargerCommandException e)
+        {
+            log.LogWarning("{ci}: {an}: {msg}", request.ClientIdentifier, OcppActionNames.RequestStopTransaction, e.Message);
+            return new RequestStopTransactionResponse()
+            {
+                CorrelationId = messageId,
+                Error = new Error()
+                {
+                    HasError = true,
+                    Message = e.Message,
+                }
             };
         }
         catch (Exception e)
@@ -329,6 +428,7 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             log.LogError("{ci}: {an}: Error: {msg}", request.ClientIdentifier, OcppActionNames.RequestStopTransaction, e.Message);
             return new RequestStopTransactionResponse()
             {
+                CorrelationId = messageId,
                 Error = new Error()
                 {
                     HasError = true,
@@ -350,7 +450,9 @@ internal sealed class MedinillaGrpc(ILogger<MedinillaGrpc> log, IServiceProvider
             ActionName = r.ActionName,
             ClientIdentifier = request.ClientIdentifier,
             Error = r.Error,
-            ErrorMessage = r.ErrorMessage ?? ""
+            ErrorMessage = r.ErrorMessage ?? "",
+            CorrelationId = r.MessageId,
+            Completed = r.Completed,
         }));
 
         return retval;

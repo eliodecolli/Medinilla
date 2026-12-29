@@ -5,7 +5,9 @@ WORKDIR /src
 
 COPY global.json dotnet-tools.json ./
 COPY Core/Medinilla.Core.Abstractions/Medinilla.Core.Abstractions.csproj Core/Medinilla.Core.Abstractions/
+COPY Core/Medinilla.Core/Medinilla.Core.csproj Core/Medinilla.Core/
 COPY Core/Medinilla.Core.Ocpp201/Medinilla.Core.Ocpp201.csproj Core/Medinilla.Core.Ocpp201/
+COPY Core/Medinilla.Core.Ocpp16/Medinilla.Core.Ocpp16.csproj Core/Medinilla.Core.Ocpp16/
 COPY Core/Medinilla.Transport.Redis/Medinilla.Transport.Redis.csproj Core/Medinilla.Transport.Redis/
 COPY Core/Medinilla.Adapters.Grpc.Contracts/Medinilla.Adapters.Grpc.Contracts.csproj Core/Medinilla.Adapters.Grpc.Contracts/
 COPY Core/Medinilla.Adapters.Grpc/Medinilla.Adapters.Grpc.csproj Core/Medinilla.Adapters.Grpc/

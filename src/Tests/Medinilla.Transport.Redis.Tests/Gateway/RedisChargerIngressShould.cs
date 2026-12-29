@@ -20,7 +20,7 @@ public class RedisChargerIngressShould
         CLIENT_ID,
         "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11",
         PROTOCOL);
-    private static readonly ChargerRoute Route = new(ROUTING_KEY, Session.ConnectionId);
+    private static readonly ChargerRoute Route = new(ROUTING_KEY, Session.ConnectionId, PROTOCOL);
 
     private readonly Mock<IMessagePublisher> _publisherMock = new();
     private readonly Mock<IInstanceIdentifier> _instanceMock = new();

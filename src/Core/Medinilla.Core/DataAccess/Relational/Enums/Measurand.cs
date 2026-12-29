@@ -1,0 +1,32 @@
+namespace Medinilla.Core.DataAccess.Relational.Enums;
+
+public enum Measurand
+{
+    CurrentExport,
+    CurrentImport,
+    CurrentOffered,
+    EnergyActiveExportRegister,
+    EnergyActiveImportRegister,
+    EnergyReactiveExportRegister,
+    EnergyReactiveImportRegister,
+    EnergyActiveExportInterval,
+    EnergyActiveImportInterval,
+    EnergyActiveNet,
+    EnergyReactiveExportInterval,
+    EnergyReactiveImportInterval,
+    EnergyReactiveNet,
+    EnergyApparentNet,
+    EnergyApparentImport,
+    EnergyApparentExport,
+    Frequency,
+    PowerActiveExport,
+    PowerActiveImport,
+    PowerFactor,
+    PowerOffered,
+    PowerReactiveExport,
+    PowerReactiveImport,
+    RPM,
+    SoC,
+    Temperature,
+    Voltage,
+}

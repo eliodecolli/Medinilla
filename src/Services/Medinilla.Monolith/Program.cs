@@ -19,10 +19,11 @@ builder.WebHost.ConfigureKestrel(options =>
     });
 });
 
-HostComposition.Configure(builder.Services, builder.Configuration);
+HostComposition.Configure(builder.Services, builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
+app.UseOcppGatewayForwardedHeaders();
 app.UseWebSockets();
 app.MapOcppWebSocketGateway();
 app.MapGrpcAdapter();

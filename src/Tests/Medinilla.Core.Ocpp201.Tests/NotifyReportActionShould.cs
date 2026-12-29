@@ -5,6 +5,7 @@ using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -39,8 +40,37 @@ public class NotifyReportActionShould
             It.Is<IEnumerable<ReportData>>(data => !data.Any())), Times.Once);
     }
 
-    private NotifyReportAction CreateAction() =>
-        new(NullLogger<NotifyReportAction>.Instance, _service.Object);
+    [Fact]
+    public async Task UseProfileOccurrenceConstraintErrorCodeForInvalidSeqNo()
+    {
+        _service.Setup(s => s.IngestReport(
+                It.IsAny<string>(),
+                It.IsAny<int>(),
+                It.IsAny<int>(),
+                It.IsAny<bool>(),
+                It.IsAny<IEnumerable<ReportData>>()))
+            .ReturnsAsync(ReportNotificationIngestionResult.InvalidSeqNo);
+
+        var result = await CreateAction("OccurenceConstraintViolation").Execute(CreateCall(), "station-1");
+
+        Assert.NotNull(result.Error);
+        Assert.Equal("OccurenceConstraintViolation", result.Error.ErrorCode);
+    }
+
+    private NotifyReportAction CreateAction(string occurrenceConstraintViolation = "OccurrenceConstraintViolation") =>
+        new(
+            NullLogger<NotifyReportAction>.Instance,
+            _service.Object,
+            new OcppProtocolProfile(
+                "test",
+                new TestErrorVocabulary(occurrenceConstraintViolation),
+                ReplyToUnknownMessageType: true));
+
+    private sealed class TestErrorVocabulary(string occurrenceConstraintViolation) : IOcppErrorVocabulary
+    {
+        public string FormatViolation => "FormatViolation";
+        public string OccurrenceConstraintViolation { get; } = occurrenceConstraintViolation;
+    }
 
     private static OcppCallRequest CreateCall()
     {

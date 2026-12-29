@@ -1,6 +1,6 @@
 namespace Medinilla.Core.Abstractions.Sequencing;
 
-public sealed record ChargerRoute(string RoutingKey, string ConnectionId);
+public sealed record ChargerRoute(string RoutingKey, string ConnectionId, string Protocol);
 
 public sealed record IngressFrame(string ChargerId, string ConnectionId, string RoutingKey, byte[] Payload);
 

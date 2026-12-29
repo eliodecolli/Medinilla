@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts.Service";
+
+import "Service/ocpp/Error.proto";
+
+package medinilla.core.grpc;
+
+message RotateAuthorizationKeyRequest {
+    string client_identifier = 1;
+    // Replaces a rotation that is already pending. This can lock the charger out
+    // if it already took the replaced key, so use it only when the charger lost that key.
+    bool replace_pending = 2;
+}
+
+message RotateAuthorizationKeyResponse {
+    Error error = 1;
+    string correlation_id = 2;
+}

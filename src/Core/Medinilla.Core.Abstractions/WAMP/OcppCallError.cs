@@ -9,11 +9,6 @@ public sealed class OcppCallError : BaseOcppMessage
     public static class ErrorCodes
     {
         /// <summary>
-        /// Payload for Action is syntactically incorrect
-        /// </summary>
-        public const string FormatViolation = "FormatViolation";
-
-        /// <summary>
         /// Any other error not covered by the more specific error codes in this table
         /// </summary>
         public const string GenericError = "GenericError";
@@ -37,11 +32,6 @@ public sealed class OcppCallError : BaseOcppMessage
         /// Requested Action is recognized but not supported by the receiver
         /// </summary>
         public const string NotSupported = "NotSupported";
-
-        /// <summary>
-        /// Payload for Action is syntactically correct but at least one of the fields violates occurrence constraints
-        /// </summary>
-        public const string OccurrenceConstraintViolation = "OccurrenceConstraintViolation";
 
         /// <summary>
         /// Payload is syntactically correct but at least one field contains an invalid value
@@ -103,8 +93,13 @@ public sealed class OcppCallError : BaseOcppMessage
 
     public byte[] ToByteArray()
     {
-        var details = String.CompareOrdinal(ErrorDetails, "null") != 0 ? ErrorDetails : "{}";
-        var responseString = $"[{(int)MessageType},\"{MessageId}\",\"{ErrorCode}\",\"{ErrorDescription}\",{details}]";
-        return Encoding.UTF8.GetBytes(responseString);
+        var details = NormalizeJson(ErrorDetails);
+
+        return WriteFrame(writer =>
+        {
+            writer.WriteStringValue(ErrorCode);
+            writer.WriteStringValue(ErrorDescription);
+            writer.WriteRawValue(details);
+        });
     }
 }

@@ -18,6 +18,27 @@ internal sealed class InMemoryChargerRouteTable : IChargerRouteTable
         }
     }
 
+    public Task<IReadOnlyDictionary<string, ChargerRoute>> GetManyAsync(
+        IEnumerable<string> chargerIds,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var routes = new Dictionary<string, ChargerRoute>(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var chargerId in chargerIds)
+            {
+                if (_routes.TryGetValue(chargerId, out var route))
+                {
+                    routes[chargerId] = route;
+                }
+            }
+        }
+
+        return Task.FromResult<IReadOnlyDictionary<string, ChargerRoute>>(routes);
+    }
+
     public Task RegisterAsync(string chargerId, ChargerRoute route, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();

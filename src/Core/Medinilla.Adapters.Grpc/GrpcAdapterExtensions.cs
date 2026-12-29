@@ -10,7 +10,9 @@ public static class GrpcAdapterExtensions
     public static IServiceCollection AddGrpcAdapter(this IServiceCollection services)
     {
         services.AddSingleton<MedinillaGrpc>();
+        services.AddSingleton<Ocpp16Grpc>();
         services.AddSingleton<MedinillaQueryGrpc>();
+        services.AddSingleton<ProvisioningGrpc>();
         services.AddGrpc();
         return services;
     }
@@ -18,7 +20,9 @@ public static class GrpcAdapterExtensions
     public static IEndpointRouteBuilder MapGrpcAdapter(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGrpcService<MedinillaGrpc>();
+        endpoints.MapGrpcService<Ocpp16Grpc>();
         endpoints.MapGrpcService<MedinillaQueryGrpc>();
+        endpoints.MapGrpcService<ProvisioningGrpc>();
         return endpoints;
     }
 }

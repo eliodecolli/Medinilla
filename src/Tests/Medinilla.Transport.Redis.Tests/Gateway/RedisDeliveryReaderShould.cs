@@ -1,7 +1,9 @@
 using Google.Protobuf;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.RealTime.Redis;
 using Medinilla.Transport.Redis.Comms;
+using Medinilla.Transport.Redis.Credentials;
 using Medinilla.Transport.Redis.Gateway;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -37,11 +39,15 @@ public class RedisDeliveryReaderShould
 
             return OnSend is not null ? OnSend(chargerId, connectionId, frame, ct) : Task.FromResult(true);
         }
+
+        public Task CloseAsync(string chargerId, string reason, CancellationToken ct = default)
+            => Task.CompletedTask;
     }
 
     private readonly Mock<IReceiver> _receiverMock = new();
     private readonly Mock<IInstanceIdentifier> _instanceMock = new();
     private readonly FakeChargerConnections _connections = new();
+    private readonly CredentialRequestTracker _credentialRequests = new();
 
     public RedisDeliveryReaderShould()
     {
@@ -52,6 +58,7 @@ public class RedisDeliveryReaderShould
         new(_receiverMock.Object,
             _instanceMock.Object,
             _connections,
+            _credentialRequests,
             NullLogger<RedisDeliveryReader>.Instance);
 
     private void ReceiverReturns(byte[]? raw)
@@ -89,6 +96,34 @@ public class RedisDeliveryReaderShould
         Assert.Equal(CLIENT_ID, send.ChargerId);
         Assert.Equal(CONNECTION_ID, send.ConnectionId);
         Assert.Equal("[3,\"req-1\",{}]", Encoding.UTF8.GetString(send.Frame));
+    }
+
+    [Fact]
+    public async Task RouteCredentialRepliesToPendingRequestsInsteadOfConnections()
+    {
+        var record = ChargerCredentialHasher.Create(
+            Encoding.UTF8.GetBytes("0123456789abcdef"),
+            version: 2);
+        var (pending, created) = _credentialRequests.Acquire(CLIENT_ID)!.Value;
+        Assert.True(created);
+        ReceiverReturns(new QueuedMessageResponse
+        {
+            ClientIdentifier = CLIENT_ID,
+            CredentialReply = new ChargerCredentialReply
+            {
+                RequestId = pending.RequestId,
+                Status = CredentialLookupStatus.Found,
+                Record = record.ToProto(),
+            },
+        }.ToByteArray());
+
+        var found = await CreateReader().ReadOnceAsync(CancellationToken.None);
+
+        Assert.True(found);
+        Assert.Empty(_connections.Sends);
+        var result = await pending.Completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(ChargerCredentialLookupStatus.Found, result.Status);
+        Assert.Equal(2, result.Record!.Version);
     }
 
     [Fact]

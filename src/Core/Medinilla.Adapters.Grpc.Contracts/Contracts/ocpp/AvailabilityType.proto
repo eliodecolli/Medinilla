@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+option csharp_namespace = "Medinilla.Adapters.Grpc.Contracts";
+
+package medinilla.core.grpc;
+
+enum AvailabilityType {
+    AVAILABILITY_TYPE_UNSPECIFIED = 0;
+    INOPERATIVE = 1;
+    OPERATIVE = 2;
+}

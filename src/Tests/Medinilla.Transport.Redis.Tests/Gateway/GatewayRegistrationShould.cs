@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Transport.Redis.Core;
@@ -31,20 +32,26 @@ public class GatewayRegistrationShould
         Assert.IsType<RedisChargerIngress>(resolved.GetRequiredService<IChargerIngress>());
         Assert.IsType<InstanceIdentifier>(resolved.GetRequiredService<IInstanceIdentifier>());
         Assert.NotNull(resolved.GetRequiredService<RedisDeliveryReader>());
+        Assert.IsType<RedisChargerCredentialSource>(resolved.GetRequiredService<IChargerCredentialSource>());
+        Assert.NotNull(resolved.GetRequiredService<CredentialRequestTracker>());
         Assert.Contains(provider.GetServices<IHostedService>(), s => s is GatewayRouteKeeper);
+        Assert.Contains(provider.GetServices<IHostedService>(), s => s is RedisCredentialDisconnectSubscriber);
     }
 
     [Fact]
-    public void AddRedisDeliveryWorkerRegistersTheKeeperAndTheDeliveryWorker()
+    public void AddRedisDeliveryWorkerRegistersTheKeeperTheSubscriberAndTheDeliveryWorker()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddRedisTransport().ForGateway();
         services.AddRedisDeliveryWorker();
 
-        Assert.Equal(2, services.Count(d => d.ServiceType == typeof(IHostedService)));
+        Assert.Equal(3, services.Count(d => d.ServiceType == typeof(IHostedService)));
         Assert.Contains(services, d =>
             d.ServiceType == typeof(IHostedService) &&
             d.ImplementationType == typeof(RedisDeliveryWorker));
+        Assert.Contains(services, d => d.ServiceType == typeof(RedisCredentialDisconnectSubscriber));
+        var credentialSource = Assert.Single(services, d => d.ServiceType == typeof(IChargerCredentialSource));
+        Assert.Equal(typeof(RedisChargerCredentialSource), credentialSource.ImplementationType);
     }
 }

@@ -6,7 +6,7 @@ option csharp_namespace = "Medinilla.Core.Abstractions.Events";
 
 message BootupEvent {
   string charger_id = 1;
-  string boot_reason = 2;
+  optional string boot_reason = 2;
   string vendor_name = 3;
   string model = 4;
   optional string serial_number = 5;

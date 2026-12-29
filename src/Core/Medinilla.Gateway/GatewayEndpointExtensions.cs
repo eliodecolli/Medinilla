@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Net.WebSockets;
 
 namespace Medinilla.Gateway;
 
@@ -32,14 +33,15 @@ public static class GatewayEndpointExtensions
                 return;
             }
 
-            if (!await authenticator.AuthenticateAsync(clientIdentifier, httpContext, httpContext.RequestAborted))
+            var authentication = await authenticator.AuthenticateAsync(clientIdentifier, httpContext, httpContext.RequestAborted);
+            if (!authentication.IsAllowed)
             {
-                await WriteHttpResponse(httpContext, "Unauthorized.", StatusCodes.Status401Unauthorized);
+                await WriteAuthenticationFailure(httpContext, authentication.Status);
                 return;
             }
 
             var requested = httpContext.WebSockets.WebSocketRequestedProtocols;
-            var protocol = options.Protocols.FirstOrDefault(p => requested.Contains(p)) ?? options.Protocols[0];
+            var protocol = options.Protocols.FirstOrDefault(p => requested.Contains(p));
 
             using var webSocket = await httpContext.WebSockets.AcceptWebSocketAsync(
                 new WebSocketAcceptContext
@@ -48,12 +50,21 @@ public static class GatewayEndpointExtensions
                     SubProtocol = protocol,
                 });
 
+            if (protocol is null)
+            {
+                await webSocket.CloseOutputAsync(
+                    WebSocketCloseStatus.ProtocolError,
+                    "No common subprotocol.",
+                    CancellationToken.None);
+                return;
+            }
+
             logger.LogInformation("Accepting connection from client {ClientId}", clientIdentifier);
 
             var socket = httpContext.RequestServices.GetRequiredService<ChargerSocket>();
             try
             {
-                await socket.Consume(webSocket, clientIdentifier, protocol);
+                await socket.Consume(webSocket, clientIdentifier, protocol, authentication.CredentialVersion);
             }
             finally
             {
@@ -62,6 +73,25 @@ public static class GatewayEndpointExtensions
 
             logger.LogInformation("Dropped connection from {ClientId}", clientIdentifier);
         });
+    }
+
+    private static async Task WriteAuthenticationFailure(HttpContext context, ChargerAuthenticationStatus status)
+    {
+        var (body, code) = status switch
+        {
+            ChargerAuthenticationStatus.Unknown => ("Unknown charger.", StatusCodes.Status404NotFound),
+            ChargerAuthenticationStatus.InsecureTransport => ("HTTPS is required.", StatusCodes.Status403Forbidden),
+            ChargerAuthenticationStatus.TooManyAttempts => ("Too many authentication attempts.", StatusCodes.Status429TooManyRequests),
+            ChargerAuthenticationStatus.Unavailable => ("Authentication is unavailable.", StatusCodes.Status503ServiceUnavailable),
+            _ => ("Unauthorized.", StatusCodes.Status401Unauthorized),
+        };
+
+        if (code == StatusCodes.Status401Unauthorized)
+        {
+            context.Response.Headers.WWWAuthenticate = "Basic realm=\"ocpp\"";
+        }
+
+        await WriteHttpResponse(context, body, code);
     }
 
     private static async Task WriteHttpResponse(HttpContext context, string response, int code)

@@ -28,6 +28,20 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      postgres:
+        image: mirror.gcr.io/library/postgres:16-alpine
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_USER: medinilla
+          POSTGRES_PASSWORD: medinilla
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd "pg_isready -U medinilla -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
     - uses: actions/checkout@v4
 
@@ -46,3 +60,4 @@ jobs:
       run: dotnet test --no-build --verbosity normal
       env:
         MEDINILLA_REDIS_TEST_URI: localhost:6379
+        MEDINILLA_POSTGRES_TEST_URI: "Host=localhost;Port=5432;Database=postgres;Username=medinilla;Password=medinilla"

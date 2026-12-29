@@ -1,3 +1,4 @@
+using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Comms;
@@ -22,7 +23,7 @@ public class ChargerTransportShould
     [Fact]
     public async Task SendAnOcppFrameToTheTargetChannel()
     {
-        var target = new ChargerRoute(ROUTING_KEY, ConnectionId.ToString());
+        var target = new ChargerRoute(ROUTING_KEY, ConnectionId.ToString(), OcppProtocols.Ocpp201);
 
         byte[]? sent = null;
         _publisherMock
@@ -46,7 +47,7 @@ public class ChargerTransportShould
     public async Task SendToTheConnectionRoutingKeyNotTheCharger()
     {
         const string otherKey = "medinilla.ws.other.response";
-        var target = new ChargerRoute(otherKey, ConnectionId.ToString());
+        var target = new ChargerRoute(otherKey, ConnectionId.ToString(), OcppProtocols.Ocpp201);
 
         await CreateTransport().SendAsync(CLIENT_ID, target, Payload);
 

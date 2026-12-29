@@ -1,13 +1,10 @@
-﻿namespace Medinilla.Core.Ocpp201.DataTypes.Contracts;
+namespace Medinilla.Core.Ocpp201.DataTypes.Contracts;
 
 public sealed class HeartbeatResponse
 {
-    public HeartbeatResponse()
+    public HeartbeatResponse(DateTime currentTime)
     {
-        var dtPattern = "yyyy-MM-ddThh:mm:ss";
-        var currentDateTime = DateTime.Now.ToString(dtPattern);
-
-        CurrentTime = DateTime.ParseExact(currentDateTime, dtPattern, System.Globalization.CultureInfo.InvariantCulture);
+        CurrentTime = currentTime;
     }
 
     public DateTime CurrentTime { get; private set; }

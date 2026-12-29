@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <None Remove="appsettings.json" />
+    <None Remove="appsettings.Development.json" />
     <None Remove="config.json" />
     <None Remove="settings.json" />
   </ItemGroup>
@@ -37,12 +38,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Core\Medinilla.Core.Ocpp201\Medinilla.Core.Ocpp201.csproj" />
+    <ProjectReference Include="..\..\Core\Medinilla.Core.Ocpp16\Medinilla.Core.Ocpp16.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Transport.Redis\Medinilla.Transport.Redis.csproj" />
     <ProjectReference Include="..\..\Core\Medinilla.Adapters.Grpc\Medinilla.Adapters.Grpc.csproj" />
   </ItemGroup>
 
   <ItemGroup>
 	  <Content Include="appsettings.json">
+		  <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+	  </Content>
+	  <Content Include="appsettings.Development.json">
 		  <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 	  </Content>
   </ItemGroup>

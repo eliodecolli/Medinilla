@@ -1,5 +1,7 @@
-﻿using System.Text.Json;
+﻿using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using Medinilla.Core.Abstractions.Exceptions;
 
 namespace Medinilla.Core.Abstractions.WAMP;
 
@@ -19,17 +21,26 @@ public sealed class OcppCallRequest : BaseOcppMessage
 
     public T As<T>() where T : class
     {
-        var result = JsonSerializer.Deserialize<T>(Payload, new JsonSerializerOptions()
-        { 
-            PropertyNameCaseInsensitive = true,
-            Converters = { new DottedEnumJsonConverter() }
-        });
+        T? result;
+        try
+        {
+            result = JsonSerializer.Deserialize<T>(Payload, new JsonSerializerOptions()
+            {
+                PropertyNameCaseInsensitive = true,
+                Converters = { new DottedEnumJsonConverter() }
+            });
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOcppPayloadException(typeof(T), ex);
+        }
+
         if (result is not null)
         {
             return result;
         }
 
-        throw new Exception($"Couldn't deserialize Payload to type {typeof(T).Name}");
+        throw new InvalidOcppPayloadException(typeof(T));
     }
 
     public OcppCallResult CreateResult<T>(T payload)
@@ -40,10 +51,13 @@ public sealed class OcppCallRequest : BaseOcppMessage
 
     public string Serialize()
     {
-        var payload = string.Compare(Payload, "null") == 0 ? "{}" : Payload;
+        var payload = NormalizeJson(Payload);
 
-        var responseString = $"[{(int)MessageType},\"{MessageId}\",\"{Action}\",{payload}]";
-        return responseString;
+        return Encoding.UTF8.GetString(WriteFrame(writer =>
+        {
+            writer.WriteStringValue(Action);
+            writer.WriteRawValue(payload);
+        }));
     }
 
     public OcppCallError CreateErrorResult<T>(string errorCode, string errorDescription = "", T? details = null)

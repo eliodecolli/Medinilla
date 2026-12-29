@@ -125,11 +125,11 @@ public sealed class WebhookDispatcher(
             // A transport error or timeout is a failed attempt, not a reason to stop
             // delivering the same event to other subscriptions.
             logger.LogWarning(
-                ex,
-                "Webhook delivery failed for event {EventType} {EventId} to subscription {SubscriptionId} (attempt 1).",
+                "Webhook delivery failed for event {EventType} {EventId} to subscription {SubscriptionId} (attempt 1): {Reason}",
                 httpEvent.EventType,
                 httpEvent.EventId,
-                subscription.Id);
+                subscription.Id,
+                ex.Message);
             return false;
         }
     }

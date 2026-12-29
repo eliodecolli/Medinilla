@@ -11,6 +11,7 @@ public sealed class RedisDeliveryReader(
     IReceiver receiver,
     IInstanceIdentifier instance,
     IChargerConnections connections,
+    CredentialRequestTracker credentialRequests,
     ILogger<RedisDeliveryReader> logger)
 {
     public async Task<bool> ReadOnceAsync(CancellationToken ct)
@@ -29,6 +30,18 @@ public sealed class RedisDeliveryReader(
         catch (InvalidProtocolBufferException)
         {
             logger.LogWarning("Malformed QueuedMessageResponse dropped");
+            return true;
+        }
+
+        if (response.CredentialReply is not null)
+        {
+            credentialRequests.Complete(response.CredentialReply);
+            return true;
+        }
+
+        if (response.Payload is null)
+        {
+            logger.LogWarning("QueuedMessageResponse without payload dropped");
             return true;
         }
 

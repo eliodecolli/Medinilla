@@ -32,7 +32,7 @@ public class RedisChargerRouteTableShould
         var db = mux.GetDatabase();
         var table = new RedisChargerRouteTable(mux);
         var charger = NewChargerId();
-        var route = new ChargerRoute("reply", "conn-1");
+        var route = new ChargerRoute("reply", "conn-1", "ocpp2.0.1");
 
         try
         {
@@ -48,6 +48,42 @@ public class RedisChargerRouteTableShould
     }
 
     [Fact]
+    public async Task GetManyReturnsOnlyTheRegisteredRoutes()
+    {
+        using var mux = Connect();
+        if (mux is null) return;
+
+        var db = mux.GetDatabase();
+        var table = new RedisChargerRouteTable(mux);
+        var first = NewChargerId();
+        var second = NewChargerId();
+        var missing = NewChargerId();
+        var firstRoute = new ChargerRoute("reply", "conn-1", "ocpp2.0.1");
+        var secondRoute = new ChargerRoute("reply", "conn-2", "ocpp1.6");
+
+        try
+        {
+            await table.RegisterAsync(first, firstRoute);
+            await table.RegisterAsync(second, secondRoute);
+
+            var routes = await table.GetManyAsync([first, second, missing]);
+
+            Assert.Equal(2, routes.Count);
+            Assert.Equal(firstRoute, routes[first]);
+            Assert.Equal(secondRoute, routes[second]);
+        }
+        finally
+        {
+            await db.KeyDeleteAsync(new RedisKey[]
+            {
+                RedisOcppKeys.Route(first),
+                RedisOcppKeys.Route(second),
+                RedisOcppKeys.Route(missing),
+            });
+        }
+    }
+
+    [Fact]
     public async Task UnregisterWithStaleRouteLeavesTheNewerRouteAndMatchingRouteDeletesIt()
     {
         using var mux = Connect();
@@ -56,8 +92,8 @@ public class RedisChargerRouteTableShould
         var db = mux.GetDatabase();
         var table = new RedisChargerRouteTable(mux);
         var charger = NewChargerId();
-        var older = new ChargerRoute("reply", "old-conn");
-        var newer = new ChargerRoute("reply", "new-conn");
+        var older = new ChargerRoute("reply", "old-conn", "ocpp2.0.1");
+        var newer = new ChargerRoute("reply", "new-conn", "ocpp2.0.1");
 
         try
         {
@@ -85,8 +121,8 @@ public class RedisChargerRouteTableShould
         var db = mux.GetDatabase();
         var table = new RedisChargerRouteTable(mux);
         var charger = NewChargerId();
-        var older = new ChargerRoute("reply", "old-conn");
-        var newer = new ChargerRoute("reply", "new-conn");
+        var older = new ChargerRoute("reply", "old-conn", "ocpp2.0.1");
+        var newer = new ChargerRoute("reply", "new-conn", "ocpp2.0.1");
 
         try
         {
@@ -111,7 +147,7 @@ public class RedisChargerRouteTableShould
         var db = mux.GetDatabase();
         var table = new RedisChargerRouteTable(mux);
         var charger = NewChargerId();
-        var route = new ChargerRoute("reply", "conn-1");
+        var route = new ChargerRoute("reply", "conn-1", "ocpp2.0.1");
 
         try
         {
@@ -130,6 +166,57 @@ public class RedisChargerRouteTableShould
     }
 
     [Fact]
+    public async Task ProtocolIsPartOfRouteIdentity()
+    {
+        using var mux = Connect();
+        if (mux is null) return;
+
+        var db = mux.GetDatabase();
+        var table = new RedisChargerRouteTable(mux);
+        var charger = NewChargerId();
+        var route = new ChargerRoute("reply", "conn-1", "ocpp2.0.1");
+        var otherProtocol = new ChargerRoute("reply", "conn-1", "ocpp1.6");
+
+        try
+        {
+            await table.RegisterAsync(charger, route);
+
+            await table.RefreshAsync(charger, otherProtocol);
+            Assert.Equal(route, await table.GetAsync(charger));
+
+            await table.UnregisterAsync(charger, otherProtocol);
+            Assert.Equal(route, await table.GetAsync(charger));
+        }
+        finally
+        {
+            await db.KeyDeleteAsync(RedisOcppKeys.Route(charger));
+        }
+    }
+
+    [Fact]
+    public async Task LegacyTwoFieldRouteValueCountsAsNoRoute()
+    {
+        using var mux = Connect();
+        if (mux is null) return;
+
+        var db = mux.GetDatabase();
+        var table = new RedisChargerRouteTable(mux);
+        var charger = NewChargerId();
+
+        try
+        {
+            await db.StringSetAsync(RedisOcppKeys.Route(charger), "reply|conn-1");
+
+            Assert.Null(await table.GetAsync(charger));
+            Assert.Empty(await table.GetManyAsync([charger]));
+        }
+        finally
+        {
+            await db.KeyDeleteAsync(RedisOcppKeys.Route(charger));
+        }
+    }
+
+    [Fact]
     public async Task RefreshWhenKeyIsMissingRecreatesTheRoute()
     {
         using var mux = Connect();
@@ -138,7 +225,7 @@ public class RedisChargerRouteTableShould
         var db = mux.GetDatabase();
         var table = new RedisChargerRouteTable(mux);
         var charger = NewChargerId();
-        var route = new ChargerRoute("reply", "conn-1");
+        var route = new ChargerRoute("reply", "conn-1", "ocpp2.0.1");
 
         try
         {

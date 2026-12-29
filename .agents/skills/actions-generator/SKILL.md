@@ -9,7 +9,7 @@ Everything needed to add a new **inbound** OCPP action (charger -> CSMS):
 
 1. The OCPP payload `Request` / `Response` DTOs in `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/` (plus any common types under `Contracts/Common/`).
 2. The action class in `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<NewAction>Action.cs` that implements `IOcppAction.Execute(...)` and returns a `RpcResult`.
-3. Registration in `AddOcppActions` and the action constant in `OcppActionNames`.
+3. Keyed registration in `AddOcppActions` under `OcppProtocols.Ocpp201` and the action constant in `OcppActionNames`.
 
 The skill does **not** implement the rich business logic of `Execute` — that's left as a stub for the developer. The minimum required is to call `call.As<TRequest>()` to deserialize the payload and to return a populated `RpcResult` (either `Result = call.CreateResult(new TResponse(...))` or `Error = call.CreateErrorResult<TResponse>(code, msg)`), with `ReturnToCS = true` so the router sends the response back to the charger.
 
@@ -25,7 +25,7 @@ Do not explore other already-implemented actions unless you are told the scaffol
 
 | Outbound (commands) | Inbound (actions, this skill) |
 | --- | --- |
-| `IOcppChargerCommand` (`src/Core/Medinilla.Core.Ocpp201/Commands/`) | `IOcppAction` (`src/Core/Medinilla.Core.Ocpp201/Actions/`) |
+| `IOcppChargerCommand` (`src/Core/Medinilla.Core/Routing/IOcppChargerCommand.cs`) | `IOcppAction` (`src/Core/Medinilla.Core/Routing/IOcppAction.cs`) |
 | gRPC service method in `MedinillaGrpc.cs` | **None** — the charger drives the call |
 | `MedinillaMapping.Map<NewAction>` gRPC -> OCPP | **None** — `call.As<TRequest>()` does it |
 | `HandleResponse` returns an `ExecutionOutcome`; the router closes the audit row | **None** — no `ICommandExecutionService` |
@@ -45,7 +45,7 @@ Use `<NewAction>` as the placeholder for the new OCPP action's PascalCase name (
 
 ## Interface
 
-`IOcppAction` (`src/Core/Medinilla.Core.Ocpp201/Actions/IOcppAction.cs:6`):
+`IOcppAction` (`src/Core/Medinilla.Core/Routing/IOcppAction.cs:5`, namespace `Medinilla.Core.Routing`):
 
 ```csharp
 public interface IOcppAction
@@ -54,6 +54,10 @@ public interface IOcppAction
     Task<RpcResult> Execute(OcppCallRequest call, string clientIdentifier);
 }
 ```
+
+The interface lives in the protocol-free kernel. Actions are registered as keyed services under the
+protocol name (`OcppProtocols.Ocpp201` for this module), so the router and action factory of each protocol
+only see that protocol's actions.
 
 - `ActionName` must match the OCPP-J action string (e.g. `"Heartbeat"`). The router uses it to look up the right action via `IOcppActionsFactory.GetAction(string)`.
 - `Execute` returns `RpcResult` (`src/Core/Medinilla.Core.Abstractions/WAMP/RpcResult.cs:3`): set `Result` for a successful OCPP reply, `Error` for an OCPP-level error (e.g. `NotSupported`, `InternalError`), and `ReturnToCS = true` so the reply is sent back to the charger (leave `false` only if you explicitly don't want to reply — almost always `true`).
@@ -68,8 +72,8 @@ Use the helpers on `OcppCallRequest` (`src/Core/Medinilla.Core.Abstractions/WAMP
 
 `Charger (OCPP-J CALL) -> WAMP/Router -> OcppMessageParser.ParseCall -> OcppCallRequest -> OcppCallRouter.HandleCall -> actionsFactory.GetAction(action) -> IOcppAction.Execute(call, clientIdentifier) -> RpcResult (Result | Error, ReturnToCS) -> WebSocket reply`
 
-- `OcppCallRouter.HandleCall` (`src/Core/Medinilla.Core.Ocpp201/v1/OcppCallRouter.cs:75`) looks the action up via `IOcppActionsFactory.GetAction(ocppCall.Action)`, validates routing (boot notifications are exempt, others require the station to be registered), and dispatches `Execute(call, clientIdentifier)`.
-- `OcppActionsFactory` (`src/Core/Medinilla.Core.Ocpp201/Actions/OcppActionsFactory.cs:5`) keys its registry by `ActionName` — each `ActionName` has exactly one action.
+- `OcppCallRouter.HandleCall` (`src/Core/Medinilla.Core/Routing/OcppCallRouter.cs`) looks the action up via `IOcppActionsFactory.GetAction(ocppCall.Action)`, validates routing (boot notifications are exempt, others require the station to be registered), and dispatches `Execute(call, clientIdentifier)`.
+- `OcppActionsFactory` (`src/Core/Medinilla.Core/Routing/OcppActionsFactory.cs`) is resolved with the protocol's keyed `IEnumerable<IOcppAction>` (`[FromKeyedServices]`) and keys its registry by `ActionName` — each `ActionName` has exactly one action per protocol.
 - `OcppCallRequest.As<T>()` uses camelCase-insensitive deserialization with `DottedEnumJsonConverter` (`OcppCallRequest.cs:22`), so the OCPP JSON wire format ("dotted" enums like `ChargingStateCharging` / `MeasurandEnergyActiveImportRegister`) round-trips straight into the typed DTOs.
 
 ---
@@ -122,6 +126,7 @@ Minimum viable skeleton for an action that needs `ILogger`:
 ```csharp
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
@@ -154,6 +159,7 @@ Minimum viable skeleton for a trivial ack-only action:
 
 ```csharp
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
@@ -182,7 +188,7 @@ internal class <NewAction>Action : IOcppAction
 `Execute` rules:
 
 - **Always return a populated `RpcResult`** with `ReturnToCS = true` for the success path; the OCPP layer expects a reply for every `CALL`.
-- **Set `Error`** instead of `Result` when the action can't process the call (charger sent something invalid, station not found, downstream service failed, etc.). Use `call.CreateErrorResult<TResponse>(OcppCallError.ErrorCodes.<Code>, message)` and leave `Result = null`. The standard codes used by existing actions are `GenericError`, `NotImplemented`, `NotSupported`, `InternalError`, `OccurrenceConstraintViolation` — see `src/Core/Medinilla.Core.Abstractions/WAMP/OcppCallError.cs`.
+- **Set `Error`** instead of `Result` when the action can't process the call (charger sent something invalid, station not found, downstream service failed, etc.). Use `call.CreateErrorResult<TResponse>(OcppCallError.ErrorCodes.<Code>, message)` and leave `Result = null`. The standard codes used by existing actions are `GenericError`, `NotImplemented`, `NotSupported`, `InternalError`, `PropertyConstraintViolation` — see `src/Core/Medinilla.Core.Abstractions/WAMP/OcppCallError.cs`. For a code whose spelling differs per protocol (such as the occurrence constraint violation), inject `[FromKeyedServices] OcppProtocolProfile profile` from `Medinilla.Core.Routing` and use `profile.Errors`, as `NotifyReportAction` does.
 - **Log meaningful context** (client id, parsed fields) before mutating state. Existing actions log at `Information` for happy-path receipt and `Error` / `Warning` for failures.
 - **Throw only for unexpected exceptions.** The router's `HandleCall` catches `Exception` and returns `OcppCallError.InternalError(ocppCall.MessageId)`. So if you want a specific error code / description back to the charger, return it explicitly rather than throwing.
 - Do **not** inject `ICommandExecutionService` — actions don't audit. That's a commands-only concern.
@@ -206,9 +212,9 @@ Add to `AddOcppActions`:
 ```csharp
 private static void AddOcppActions(IServiceCollection services)
 {
-    services.AddScoped<IOcppAction, <NewAction>Action>();
+    services.AddKeyedScoped<IOcppAction, <NewAction>Action>(OcppProtocols.Ocpp201);
     // ...existing registrations...
 }
 ```
 
-`OcppActionsFactory` enumerates `IEnumerable<IOcppAction>` (`src/Core/Medinilla.Core.Ocpp201/Actions/OcppActionsFactory.cs:11`), so adding the registration here is sufficient for the router to find the action by name — no factory changes needed.
+`OcppActionsFactory` receives the protocol's keyed `IEnumerable<IOcppAction>` (`[FromKeyedServices]`) in `src/Core/Medinilla.Core/Routing/OcppActionsFactory.cs`, so adding the keyed registration here is sufficient for the router to find the action by name — no factory changes needed. Do not add an unkeyed `IOcppAction` registration.

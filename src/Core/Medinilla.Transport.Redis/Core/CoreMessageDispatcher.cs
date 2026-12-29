@@ -1,4 +1,5 @@
 using Medinilla.Core.Abstractions;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.DependencyInjection;
@@ -39,6 +40,26 @@ public sealed class CoreMessageDispatcher(
     {
         logger.LogInformation("[work-queue]: {len} bytes", envelope.Length);
         var request = QueuedMessageRequest.Parser.ParseFrom(envelope);
+
+        if (request.CredentialRequest is not null)
+        {
+            var handler = scopedProvider.GetRequiredService<RedisCredentialRequestHandler>();
+            await handler.HandleAsync(request);
+            return;
+        }
+
+        if (request.KeyLoginReport is not null)
+        {
+            var rotations = scopedProvider.GetService<IChargerCredentialRotationService>();
+            if (rotations is not null)
+            {
+                await rotations.PromotePendingKeyAsync(
+                    request.ClientIdentifier,
+                    request.KeyLoginReport.KeyVersion);
+            }
+            return;
+        }
+
         var comms = request.Payload;
 
         if (comms is null)
@@ -47,8 +68,24 @@ public sealed class CoreMessageDispatcher(
             return;
         }
 
-        var protocol = string.IsNullOrEmpty(comms.Protocol) ? OcppProtocols.Ocpp201 : comms.Protocol;
-        var router = scopedProvider.GetRequiredKeyedService<IOcppCallRouter>(protocol);
+        var protocol = comms.Protocol;
+        if (string.IsNullOrEmpty(protocol))
+        {
+            logger.LogError(
+                "Dropping envelope with empty protocol from {client}",
+                request.ClientIdentifier);
+            return;
+        }
+
+        var router = scopedProvider.GetKeyedService<IOcppCallRouter>(protocol);
+        if (router is null)
+        {
+            logger.LogError(
+                "Dropping envelope for {client}: no router registered for protocol '{protocol}'",
+                request.ClientIdentifier,
+                protocol);
+            return;
+        }
 
         switch (comms.MessageType)
         {

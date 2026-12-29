@@ -1,12 +1,15 @@
 using Medinilla.Core.Abstractions.Events;
+using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.RealTime;
 using Medinilla.RealTime.Redis;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Core;
+using Medinilla.Transport.Redis.Credentials;
 using Medinilla.Transport.Redis.Events;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Moq;
 
 namespace Medinilla.Transport.Redis.Tests.Core;
 
@@ -20,6 +23,7 @@ public class ServiceRegistrationShould
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton(Mock.Of<IChargerCredentialSource>());
         services.AddRedisTransport(o => o.Uri = redisUri)
             .ForCore()
             .ForEventPublisher()
@@ -38,6 +42,9 @@ public class ServiceRegistrationShould
         Assert.IsType<RedisChargerEventPublisher>(resolved.GetRequiredService<IChargerEventPublisher>());
         Assert.IsType<RedisChargerEventFeed>(resolved.GetRequiredService<IChargerEventFeed>());
         Assert.IsType<CoreMessageDispatcher>(resolved.GetRequiredService<CoreMessageDispatcher>());
+        Assert.NotNull(resolved.GetRequiredService<IChargerCredentialCacheWriter>());
+        Assert.IsType<RedisChargerCredentialNotifier>(resolved.GetRequiredService<IChargerCredentialNotifier>());
+        Assert.NotNull(resolved.GetRequiredService<RedisCredentialRequestHandler>());
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IHostedService));
     }
 

@@ -10,11 +10,14 @@
     <Protobuf Include="Contracts\ocpp\ChargingStation.proto" />
     <Protobuf Include="Contracts\ocpp\CommandExecution.proto" />
     <Protobuf Include="Contracts\ocpp\IdToken.proto" />
+    <Protobuf Include="Contracts\ocpp\AvailabilityType.proto" />
     <Protobuf Include="Contracts\ocpp\ResetType.proto" />
+    <Protobuf Include="Contracts\ocpp\StoredConfigurationKey.proto" />
     <Protobuf Include="Contracts\ocpp\UserSetVariablesRequest.proto" />
     <Protobuf Include="Contracts\ocpp\UserGetVariablesRequest.proto" />
     <Protobuf Include="Contracts\query\Charger.proto" />
     <Protobuf Include="Contracts\query\Connector.proto" />
+    <Protobuf Include="Contracts\provisioning\PasswordFormat.proto" />
     <Protobuf Include="Service\ocpp\Error.proto" />
     <Protobuf Include="Service\ocpp\SetVariablesAPI.proto" />
     <Protobuf Include="Service\ocpp\GetVariablesAPI.proto" />
@@ -23,10 +26,23 @@
     <Protobuf Include="Service\ocpp\RequestStartTransactionAPI.proto" />
     <Protobuf Include="Service\ocpp\RequestStopTransactionAPI.proto" />
     <Protobuf Include="Service\ocpp\FetchExecutedCommandsAPI.proto" />
+    <Protobuf Include="Service\ocpp\GetConfigurationAPI.proto" />
+    <Protobuf Include="Service\ocpp\ChangeConfigurationAPI.proto" />
+    <Protobuf Include="Service\ocpp\UnlockConnectorAPI.proto" />
+    <Protobuf Include="Service\ocpp\ChangeAvailabilityAPI.proto" />
+    <Protobuf Include="Service\ocpp\ClearCacheAPI.proto" />
+    <Protobuf Include="Service\ocpp\ListStoredConfigurationAPI.proto" />
+    <Protobuf Include="Service\ocpp\RotateAuthorizationKeyAPI.proto" />
     <Protobuf Include="Service\ocpp\OcppService.proto" />
+    <Protobuf Include="Service\ocpp\Ocpp16Service.proto" />
     <Protobuf Include="Service\query\GetChargerAPI.proto" />
     <Protobuf Include="Service\query\ListChargersAPI.proto" />
     <Protobuf Include="Service\query\QueryService.proto" />
+    <Protobuf Include="Service\provisioning\CreateAccountAPI.proto" />
+    <Protobuf Include="Service\provisioning\CreateChargerAPI.proto" />
+    <Protobuf Include="Service\provisioning\SetChargerPasswordAPI.proto" />
+    <Protobuf Include="Service\provisioning\RevokeChargerCredentialAPI.proto" />
+    <Protobuf Include="Service\provisioning\ProvisioningService.proto" />
   </ItemGroup>
 
   <ItemGroup>

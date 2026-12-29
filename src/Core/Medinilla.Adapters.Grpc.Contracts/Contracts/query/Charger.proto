@@ -11,7 +11,7 @@ message Charger {
     string client_identifier = 1;
     string vendor = 2;
     string model = 3;
-    bool booted = 4;
+    string registration_status = 4;
     string latest_boot_notification_reason = 5;
     google.protobuf.Timestamp created_at = 6;
     google.protobuf.Timestamp modified_at = 7;
@@ -19,4 +19,12 @@ message Charger {
     string alias = 9;
     string location = 10;
     repeated Connector connectors = 11;
+    bool connected = 12;
+    optional string status = 13;
+    optional string error_code = 14;
+    optional string vendor_error_code = 15;
+    optional string vendor_id = 16;
+    optional string info = 17;
+    google.protobuf.Timestamp status_updated_at = 18;
+    string protocol = 19;
 }

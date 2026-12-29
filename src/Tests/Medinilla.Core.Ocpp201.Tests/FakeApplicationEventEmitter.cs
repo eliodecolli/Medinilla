@@ -1,4 +1,4 @@
-using Medinilla.Core.Ocpp201.Events;
+using Medinilla.Core.Events;
 using Google.Protobuf;
 
 namespace Medinilla.Core.Ocpp201.Tests;

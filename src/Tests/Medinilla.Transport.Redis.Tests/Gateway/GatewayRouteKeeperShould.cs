@@ -10,8 +10,8 @@ public class GatewayRouteKeeperShould
 {
     private const string CHARGER = "CHARGER-A";
     private const string OTHER_CHARGER = "CHARGER-B";
-    private static readonly ChargerRoute Route = new("reply", "conn-1");
-    private static readonly ChargerRoute OtherRoute = new("reply", "conn-2");
+    private static readonly ChargerRoute Route = new("reply", "conn-1", "ocpp2.0.1");
+    private static readonly ChargerRoute OtherRoute = new("reply", "conn-2", "ocpp2.0.1");
 
     private readonly Mock<IChargerRouteTable> _routeTableMock = new();
     private readonly Mock<ILogger<GatewayRouteKeeper>> _loggerMock = new();

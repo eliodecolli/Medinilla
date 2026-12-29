@@ -1,0 +1,14 @@
+{
+  "UseDefaultUser": true,
+  "DefaultUnit": {
+    "Name": "Wh",
+    "Price": 10.0
+  },
+  "DefaultUser": {
+    "DisplayName": "Dummy User",
+    "ActiveCredit": 100000,
+    "Token": "DEADBEEF"
+  },
+  "DefaultAuthDetails": "{}",
+  "DefaultAllowedMeasurands": "EnergyActiveImportRegister,EnergyActiveExportRegister"
+}

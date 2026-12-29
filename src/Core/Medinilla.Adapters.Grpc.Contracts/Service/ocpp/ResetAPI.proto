@@ -15,4 +15,5 @@ message ResetRequest {
 
 message ResetResponse {
     Error error = 1;
+    string correlation_id = 2;
 }

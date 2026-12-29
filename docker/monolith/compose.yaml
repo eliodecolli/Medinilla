@@ -36,6 +36,10 @@ services:
       context: ../../src
       dockerfile: ../docker/dockerfiles/monolith.Dockerfile
     environment:
+      # Local stacks have no TLS. Development mode allows plain ws://, but passwords stay required.
+      ASPNETCORE_ENVIRONMENT: Development
+      Gateway__AllowInsecureTransport: "true"
+      Gateway__AllowAnonymous: "false"
       ConnectionStrings__MedinillaCore: "Server=postgres;Port=5432;Database=${POSTGRES_DB:-medinilla};User Id=${POSTGRES_USER:-medinilla};Password=${POSTGRES_PASSWORD:-medinilla};"
       Webhooks__Subscriptions__0__Url: ${WEBHOOK_URL:-http://host.docker.internal:9977/api/v1/webhooks/medinilla}
       Webhooks__Secrets__LocalConnectorSigning: ${WEBHOOK_SECRET:-dev-secret}

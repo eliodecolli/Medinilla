@@ -1,9 +1,8 @@
 using Grpc.Core;
-using Medinilla.Core.Ocpp201.Contracts;
 using Medinilla.Adapters.Grpc.Contracts.Query;
-using Medinilla.Core.Ocpp201.Interfaces.Services;
+using Medinilla.Core.Exceptions;
+using Medinilla.Core.Services;
 using Medinilla.Adapters.Grpc.Mapping;
-using Medinilla.Core.Ocpp201.v1.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 

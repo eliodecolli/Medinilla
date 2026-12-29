@@ -1,0 +1,24 @@
+using Medinilla.Core.DataAccess.Exceptions;
+using Medinilla.Core.DataAccess.Relational;
+using Medinilla.Core.DataAccess.Relational.Enums;
+using Microsoft.Extensions.Logging;
+
+namespace Medinilla.Core.Services;
+
+public class RouterServices(ILogger<RouterServices> logger,
+    MedinillaOcppDbContext context) : IRouterServices
+{
+    public async Task<bool> ValidateChargingStationAvailability(string clientIdentifier)
+    {
+        try
+        {
+            var chargingStation = await context.GetChargingStation(clientIdentifier).ConfigureAwait(false);
+            return chargingStation.RegistrationStatus == RegistrationStatus.Accepted;
+        }
+        catch (AggregateRootNotFoundException)
+        {
+            logger.LogError("Received message from {ClientIdentifier} but they're not yet bootstrapped!", clientIdentifier);
+            return false;
+        }
+    }
+}

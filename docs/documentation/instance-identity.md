@@ -8,6 +8,8 @@ sidebar_position: 6
 
 Project: `Medinilla.Transport.Redis` (`Gateway/`)
 
+One identity per gateway host process. Every WebSocket connection hosted by that process, for OCPP 2.0.1 and OCPP 1.6J, shares the same delivery channel. Delivery is described in [Redis Delivery](./redis-delivery.md).
+
 ## Interface
 
 `Gateway/IInstanceIdentifier.cs`
@@ -29,22 +31,25 @@ public interface IInstanceIdentifier
 | `InstanceId` | First 8 chars of `Guid.NewGuid().ToString("N")` |
 | `RoutingKey` | `medinilla.ws.{InstanceId}.response` |
 
-Registered as a singleton by `GatewayRole.Register`, so the ID is generated once per host start.
+Registered as a singleton by `GatewayRole.Register` through `ForGateway()`, so the ID is generated once per host. The delivery worker is registered separately by `AddRedisDeliveryWorker()`.
 
 ```csharp
 services.AddRedisTransport(o => ...).ForGateway();
+services.AddRedisDeliveryWorker();
 ```
 
 ## Consumers
 
 | Consumer | Use |
 | --- | --- |
-| `RedisChargerIngress` | Written to `ChargerRoute.RoutingKey` for the charger route and to `QueuedMessageRequest.RoutingKey` on envelopes |
-| `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync` |
+| `RedisChargerIngress` | `RoutingKey` in the `ChargerRoute` written to the route table, and `QueuedMessageRequest.RoutingKey` on `OcppFrame` and `ClientDisconnect` envelopes |
+| `RedisChargerCredentialSource` | `QueuedMessageRequest.RoutingKey` on credential request envelopes; see [Charger Authentication](./charger-authentication.md) |
+| `RedisChargerCredentialLoginReporter` | `QueuedMessageRequest.RoutingKey` on key login report envelopes; see [Charger Authentication](./charger-authentication.md) |
+| `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync`; reads frame deliveries and credential replies |
 | `RedisDeliveryWorker` | Logs `instance.RoutingKey` at startup and on read errors |
 
 ## Properties
 
 - Not configurable. Config would collide across replicas.
-- Not persisted. A restarted process gets a new ID and a new delivery channel; charger route entries written by the old process expire after `OcppSequencing.RouteTtl` (90 seconds) because `GatewayRouteKeeper` no longer refreshes them.
-- Never sent to the CSMS directly. The CSMS learns the channel from the charger route (`ChargerRoute.RoutingKey`) and from the `QueuedMessageRequest.RoutingKey` envelope field.
+- Not persisted. A restarted process gets a new ID and a new delivery channel. `GatewayRouteKeeper` refreshes tracked routes every `OcppSequencing.RouteRefreshInterval` (30 seconds); after the process stops, charger route entries written by it expire within `OcppSequencing.RouteTtl` (90 seconds) of their last refresh.
+- Not sent to chargers; it appears only in Redis transport metadata and logs. The CSMS receives it in the `QueuedMessageRequest.RoutingKey` envelope field on inbound frames, credential requests and key login reports. Outbound messages and replies to inbound CALLs use `ChargerRoute.RoutingKey` from the route table; a reply to an inbound CALL falls back to the envelope's `RoutingKey` only when the route table has no entry. Credential replies are published to the request's `RoutingKey`.

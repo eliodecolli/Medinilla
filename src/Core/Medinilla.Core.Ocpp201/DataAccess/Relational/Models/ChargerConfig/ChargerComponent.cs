@@ -1,3 +1,5 @@
+using Medinilla.Core.DataAccess.Relational.Models;
+
 namespace Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig;
 
 public class ChargerComponent

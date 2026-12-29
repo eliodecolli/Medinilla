@@ -7,6 +7,8 @@ public sealed class RedisTransportOptions
     public string Uri { get; set; } = "localhost:6379";
     // Legacy key name in host config is RequestQueue; hosts map it here.
     public string WorkQueue { get; set; } = "medinilla.core.request";
+    public TimeSpan CredentialTtl { get; set; } = TimeSpan.FromMinutes(10);
+    public TimeSpan CredentialRequestTimeout { get; set; } = TimeSpan.FromSeconds(3);
     public RedisEventOptions Events { get; set; } = new();
 }
 

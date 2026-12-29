@@ -17,7 +17,7 @@ builder.Configuration.Sources.Insert(0, new ChainedConfigurationSource { Configu
 
 builder.Host.UseSerilog((ctx, lc) => lc.ReadFrom.Configuration(ctx.Configuration));
 
-HostComposition.Configure(builder.Services, builder.Configuration);
+HostComposition.Configure(builder.Services, builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
