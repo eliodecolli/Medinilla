@@ -58,7 +58,14 @@ public class TransactionService(
     {
         var multiplier = sample.UnitOfMeasure?.Multiplier ?? 0;
         var unitFactor = sample.UnitOfMeasure?.Unit == "kWh" ? 1000m : 1m;
-        return sample.Value * (decimal)Math.Pow(10, multiplier) * unitFactor;
+        var value = sample.Value;
+        // The charger controls the multiplier. 57 steps take any decimal to zero or overflow.
+        var steps = Math.Min(Math.Abs((long)multiplier), 57);
+        for (var i = 0; i < steps; i++)
+        {
+            value = multiplier > 0 ? value * 10m : value / 10m;
+        }
+        return value * unitFactor;
     }
     
     private HashSet<Measurand>? ParseAllowedMeasurands(AccountSettings? settings)
@@ -168,40 +175,32 @@ public class TransactionService(
         
         var @event = MapEvent(request);
         
-        // if we have a token id present then compute it - if not then try to associate one with the updated event
-        // if we DO have a token and it can't be authorized then fuck it
-        IdToken? token;
-        var isTokenPresent = false;
-        
-        if (request.IdToken is not null)
-        {
-            token = chargingStation.IdTokens.FindByToken(request.IdToken.Token);
-            isTokenPresent = true;
-        }
-        else
-        {
-            token = chargingStation.TransactionEvents
+        var isTokenPresent = request.IdToken is not null;
+        IdToken? token = isTokenPresent
+            ? chargingStation.IdTokens.FindByToken(request.IdToken!.Token)
+            : chargingStation.TransactionEvents
                 .FirstOrDefault(tx =>
                     tx.TransactionId == request.TransactionInfo.TransactionId &&
                     tx.IdToken is not null)?.IdToken;
-        }
 
-        var authContext = AuthUtils.GenerateAuthContext(chargingStation, request.Evse?.Id, token);
-        var authResult = await authFactory.RunAuthorization(authContext);
-        if (authResult != AuthorizeStatus.Accepted)
+        if (isTokenPresent)
         {
-            // yeesh - let them know
-            logger.LogError(
-                "{ci}: Transaction Event: Authorization failed for tx={tx} status={authResult}",
-                clientIdentifier,
-                request.TransactionInfo.TransactionId,
-                authResult);
-            
-            result.IdTokenInfo = new IdTokenInfo()
+            var authContext = AuthUtils.GenerateAuthContext(chargingStation, request.Evse?.Id, token);
+            var authResult = await authFactory.RunAuthorization(authContext);
+            @event.AuthorizationStatus = authResult;
+            result.IdTokenInfo = new IdTokenInfo
             {
                 Status = authResult,
             };
-            return new TransactionIngestionResult(result, WasNewlyIngested: false);
+
+            if (authResult != AuthorizeStatus.Accepted)
+            {
+                logger.LogError(
+                    "{ci}: Transaction Event: Authorization failed for tx={tx} status={authResult}",
+                    clientIdentifier,
+                    request.TransactionInfo.TransactionId,
+                    authResult);
+            }
         }
 
         if (token is null)
@@ -213,58 +212,66 @@ public class TransactionService(
         }
         else
         {
-            // if the token is present update the response to include it
-            if (isTokenPresent)
-            {
-                result.IdTokenInfo = new IdTokenInfo()
-                {
-                    Status = authResult,
-                };
-            }
-            
             @event.IdToken = token;
         }
         
-        // fill in the samples
         @event.Samples = MapSamples(chargingStation, request.TransactionInfo.TransactionId, request.MeterValue, settings);
         
-        // finally append the event
         chargingStation.TransactionEvents.Add(@event);
 
         decimal? lifecycleConsumptionWh = null;
-        
-        // first check whether this is an Ended event, if it is, create a snapshot
-        if (@event.EventType == TransactionEventType.Ended)
+        var snapshot = chargingStation.TransactionSnapshots
+            .FirstOrDefault(s => s.TransactionId == request.TransactionInfo.TransactionId);
+        var wasEnded = snapshot?.EndedAt is not null;
+
+        if (snapshot is null)
+        {
+            snapshot = new TransactionSnapshot
+            {
+                TransactionId = request.TransactionInfo.TransactionId,
+            };
+            chargingStation.TransactionSnapshots.Add(snapshot);
+        }
+
+        if (@event.EventType == TransactionEventType.Started)
+        {
+            snapshot.StartedAt = @event.Timestamp;
+        }
+        else if (@event.EventType == TransactionEventType.Ended)
+        {
+            snapshot.EndedAt = @event.Timestamp;
+        }
+
+        if (@event.EventType == TransactionEventType.Ended || wasEnded)
         {
             // Track the incoming samples before reading the station's inverse collection.
             context.ChangeTracker.DetectChanges();
             var samples = chargingStation.TransactionSamples
                 .Where(s => s.TransactionId == request.TransactionInfo.TransactionId);
 
-            var snapshot = new TransactionSnapshot()
+            snapshot.Consumption = await consumptionService.TryComputeConsumption(samples);
+
+            if (@event.EventType == TransactionEventType.Ended)
             {
-                TransactionId = request.TransactionInfo.TransactionId,
-                Consumption = await consumptionService.TryComputeConsumption(samples)
-            };
-            chargingStation.TransactionSnapshots.Add(snapshot);
-            lifecycleConsumptionWh = snapshot.Consumption;
-            
-            #if DEBUG
-            if (lifecycleConsumptionWh < 0)
-            {
-                if (!Directory.Exists("transactions"))
+                lifecycleConsumptionWh = snapshot.Consumption;
+
+                #if DEBUG
+                if (lifecycleConsumptionWh < 0)
                 {
-                    Directory.CreateDirectory("transactions");
+                    if (!Directory.Exists("transactions"))
+                    {
+                        Directory.CreateDirectory("transactions");
+                    }
+                    File.WriteAllText(Path.Combine("transactions", $"tx_{snapshot.TransactionId}.txt"), JsonSerializer.Serialize(request));
                 }
-                File.WriteAllText(Path.Combine("transactions", $"tx_{snapshot.TransactionId}.txt"), JsonSerializer.Serialize(request));
+                #endif
+
+                logger.LogInformation(
+                    "{ci}: Transaction Event: Computed final consumption {cp} Wh for tx={tx}",
+                    clientIdentifier,
+                    snapshot.Consumption,
+                    request.TransactionInfo.TransactionId);
             }
-            #endif
-            
-            logger.LogInformation(
-                "{ci}: Transaction Event: Computed final consumption {cp} Wh for tx={tx}",
-                clientIdentifier,
-                snapshot.Consumption,
-                request.TransactionInfo.TransactionId);
         }
         
         
@@ -280,7 +287,8 @@ public class TransactionService(
         
         await context.SaveChangesAsync();
 
-        if (@event.EventType is TransactionEventType.Started or TransactionEventType.Ended)
+        if (@event.EventType == TransactionEventType.Started
+            || (@event.EventType == TransactionEventType.Ended && !wasEnded))
         {
             var eventType = @event.EventType == TransactionEventType.Started
                 ? WebhookEventTypes.TransactionStarted

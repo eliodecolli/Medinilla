@@ -12,7 +12,7 @@ public class TransactionSnapshot
     // Energy consumed in Wh; null when it cannot yet be calculated.
     public decimal? Consumption { get; set; }
 
-    public DateTime StartedAt { get; set; }
+    public DateTime? StartedAt { get; set; }
 
     public DateTime? EndedAt { get; set; }
 

@@ -64,10 +64,14 @@ public class TransactionServiceShould : IDisposable
         var station = await AddStation();
         var existing = new TransactionEvent { TransactionId = "transaction-1", SeqNo = 0 };
         station.TransactionEvents.Add(existing);
+        var request = CreateRequest();
+        request.IdToken = new OcppIdToken { Token = "token-1", Type = IdTokenType.ISO14443 };
 
-        var ingestion = await _service.IngestEvent(ClientIdentifier, CreateRequest());
+        var ingestion = await _service.IngestEvent(ClientIdentifier, request);
 
         Assert.Same(existing, Assert.Single(station.TransactionEvents));
+        Assert.Empty(station.TransactionSnapshots);
+        Assert.Empty(_eventEmitter.Events);
         Assert.Null(ingestion.Response.IdTokenInfo);
         Assert.False(ingestion.WasNewlyIngested);
         _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Never);
@@ -88,7 +92,7 @@ public class TransactionServiceShould : IDisposable
 
         Assert.Equal(2, station.TransactionEvents.Count);
         Assert.Contains(station.TransactionEvents, e => e.TransactionId == transactionId && e.SeqNo == seqNo);
-        _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Once);
+        _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Never);
     }
 
     [Fact]
@@ -155,6 +159,7 @@ public class TransactionServiceShould : IDisposable
         Assert.Null(stored.EvseId);
         Assert.Null(stored.ConnectorId);
         Assert.Null(stored.IdToken);
+        Assert.Null(stored.AuthorizationStatus);
         Assert.Empty(stored.Samples);
         Assert.Null(ingestion.Response.IdTokenInfo);
         Assert.True(ingestion.WasNewlyIngested);
@@ -219,8 +224,9 @@ public class TransactionServiceShould : IDisposable
         var stored = Assert.Single(station.TransactionEvents.Where(e =>
             e.TransactionId == "transaction-1" && e.SeqNo == 1));
         Assert.Same(token, stored.IdToken);
+        Assert.Null(stored.AuthorizationStatus);
         Assert.Null(ingestion.Response.IdTokenInfo);
-        _authorization.Verify(a => a.Authorize(It.Is<AuthorizationContext>(c => c.IdToken == token)), Times.Once);
+        _authorization.Verify(a => a.Authorize(It.Is<AuthorizationContext>(c => c.IdToken == token)), Times.Never);
     }
 
     [Theory]
@@ -414,7 +420,7 @@ public class TransactionServiceShould : IDisposable
         var ingestion = await _service.IngestEvent(ClientIdentifier, request);
 
         _tokenService.Verify(s => s.ReleaseCentralToken(token), Times.Once);
-        _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Exactly(2));
+        _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Once);
         Assert.Equal(2, station.TransactionEvents.Count);
         Assert.Null(ingestion.Response.IdTokenInfo);
         Assert.False(ingestion.WasNewlyIngested);
@@ -424,20 +430,30 @@ public class TransactionServiceShould : IDisposable
     [InlineData(AuthorizeStatus.Invalid)]
     [InlineData(AuthorizeStatus.Blocked)]
     [InlineData(AuthorizeStatus.Expired)]
-    public async Task NotReleaseTheCentralTokenWhenTheEndedEventFailsAuthorization(string status)
+    public async Task StoreTheEndedEventAndSnapshotWhenAuthorizationFails(string status)
     {
         var station = await AddStation();
         var token = AddToken(station);
+        _consumptionService.Setup(s => s.TryComputeConsumption(It.IsAny<IEnumerable<TransactionSample>>()))
+            .ReturnsAsync(8m);
+        _tokenService.Setup(s => s.ReleaseCentralToken(token)).Returns(Task.CompletedTask);
         await _service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Started, 0, token));
         _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>())).ReturnsAsync(status);
 
-        var ingestion = await _service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Ended, 1));
+        var ingestion = await _service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Ended, 1, token));
 
-        _tokenService.Verify(s => s.ReleaseCentralToken(It.IsAny<DbIdToken>()), Times.Never);
         Assert.Equal(status, ingestion.Response.IdTokenInfo?.Status);
-        Assert.False(ingestion.WasNewlyIngested);
-        Assert.Equal(TransactionEventType.Started, Assert.Single(station.TransactionEvents).EventType);
-        Assert.Equal(1, await _context.Set<TransactionEvent>().CountAsync());
+        Assert.True(ingestion.WasNewlyIngested);
+        Assert.Equal(2, station.TransactionEvents.Count);
+        var ended = Assert.Single(station.TransactionEvents, e => e.EventType == TransactionEventType.Ended);
+        Assert.Equal(status, ended.AuthorizationStatus);
+        var snapshot = Assert.Single(station.TransactionSnapshots);
+        Assert.Equal("transaction-1", snapshot.TransactionId);
+        Assert.Equal(EventTimestamp, snapshot.StartedAt);
+        Assert.Equal(EventTimestamp, snapshot.EndedAt);
+        Assert.Equal(8m, snapshot.Consumption);
+        Assert.Contains(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+        _tokenService.Verify(s => s.ReleaseCentralToken(token), Times.Once);
     }
 
     [Fact]
@@ -462,24 +478,28 @@ public class TransactionServiceShould : IDisposable
     [InlineData(AuthorizeStatus.Invalid)]
     [InlineData(AuthorizeStatus.Blocked)]
     [InlineData(AuthorizeStatus.Expired)]
-    public async Task ReturnAuthorizationFailureWithoutAppendingAnEvent(string status)
+    public async Task StoreTheEventAndSamplesWhenAuthorizationFails(string status)
     {
         var station = await AddStation();
+        var token = AddToken(station);
         _authorization.Setup(a => a.Authorize(It.IsAny<AuthorizationContext>())).ReturnsAsync(status);
-        var request = CreateRequest();
+        var request = CreateRequest(token: token);
         request.MeterValue = [CreateMeter(EventTimestamp, new SampledValue { Value = 10m })];
 
         var ingestion = await _service.IngestEvent(ClientIdentifier, request);
 
         Assert.Equal(status, ingestion.Response.IdTokenInfo?.Status);
-        Assert.False(ingestion.WasNewlyIngested);
-        Assert.Empty(station.TransactionEvents);
-        Assert.Empty(_context.ChangeTracker.Entries<TransactionEvent>());
-        Assert.Empty(_context.ChangeTracker.Entries<TransactionSample>());
+        Assert.True(ingestion.WasNewlyIngested);
+        var stored = Assert.Single(station.TransactionEvents);
+        Assert.Equal(status, stored.AuthorizationStatus);
+        Assert.Same(token, stored.IdToken);
+        Assert.Single(stored.Samples);
+        Assert.Single(_context.ChangeTracker.Entries<TransactionSample>());
+        Assert.Contains(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionStarted);
     }
 
     [Fact]
-    public async Task RejectAnUnknownRequestTokenUsingDefaultAuthorization()
+    public async Task StoreAnUnknownRequestTokenEventWithInvalidStatusUsingDefaultAuthorization()
     {
         var station = await AddStation();
         var request = CreateRequest();
@@ -488,9 +508,11 @@ public class TransactionServiceShould : IDisposable
         var ingestion = await CreateService(new DefaultAuthorization()).IngestEvent(ClientIdentifier, request);
 
         Assert.Equal(AuthorizeStatus.Invalid, ingestion.Response.IdTokenInfo?.Status);
-        Assert.False(ingestion.WasNewlyIngested);
+        Assert.True(ingestion.WasNewlyIngested);
         Assert.Empty(station.IdTokens);
-        Assert.Empty(station.TransactionEvents);
+        var stored = Assert.Single(station.TransactionEvents);
+        Assert.Null(stored.IdToken);
+        Assert.Equal(AuthorizeStatus.Invalid, stored.AuthorizationStatus);
     }
 
     [Fact]
@@ -670,6 +692,8 @@ public class TransactionServiceShould : IDisposable
     [InlineData("kWh", 3, "1.5", "1500000")]
     [InlineData("kWh", -3, "1.5", "1.5")]
     [InlineData("Wh", 0, "0", "0")]
+    [InlineData("Wh", int.MinValue, "1500", "0")]
+    [InlineData("Wh", int.MaxValue, "0", "0")]
     public async Task NormalizeEnergyToWh(string? unit, int multiplier, string value, string expected)
     {
         var station = await AddStation();
@@ -697,7 +721,7 @@ public class TransactionServiceShould : IDisposable
         await _service.IngestEvent(ClientIdentifier, request);
 
         Assert.Single(Assert.Single(station.TransactionEvents).Samples);
-        _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Once);
+        _authorization.Verify(a => a.Authorize(It.IsAny<AuthorizationContext>()), Times.Never);
     }
 
     [Fact]
@@ -733,7 +757,8 @@ public class TransactionServiceShould : IDisposable
         Assert.NotNull(consumedSamples);
         Assert.Equal(new[] { 100m, 105m }, consumedSamples.Select(s => s.Value).OrderBy(v => v));
         Assert.All(consumedSamples, s => Assert.Equal("transaction-1", s.TransactionId));
-        Assert.Equal(5m, Assert.Single(station.TransactionSnapshots).Consumption);
+        var snapshot = Assert.Single(station.TransactionSnapshots, s => s.TransactionId == "transaction-1");
+        Assert.Equal(5m, snapshot.Consumption);
     }
 
     [Fact]
@@ -787,6 +812,173 @@ public class TransactionServiceShould : IDisposable
     }
 
     [Fact]
+    public async Task StoreLaterEventsWhenTheTokenExpiresMidTransaction()
+    {
+        var station = await AddStation();
+        var token = AddToken(station, DbIdTokenType.ISO14443);
+        token.ExpiryDate = DateTime.UtcNow.AddMinutes(5);
+        var service = CreateService(new ConsumptionService(), new DefaultAuthorization(), new ExpiryCheckAlgo());
+
+        var started = await service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Started, 0, token));
+        token.ExpiryDate = DateTime.UtcNow.AddMinutes(-1);
+        var updated = await service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Updated, 1, token));
+        var ended = await service.IngestEvent(ClientIdentifier, CreateRequest(TransactionEventEnum.Ended, 2, token));
+
+        Assert.Equal(AuthorizeStatus.Accepted, started.Response.IdTokenInfo?.Status);
+        Assert.Equal(AuthorizeStatus.Expired, updated.Response.IdTokenInfo?.Status);
+        Assert.Equal(AuthorizeStatus.Expired, ended.Response.IdTokenInfo?.Status);
+        Assert.True(updated.WasNewlyIngested);
+        Assert.True(ended.WasNewlyIngested);
+        Assert.Equal(3, station.TransactionEvents.Count);
+        Assert.Equal(AuthorizeStatus.Expired,
+            Assert.Single(station.TransactionEvents, e => e.EventType == TransactionEventType.Ended).AuthorizationStatus);
+        Assert.Single(station.TransactionSnapshots);
+        Assert.Contains(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+    }
+
+    [Fact]
+    public async Task RecordBothTimesAndConsumptionWhenEndedArrivesBeforeStarted()
+    {
+        var station = await AddStation();
+        var service = CreateService(new ConsumptionService());
+        var startedAt = EventTimestamp;
+        var endedAt = EventTimestamp.AddMinutes(10);
+        var endedRequest = CreateRequest(TransactionEventEnum.Ended, 1);
+        endedRequest.Timestamp = endedAt;
+        endedRequest.MeterValue =
+        [
+            CreateMeter(endedAt, new SampledValue
+            {
+                Value = 150m,
+                Context = ReadingContextEnum.TransactionEnd,
+            }),
+        ];
+        await service.IngestEvent(ClientIdentifier, endedRequest);
+
+        var afterEnded = Assert.Single(station.TransactionSnapshots);
+        Assert.Null(afterEnded.StartedAt);
+        Assert.Equal(endedAt, afterEnded.EndedAt);
+        Assert.Null(afterEnded.Consumption);
+
+        var startedRequest = CreateRequest(TransactionEventEnum.Started, 0);
+        startedRequest.Timestamp = startedAt;
+        startedRequest.MeterValue =
+        [
+            CreateMeter(startedAt, new SampledValue
+            {
+                Value = 100m,
+                Context = ReadingContextEnum.TransactionBegin,
+            }),
+        ];
+        var ingestion = await service.IngestEvent(ClientIdentifier, startedRequest);
+
+        Assert.True(ingestion.WasNewlyIngested);
+        var snapshot = Assert.Single(station.TransactionSnapshots);
+        Assert.Equal(startedAt, snapshot.StartedAt);
+        Assert.Equal(endedAt, snapshot.EndedAt);
+        Assert.Equal(50m, snapshot.Consumption);
+        Assert.Single(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+    }
+
+    [Fact]
+    public async Task RecalculateConsumptionWhenALateEventArrivesAfterEnded()
+    {
+        var station = await AddStation();
+        var service = CreateService(new ConsumptionService());
+        var started = CreateRequest(TransactionEventEnum.Started, 0);
+        started.MeterValue =
+        [
+            CreateMeter(EventTimestamp, new SampledValue
+            {
+                Value = 100m,
+                Context = ReadingContextEnum.TransactionBegin,
+            }),
+        ];
+        await service.IngestEvent(ClientIdentifier, started);
+        var endedAt = EventTimestamp.AddMinutes(10);
+        var ended = CreateRequest(TransactionEventEnum.Ended, 1);
+        ended.Timestamp = endedAt;
+        ended.MeterValue =
+        [
+            CreateMeter(endedAt, new SampledValue
+            {
+                Value = 150m,
+                Context = ReadingContextEnum.TransactionEnd,
+            }),
+        ];
+        await service.IngestEvent(ClientIdentifier, ended);
+        Assert.Equal(50m, Assert.Single(station.TransactionSnapshots).Consumption);
+
+        var lateAt = EventTimestamp.AddMinutes(15);
+        var late = CreateRequest(TransactionEventEnum.Updated, 2);
+        late.Timestamp = lateAt;
+        late.MeterValue =
+        [
+            CreateMeter(lateAt, new SampledValue
+            {
+                Value = 160m,
+                Context = ReadingContextEnum.TransactionEnd,
+            }),
+        ];
+        var ingestion = await service.IngestEvent(ClientIdentifier, late);
+
+        Assert.True(ingestion.WasNewlyIngested);
+        var snapshot = Assert.Single(station.TransactionSnapshots);
+        Assert.Equal(endedAt, snapshot.EndedAt);
+        Assert.Equal(60m, snapshot.Consumption);
+        Assert.Single(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+    }
+
+    [Fact]
+    public async Task UpdateTheExistingSnapshotForASecondEndedWithoutASecondEndedWebhook()
+    {
+        var station = await AddStation();
+        var service = CreateService(new ConsumptionService());
+        var started = CreateRequest(TransactionEventEnum.Started, 0);
+        started.MeterValue =
+        [
+            CreateMeter(EventTimestamp, new SampledValue
+            {
+                Value = 100m,
+                Context = ReadingContextEnum.TransactionBegin,
+            }),
+        ];
+        await service.IngestEvent(ClientIdentifier, started);
+        var firstEndedAt = EventTimestamp.AddMinutes(10);
+        var firstEnded = CreateRequest(TransactionEventEnum.Ended, 1);
+        firstEnded.Timestamp = firstEndedAt;
+        firstEnded.MeterValue =
+        [
+            CreateMeter(firstEndedAt, new SampledValue
+            {
+                Value = 150m,
+                Context = ReadingContextEnum.TransactionEnd,
+            }),
+        ];
+        await service.IngestEvent(ClientIdentifier, firstEnded);
+        var secondEndedAt = EventTimestamp.AddMinutes(12);
+        var secondEnded = CreateRequest(TransactionEventEnum.Ended, 2);
+        secondEnded.Timestamp = secondEndedAt;
+        secondEnded.MeterValue =
+        [
+            CreateMeter(secondEndedAt, new SampledValue
+            {
+                Value = 170m,
+                Context = ReadingContextEnum.TransactionEnd,
+            }),
+        ];
+
+        var ingestion = await service.IngestEvent(ClientIdentifier, secondEnded);
+
+        Assert.True(ingestion.WasNewlyIngested);
+        var snapshot = Assert.Single(station.TransactionSnapshots);
+        Assert.Equal(EventTimestamp, snapshot.StartedAt);
+        Assert.Equal(secondEndedAt, snapshot.EndedAt);
+        Assert.Equal(70m, snapshot.Consumption);
+        Assert.Single(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+    }
+
+    [Fact]
     public async Task PreserveTransactionCompletionWhenEventEmissionFails()
     {
         var station = await AddStation();
@@ -810,14 +1002,17 @@ public class TransactionServiceShould : IDisposable
         Assert.Single(station.TransactionEvents);
     }
 
-    private TransactionService CreateService(params IAuthAlgorithm[] algorithms) => new(
+    private TransactionService CreateService(IConsumptionService consumptionService, params IAuthAlgorithm[] algorithms) => new(
         NullLogger<ITransactionService>.Instance,
         _context,
         new AuthorizationAlgorithmFactory(algorithms, NullLogger<AuthorizationAlgorithmFactory>.Instance),
         _tokenService.Object,
-        _consumptionService.Object,
+        consumptionService,
         _eventEmitter,
         new TransactionLifecycleEventMapper());
+
+    private TransactionService CreateService(params IAuthAlgorithm[] algorithms) =>
+        CreateService(_consumptionService.Object, algorithms);
 
     private async Task<ChargingStation> AddStation(string? allowedMeasurands = null)
     {

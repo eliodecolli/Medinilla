@@ -41,6 +41,8 @@ public class TransactionEvent
 
     public Guid? IdTokenId { get; set; }
 
+    public string? AuthorizationStatus { get; set; }
+
     public virtual IdToken? IdToken { get; set; }
 
     public virtual ChargingStation ChargingStation { get; set; }
