@@ -15,7 +15,7 @@ using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.Services;
 using Medinilla.Core.Services;
 using Medinilla.Gateway;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Services.Monolith;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Comms;

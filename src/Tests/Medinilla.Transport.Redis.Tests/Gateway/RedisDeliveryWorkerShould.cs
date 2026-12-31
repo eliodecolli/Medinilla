@@ -1,5 +1,5 @@
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Gateway;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;

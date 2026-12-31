@@ -1,10 +1,10 @@
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Microsoft.Extensions.Logging;
 using Moq;
 using StackExchange.Redis;
 using System.Diagnostics;
 
-namespace Medinilla.RealTime.Tests;
+namespace Medinilla.Transport.Redis.Tests.Messaging;
 
 public class RedisReceiverShould
 {

@@ -1,4 +1,4 @@
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Medinilla.Transport.Redis;

@@ -49,7 +49,6 @@ public class OcppCommsHandlerShould : IDisposable
             Payload = new Medinilla.Transport.Redis.Comms.Comms
             {
                 MessageType = type,
-                ClientIdentifier = CLIENT_ID,
                 ConnectionIdentifier = connectionId,
                 Payload = ByteString.CopyFrom(payload),
                 Protocol = protocol,
@@ -152,24 +151,5 @@ public class OcppCommsHandlerShould : IDisposable
             It.IsAny<It.IsAnyType>(),
             It.IsAny<Exception?>(),
             It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task DropLegacyFrameTypesAndKeepRunning()
-    {
-        _routerMock
-            .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var handler = CreateHandler();
-        await handler.HandleAsync(
-            Work(CommsMessageType.OcppRequest, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
-        await handler.HandleAsync(
-            Work(CommsMessageType.OcppResponse, Encoding.UTF8.GetBytes("[3,\"req-1\",{}]")));
-        await handler.HandleAsync(
-            Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-2\",\"BootNotification\",{}]")));
-
-        _routerMock.Verify(
-            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

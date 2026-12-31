@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
-namespace Medinilla.RealTime.Redis;
+namespace Medinilla.Transport.Redis.Messaging;
 
 public sealed class RedisSender : IMessagePublisher
 {

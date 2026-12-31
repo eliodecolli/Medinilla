@@ -8,7 +8,7 @@ sidebar_position: 5
 
 Project: `Medinilla.Transport.Redis` (`src/Core/Medinilla.Transport.Redis`)
 
-`Messaging/` holds the RealTime queue primitives; their namespaces are `Medinilla.RealTime` and `Medinilla.RealTime.Redis`.
+`Messaging/` holds the queue primitives, in the `Medinilla.Transport.Redis.Messaging` namespace.
 
 ## Interfaces
 
@@ -21,7 +21,7 @@ public interface IMessagePublisher : IDisposable
 }
 ```
 
-`Messaging/Redis/RedisReceiverPrimitives.cs`
+`Messaging/IReceiver.cs`
 
 ```csharp
 public interface IReceiver : IDisposable
@@ -32,7 +32,7 @@ public interface IReceiver : IDisposable
 
 ## Redis implementations
 
-`Messaging/Redis/RedisQueue.cs`
+`Messaging/RedisQueue.cs`
 
 | Type | Command | Notes |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ public interface IReceiver : IDisposable
 
 ## Connection multiplexers
 
-Registered as keyed singletons by `AddRedisMessaging` in `Messaging/Redis/RedisServiceCollectionExtensions.cs`. Keys are exposed on `RedisUtils`. `AddRedisTransport` calls `AddRedisMessaging` only when no `IMessagePublisher` is already registered; a pre-registered `IMessagePublisher` suppresses the keyed multiplexers, `IMessagePublisher` and `IReceiver` registrations.
+Registered as keyed singletons by `AddRedisMessaging` in `Messaging/RedisServiceCollectionExtensions.cs`. Keys are exposed on `RedisUtils`. `AddRedisTransport` calls `AddRedisMessaging` only when no `IMessagePublisher` is already registered; a pre-registered `IMessagePublisher` suppresses the keyed multiplexers, `IMessagePublisher` and `IReceiver` registrations.
 
 | Key property | Value | Used by |
 | --- | --- | --- |

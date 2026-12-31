@@ -2,7 +2,7 @@ using Medinilla.Core.Abstractions;
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Credentials;
@@ -55,7 +55,6 @@ public class CoreMessageDispatcherShould : IDisposable
             Payload = new Medinilla.Transport.Redis.Comms.Comms
             {
                 MessageType = type,
-                ClientIdentifier = CLIENT_ID,
                 ConnectionIdentifier = connectionId,
                 Payload = ByteString.CopyFrom(payload),
                 Protocol = protocol,

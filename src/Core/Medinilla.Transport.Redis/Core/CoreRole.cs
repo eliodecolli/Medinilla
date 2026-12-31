@@ -1,6 +1,6 @@
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Credentials;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;

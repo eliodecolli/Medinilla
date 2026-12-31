@@ -38,7 +38,7 @@ public sealed class CoreMessageDispatcher(
         {
             logger.LogError(
                 ex,
-                "InterfaceComms: error dispatching message from {client}",
+                "Error dispatching message from {client}",
                 request.ClientIdentifier);
         }
     }

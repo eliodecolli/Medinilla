@@ -1,5 +1,5 @@
 using Google.Protobuf;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -66,7 +66,7 @@ internal sealed class RedisWorkQueueWorker(
             catch (Exception ex)
             {
                 Gate.Release();
-                logger.LogError(ex, "InterfaceComms: error receiving work queue message");
+                logger.LogError(ex, "Error receiving work queue message");
             }
         }
 

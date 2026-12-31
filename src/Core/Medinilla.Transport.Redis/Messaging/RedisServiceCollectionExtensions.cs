@@ -1,10 +1,8 @@
-using Medinilla.RealTime.Redis;
-using Medinilla.Transport.Redis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
-namespace Medinilla.RealTime;
+namespace Medinilla.Transport.Redis.Messaging;
 
 public static class RedisServiceCollectionExtensions
 {

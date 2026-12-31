@@ -14,21 +14,15 @@ C# namespace: `Medinilla.Transport.Redis.Comms`
 
 ```proto
 enum CommsMessageType {
-    OcppRequest      = 0;   // legacy, not dispatched
-    OcppResponse     = 1;   // legacy, not dispatched
-    ClientDisconnect = 2;
-    OcppFrame        = 3;   // CALL, CALLRESULT or CALLERROR
-    reserved 4;
-    reserved "ClientConnect";
+    OcppFrame        = 0;
+    ClientDisconnect = 1;
 }
 
 message Comms {
     CommsMessageType MessageType          = 1;
-    string           ClientIdentifier     = 2;
-    bytes            Payload              = 3;
-    string           ConnectionIdentifier = 4;
-    reserved 5;
-    string           Protocol             = 6;
+    string           ConnectionIdentifier = 2;
+    string           Protocol             = 3;
+    bytes            Payload              = 4;
 }
 ```
 
@@ -49,11 +43,8 @@ router. There is no default router.
 
 | Value | Name | Behaviour |
 | --- | --- | --- |
-| 0 | `OcppRequest` | Legacy type; `OcppCommsHandler` logs and drops it |
-| 1 | `OcppResponse` | Legacy type; `OcppCommsHandler` logs and drops it |
-| 2 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; `OcppCommsHandler` dispatches it to `IOcppCallRouter.HandleDisconnectAsync` |
-| 3 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
-| 4 | Reserved | Was `ClientConnect`; `OcppCommsHandler` logs a warning and drops it if an old gateway sends it and the protocol resolves |
+| 0 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
+| 1 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; `OcppCommsHandler` dispatches it to `IOcppCallRouter.HandleDisconnectAsync` |
 
 ## `comms/QueuedMessage.proto`
 
@@ -122,9 +113,9 @@ message ChargerCredentialRequest {
 }
 
 message ChargerCredentialReply {
-    string                RequestId = 1;
-    CredentialLookupStatus Status   = 2;
-    ChargerCredentialRecord Record  = 3;
+    string                  RequestId = 1;
+    CredentialLookupStatus  Status    = 2;
+    ChargerCredentialRecord Record    = 3;
 }
 
 message ChargerCredentialDisconnect {
@@ -201,8 +192,7 @@ by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
 
 ## Field notes
 
-- `ClientIdentifier` appears on both the envelope and the inner `Comms`. Consumers read the envelope
-  copy; credential-only requests and replies have only that copy.
+- `ClientIdentifier` is only on the envelope, not on the inner `Comms`.
 - `RoutingKey` exists only on `QueuedMessageRequest`. Credential replies are published directly to
   it. For OCPP replies the route table takes precedence and `RoutingKey` is only the fallback when
   the table has no entry. A `KeyLoginReport` has no reply.
@@ -210,7 +200,7 @@ by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
   ID inside `Comms.Payload` and the connection id on `Comms`; the outbound routing table maps the
   message id to its command action. Credential requests and replies correlate by `RequestId`.
 
-## Wire compatibility
+## Parsing and delivery
 
 `QueuedMessageRequest` and `QueuedMessageResponse` are not interchangeable. Field 2 is a `string` in
 one and a `Comms` in the other, and field 3 is a `Comms` in the request and a
@@ -218,10 +208,6 @@ one and a `Comms` in the other, and field 3 is a `Comms` in the request and a
 no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for example invalid
 UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type
 matching the queue.
-
-`OcppFrame`, `Protocol` and the credential fields are additive; proto3 readers
-ignore unknown fields. Field 5 of `Comms` is reserved. A reader that only understands the legacy
-message types does not dispatch `OcppFrame`, and no mixed-version conversion layer exists.
 
 The work queue and delivery lists are consumed with a destructive `BLPOP`. A work queue frame popped
 but not yet handled is unrecoverable. Delivery is at-most-once: delivery items are popped before the

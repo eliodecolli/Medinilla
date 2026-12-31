@@ -1,7 +1,7 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -226,7 +226,6 @@ public sealed class RedisWorkQueueWorkerShould : IDisposable
         Payload = new Medinilla.Transport.Redis.Comms.Comms
         {
             MessageType = CommsMessageType.OcppFrame,
-            ClientIdentifier = "TEST-CHARGER-001",
             ConnectionIdentifier = "connection-1",
             Payload = ByteString.CopyFromUtf8("[2,\"req-1\",\"Heartbeat\",{}]"),
             Protocol = OcppProtocols.Ocpp201,

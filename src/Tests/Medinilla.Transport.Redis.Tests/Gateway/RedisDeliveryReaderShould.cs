@@ -1,7 +1,7 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Credentials;
 using Medinilla.Transport.Redis.Gateway;
@@ -76,7 +76,6 @@ public class RedisDeliveryReaderShould
             Payload = new CommsMessage
             {
                 MessageType = CommsMessageType.OcppFrame,
-                ClientIdentifier = CLIENT_ID,
                 Payload = ByteString.CopyFrom(Encoding.UTF8.GetBytes(ocpp)),
                 ConnectionIdentifier = connectionId,
             },

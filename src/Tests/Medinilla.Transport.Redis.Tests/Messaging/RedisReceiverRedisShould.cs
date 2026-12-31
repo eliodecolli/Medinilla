@@ -1,10 +1,10 @@
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Tests.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using StackExchange.Redis;
 using System.Diagnostics;
 
-namespace Medinilla.RealTime.Tests;
+namespace Medinilla.Transport.Redis.Tests.Messaging;
 
 [Collection("RedisWorkQueues")]
 public class RedisReceiverRedisShould : IAsyncLifetime

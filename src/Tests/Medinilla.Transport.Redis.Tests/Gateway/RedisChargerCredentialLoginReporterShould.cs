@@ -28,7 +28,7 @@ public class RedisChargerCredentialLoginReporterShould
         Assert.Null(envelope.CredentialRequest);
     }
 
-    private sealed class FakePublisher : Medinilla.RealTime.IMessagePublisher
+    private sealed class FakePublisher : Medinilla.Transport.Redis.Messaging.IMessagePublisher
     {
         public List<(string Channel, byte[] Payload)> Sent { get; } = [];
 

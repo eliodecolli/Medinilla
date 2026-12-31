@@ -11,14 +11,13 @@ message RequestStartTransactionRequest {
     string client_identifier = 1;
     optional int32 evse_id = 2;
     optional int32 connector_id = 3;
-    int32 remote_start_id = 5;
-    
-    string authorization_user_id = 6;
-    int64 duration_seconds = 7;
+    int32 remote_start_id = 4;
+    string authorization_user_id = 5;
+    int64 duration_seconds = 6;
 }
 
 message RequestStartTransactionResponse {
-    IdToken token = 1;
+    Error error = 1;
     string correlation_id = 2;
-    Error error = 3;
+    IdToken token = 3;
 }

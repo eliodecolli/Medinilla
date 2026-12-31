@@ -1,6 +1,6 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Logging;
 

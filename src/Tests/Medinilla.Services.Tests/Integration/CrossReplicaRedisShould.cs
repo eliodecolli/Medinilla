@@ -4,7 +4,7 @@ using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Services;
 using Medinilla.Core.Routing;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Sequencing;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Comms;

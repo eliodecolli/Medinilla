@@ -59,6 +59,4 @@ internal sealed class MedinillaQueryGrpc(
         response.Chargers.AddRange(chargers.Select(MedinillaMapping.MapCharger));
         return response;
     }
-
-    // ListTransactionSnapshots RPC removed in the transaction-handling rewrite.
 }
