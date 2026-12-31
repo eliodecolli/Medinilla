@@ -335,7 +335,7 @@ public class CrossReplicaRedisShould
             }
 
             await Replicas[replicaIndex % Replicas.Length].Dispatcher
-                .DispatchAsync((byte[])value!);
+                .DispatchAsync(QueuedMessageRequest.Parser.ParseFrom((byte[])value!));
             return true;
         }
 
@@ -406,10 +406,12 @@ public class CrossReplicaRedisShould
             };
 
             var dispatcherServices = new ServiceCollection();
+            dispatcherServices.AddLogging();
             foreach (var (protocol, router) in routers)
             {
                 dispatcherServices.AddKeyedSingleton<IOcppCallRouter>(protocol, (_, _) => router);
             }
+            dispatcherServices.AddScoped<OcppCommsHandler>();
 
             var dispatcherProvider = dispatcherServices.BuildServiceProvider();
             var dispatcher = new CoreMessageDispatcher(

@@ -18,7 +18,8 @@ enum CommsMessageType {
     OcppResponse     = 1;   // legacy, not dispatched
     ClientDisconnect = 2;
     OcppFrame        = 3;   // CALL, CALLRESULT or CALLERROR
-    ClientConnect    = 4;   // unused, ignored after the protocol check
+    reserved 4;
+    reserved "ClientConnect";
 }
 
 message Comms {
@@ -41,17 +42,18 @@ whose connection id is not the charger's latest registered connection.
 
 `Comms.Protocol` carries the negotiated subprotocol (`ocpp2.0.1` or `ocpp1.6`).
 `RedisChargerIngress` sets it on work-queue envelopes; `ChargerTransport` leaves it empty on
-delivery envelopes. `CoreMessageDispatcher` handles credential request and login report envelopes
-before the protocol check; for a `Comms` payload it logs and drops an envelope whose protocol is
-empty or has no registered router. There is no default router.
+delivery envelopes. `CoreMessageDispatcher` selects `RedisCredentialRequestHandler` for credential
+requests and `KeyLoginReportHandler` for login reports before `OcppCommsHandler` handles a `Comms`
+payload; `OcppCommsHandler` logs and drops an envelope whose protocol is empty or has no registered
+router. There is no default router.
 
 | Value | Name | Behaviour |
 | --- | --- | --- |
-| 0 | `OcppRequest` | Legacy type; `CoreMessageDispatcher` logs and drops it |
-| 1 | `OcppResponse` | Legacy type; `CoreMessageDispatcher` logs and drops it |
-| 2 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; dispatched to `IOcppCallRouter.HandleDisconnectAsync` |
+| 0 | `OcppRequest` | Legacy type; `OcppCommsHandler` logs and drops it |
+| 1 | `OcppResponse` | Legacy type; `OcppCommsHandler` logs and drops it |
+| 2 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; `OcppCommsHandler` dispatches it to `IOcppCallRouter.HandleDisconnectAsync` |
 | 3 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
-| 4 | `ClientConnect` | Not published; `CoreMessageDispatcher` logs at debug and ignores it when the protocol resolves |
+| 4 | Reserved | Was `ClientConnect`; `OcppCommsHandler` logs a warning and drops it if an old gateway sends it and the protocol resolves |
 
 ## `comms/QueuedMessage.proto`
 
@@ -77,11 +79,12 @@ message QueuedMessageResponse {
 - `CredentialRequest`: a gateway lookup for a charger credential. `RedisCredentialRequestHandler`
   looks it up through `IChargerCredentialSource`, writes the cache on `Found`, and publishes a
   `QueuedMessageResponse` with `CredentialReply` on the request's `RoutingKey`.
-- `KeyLoginReport`: a pending-key login report. `CoreMessageDispatcher` calls
-  `IChargerCredentialRotationService.PromotePendingKeyAsync(ClientIdentifier, KeyVersion)` when that
-  service is registered; there is no reply.
+- `KeyLoginReport`: a pending-key login report. `KeyLoginReportHandler` calls
+  `IChargerCredentialRotationService.PromotePendingKeyAsync(ClientIdentifier, KeyVersion)`; there is no
+  reply. A missing rotation service is logged as an error by `CoreMessageDispatcher`.
 
-`CoreMessageDispatcher` checks `CredentialRequest` first, then `KeyLoginReport`, then `Payload`.
+`CoreMessageDispatcher` checks `CredentialRequest` first, then `KeyLoginReport`, then selects
+`OcppCommsHandler` for `Payload`.
 `QueuedMessageResponse` carries either a `Payload` delivery or a `CredentialReply`.
 `RedisDeliveryReader` handles `CredentialReply` first and completes the pending request matched by
 `RequestId`; it sends nothing to a charger. Otherwise it requires `Payload` and forwards it to
@@ -216,7 +219,7 @@ no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for
 UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type
 matching the queue.
 
-`OcppFrame`, `ClientConnect`, `Protocol` and the credential fields are additive; proto3 readers
+`OcppFrame`, `Protocol` and the credential fields are additive; proto3 readers
 ignore unknown fields. Field 5 of `Comms` is reserved. A reader that only understands the legacy
 message types does not dispatch `OcppFrame`, and no mixed-version conversion layer exists.
 

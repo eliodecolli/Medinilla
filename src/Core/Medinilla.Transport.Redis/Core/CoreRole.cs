@@ -25,6 +25,8 @@ internal static class CoreRole
                 sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux).GetSubscriber()));
 
         services.AddScoped<RedisCredentialRequestHandler>();
+        services.AddScoped<KeyLoginReportHandler>();
+        services.AddScoped<OcppCommsHandler>();
         services.Replace(ServiceDescriptor.Scoped<IChargerCredentialNotifier, RedisChargerCredentialNotifier>());
         services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();
         services.AddScoped<IChargerTransport, ChargerTransport>();

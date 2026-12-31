@@ -14,6 +14,13 @@ When a plan finishes, save every open issue, follow-up or other change that came
 ## Design discussions
 Be adversarial, not agreeable. When a design or idea is proposed, look for what's wrong with it first and say so plainly. Argue the strongest case against it before conceding anything, and only agree when it actually holds up. Keep the pushback short and concrete.
 
+## Common work patterns (applies to subagents, reviewers, and any kind of agent writing code)
+The primary ideology behind our work is always simplicity. We should aim to find the simplest solution, that is maintainable, extensible, and follows good SOLID principles.
+
+These include:
+- Prefer typed interfaces over raw arrays, or primitive types for data transfer. Don't overdo it, if you're just passing around a simple `long date` there's no need to wrap it inside a typed class. However, classes are inherently more extensible and provide more meaningful description.
+- Watch out for "abstraction hell". There's no need to add layer upon layer of abstractions. A new user should feel comfortable navigating the codebase, and logic shouldn't be hidden under a mountain of abstractions. Use abstractions where they make sense. Talk with the user when there's a point of contention.
+- Comments should carry meaning. Don't drown the code in comments; and when you finally decide to write a comment, keep it concise. Explain only what needs to be explained. If it's part of a workflow, you can describe the workflow, but also concisely.
 
 ## Plans
 When tasked to perform long horizon tasks, you will need to spawn a team of subagents to take care of that. The way it works is that you act as an orchestrator agent, deepseek subagents are at your service.

@@ -1,4 +1,6 @@
+using Google.Protobuf;
 using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -37,10 +39,13 @@ internal sealed class RedisWorkQueueWorker(
                     continue;
                 }
 
+                logger.LogInformation("[work-queue]: {len} bytes", envelope.Length);
+                var request = QueuedMessageRequest.Parser.ParseFrom(envelope);
+
                 _ = Task.Run(async () => {
                     try
                     {
-                        await dispatcher.DispatchAsync(envelope);
+                        await dispatcher.DispatchAsync(request);
                     }
                     finally
                     {
@@ -53,10 +58,15 @@ internal sealed class RedisWorkQueueWorker(
                 Gate.Release();
                 break;
             }
+            catch (InvalidProtocolBufferException ex)
+            {
+                Gate.Release();
+                logger.LogError(ex, "Dropping malformed work queue envelope");
+            }
             catch (Exception ex)
             {
                 Gate.Release();
-                logger.LogError(ex, "InterfaceComms: error receiving from core message source");
+                logger.LogError(ex, "InterfaceComms: error receiving work queue message");
             }
         }
 

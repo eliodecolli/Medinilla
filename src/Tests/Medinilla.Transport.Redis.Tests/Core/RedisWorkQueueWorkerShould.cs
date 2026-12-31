@@ -5,6 +5,7 @@ using Medinilla.RealTime.Redis;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -17,7 +18,9 @@ public sealed class RedisWorkQueueWorkerShould : IDisposable
 
     private readonly SemaphoreSlim _started = new(0);
     private readonly SemaphoreSlim _finish = new(0);
+    private readonly Mock<ILogger<RedisWorkQueueWorker>> _logger = new();
     private readonly ServiceProvider _serviceProvider;
+    private IngressFrame? _handled;
     private int _received;
     private int _finished;
 
@@ -26,19 +29,36 @@ public sealed class RedisWorkQueueWorkerShould : IDisposable
         var router = new Mock<IOcppCallRouter>();
         router
             .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
-            .Returns(async () =>
+            .Returns(async (IngressFrame frame, CancellationToken _) =>
             {
+                _handled = frame;
                 _started.Release();
                 await _finish.WaitAsync();
                 Interlocked.Increment(ref _finished);
             });
 
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddKeyedSingleton(OcppProtocols.Ocpp201, router.Object);
+        services.AddScoped<OcppCommsHandler>();
         _serviceProvider = services.BuildServiceProvider();
     }
 
     public void Dispose() => _serviceProvider.Dispose();
+
+    [Fact]
+    public async Task DispatchReceivedEnvelopes()
+    {
+        using var worker = CreateWorker((attempt, ct) =>
+            attempt == 1 ? Task.FromResult<byte[]?>(Frame()) : WaitForCancellationAsync(ct));
+        await worker.StartAsync(CancellationToken.None);
+        await WaitForStartedAsync(1);
+
+        Assert.Equal("TEST-CHARGER-001", _handled!.ChargerId);
+        Assert.Equal("[2,\"req-1\",\"Heartbeat\",{}]"u8.ToArray(), _handled.Payload);
+
+        await FinishAndStopAsync(worker);
+    }
 
     [Fact]
     public async Task StopReceivingWhenEverySlotIsBusy()
@@ -104,6 +124,34 @@ public sealed class RedisWorkQueueWorkerShould : IDisposable
     }
 
     [Fact]
+    public async Task DropMalformedEnvelopesWithoutLosingSlots()
+    {
+        var malformed = RedisWorkQueueWorker.GateLimit + 1;
+        using var worker = CreateWorker((attempt, ct) =>
+        {
+            if (attempt <= malformed)
+            {
+                return Task.FromResult<byte[]?>([0xFF, 0xFF, 0xFF, 0xFF]);
+            }
+
+            return attempt == malformed + 1
+                ? Task.FromResult<byte[]?>(Frame())
+                : WaitForCancellationAsync(ct);
+        });
+        await worker.StartAsync(CancellationToken.None);
+
+        await WaitForStartedAsync(1);
+        _logger.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<InvalidProtocolBufferException>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Exactly(malformed));
+
+        await FinishAndStopAsync(worker);
+    }
+
+    [Fact]
     public async Task ReadFromTheConfiguredWorkQueue()
     {
         const string workQueue = "custom.core.request.queue";
@@ -144,7 +192,7 @@ public sealed class RedisWorkQueueWorkerShould : IDisposable
             receiver.Object,
             new RedisTransportOptions(),
             CreateDispatcher(),
-            NullLogger<RedisWorkQueueWorker>.Instance);
+            _logger.Object);
     }
 
     private CoreMessageDispatcher CreateDispatcher() =>

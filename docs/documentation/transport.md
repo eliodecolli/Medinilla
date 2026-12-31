@@ -72,6 +72,7 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 | `IOcppMessageQueue` (`OcppJMessageQueue`) | Transient (one per `ChargerSocket`, registered by `AddOcppJSequencing()`) |
 | `BaseOcppRoutingTable` | Scoped (Redis) or Singleton (InProcess) |
 | `CoreMessageDispatcher` | Singleton |
+| `RedisCredentialRequestHandler`, `KeyLoginReportHandler`, `OcppCommsHandler` | Scoped |
 | `IChargerEventFeed` | Singleton (Redis or InProcess) |
 | `IChargerEventPublisher` | Scoped (Redis) or Singleton (InProcess) |
 | `ConnectionMultiplexer` (all keys) | Singleton |
@@ -80,7 +81,7 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 
 ## Protocols
 
-The transport carries both OCPP 2.0.1 and OCPP 1.6J and does not parse frames. The gateway accepts `ocpp2.0.1` and `ocpp1.6` by default (`OcppProtocols`, `GatewayOptions.Protocols`; see [Gateway](./gateway.md#subprotocol-choice)). A session and its route store the negotiated subprotocol. `RedisChargerIngress` includes it in the work-queue `Comms` envelope. `CoreMessageDispatcher` resolves the keyed `IOcppCallRouter` for that protocol: `AddOcpp201()` registers `ocpp2.0.1` and `AddOcpp16()` registers `ocpp1.6`. It logs and drops an envelope whose protocol is empty or has no registered router. `InProcessChargerIngress` resolves the same keyed router directly.
+The transport carries both OCPP 2.0.1 and OCPP 1.6J and does not parse frames. The gateway accepts `ocpp2.0.1` and `ocpp1.6` by default (`OcppProtocols`, `GatewayOptions.Protocols`; see [Gateway](./gateway.md#subprotocol-choice)). A session and its route store the negotiated subprotocol. `RedisChargerIngress` includes it in the work-queue `Comms` envelope. The work-queue dispatcher selects `OcppCommsHandler`, which resolves the keyed `IOcppCallRouter` for that protocol: `AddOcpp201()` registers `ocpp2.0.1` and `AddOcpp16()` registers `ocpp1.6`. It logs and drops an envelope whose protocol is empty or has no registered router. `InProcessChargerIngress` resolves the same keyed router directly.
 
 ## Redis endpoint
 

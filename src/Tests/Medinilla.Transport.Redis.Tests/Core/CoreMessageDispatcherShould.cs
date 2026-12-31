@@ -3,7 +3,6 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.RealTime;
-using Medinilla.RealTime.Redis;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Credentials;
@@ -20,10 +19,7 @@ public class CoreMessageDispatcherShould : IDisposable
     private const string CONNECTION_ID = "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
 
-    private readonly Mock<IReceiver> _receiverMock = new();
-    private readonly RedisTransportOptions _options = new();
     private readonly Mock<ILogger<CoreMessageDispatcher>> _loggerMock = new();
-    private readonly Mock<ILogger<RedisWorkQueueWorker>> _workerLoggerMock = new();
     private readonly Mock<IOcppCallRouter> _routerMock = new();
 
     private readonly ServiceProvider _serviceProvider;
@@ -31,7 +27,9 @@ public class CoreMessageDispatcherShould : IDisposable
     public CoreMessageDispatcherShould()
     {
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp201, (_, _) => _routerMock.Object);
+        services.AddScoped<OcppCommsHandler>();
         _serviceProvider = services.BuildServiceProvider();
     }
 
@@ -44,7 +42,7 @@ public class CoreMessageDispatcherShould : IDisposable
     private CoreMessageDispatcher CreateDispatcher()
         => new(_serviceProvider, _loggerMock.Object);
 
-    private static byte[] Work(
+    private static QueuedMessageRequest Work(
         CommsMessageType type,
         byte[] payload,
         string connectionId = CONNECTION_ID,
@@ -62,132 +60,16 @@ public class CoreMessageDispatcherShould : IDisposable
                 Payload = ByteString.CopyFrom(payload),
                 Protocol = protocol,
             },
-        }.ToByteArray();
+        };
 
     [Fact]
-    public async Task DispatchOcppFramesToTheRouter()
-    {
-        const string customRoutingKey = "medinilla.ws.cafebabe.response";
-        var ocpp = Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]");
-
-        IngressFrame? handled = null;
-        _routerMock
-            .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
-            .Callback<IngressFrame, CancellationToken>((frame, _) => handled = frame)
-            .Returns(Task.CompletedTask);
-
-        await CreateDispatcher().DispatchAsync(
-            Work(CommsMessageType.OcppFrame, ocpp, CONNECTION_ID, customRoutingKey));
-
-        Assert.NotNull(handled);
-        Assert.Equal(CLIENT_ID, handled!.ChargerId);
-        Assert.Equal(CONNECTION_ID, handled.ConnectionId);
-        Assert.Equal(customRoutingKey, handled.RoutingKey);
-        Assert.Equal(ocpp, handled.Payload);
-    }
-
-    [Fact]
-    public async Task IgnoreClientConnect()
-    {
-        await CreateDispatcher().DispatchAsync(
-            Work(CommsMessageType.ClientConnect, []));
-
-        _routerMock.VerifyNoOtherCalls();
-        _loggerMock.Verify(l => l.Log(
-            LogLevel.Debug,
-            It.IsAny<EventId>(),
-            It.IsAny<It.IsAnyType>(),
-            It.IsAny<Exception?>(),
-            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task DispatchClientDisconnectToTheRouter()
-    {
-        (string ChargerId, string ConnectionId)? disconnected = null;
-        _routerMock
-            .Setup(r => r.HandleDisconnectAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, string, CancellationToken>((charger, connection, _) =>
-                disconnected = (charger, connection))
-            .Returns(Task.CompletedTask);
-
-        await CreateDispatcher().DispatchAsync(
-            Work(CommsMessageType.ClientDisconnect, []));
-
-        Assert.NotNull(disconnected);
-        Assert.Equal(CLIENT_ID, disconnected!.Value.ChargerId);
-        Assert.Equal(CONNECTION_ID, disconnected.Value.ConnectionId);
-    }
-
-    [Fact]
-    public async Task ResolveTheRouterKeyedByTheEnvelopeProtocol()
-    {
-        var otherRouterMock = new Mock<IOcppCallRouter>();
-        var services = new ServiceCollection();
-        services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp201, (_, _) => _routerMock.Object);
-        services.AddKeyedScoped<IOcppCallRouter>(OcppProtocols.Ocpp16, (_, _) => otherRouterMock.Object);
-        using var provider = services.BuildServiceProvider();
-        var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
-
-        await dispatcher.DispatchAsync(Work(
-            CommsMessageType.OcppFrame,
-            Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"),
-            protocol: OcppProtocols.Ocpp16));
-
-        otherRouterMock.Verify(
-            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
-        _routerMock.Verify(
-            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData(OcppProtocols.Ocpp16)]
-    public async Task DropEnvelopesWithEmptyOrUnregisteredProtocol(string protocol)
-    {
-        await CreateDispatcher().DispatchAsync(Work(
-            CommsMessageType.OcppFrame,
-            Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]"),
-            protocol: protocol));
-
-        _routerMock.VerifyNoOtherCalls();
-        _loggerMock.Verify(l => l.Log(
-            LogLevel.Error,
-            It.IsAny<EventId>(),
-            It.IsAny<It.IsAnyType>(),
-            It.IsAny<Exception?>(),
-            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task DropLegacyFrameTypesAndKeepRunning()
+    public async Task DispatchCommsToTheOcppCommsHandler()
     {
         _routerMock
             .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var dispatcher = CreateDispatcher();
-        await dispatcher.DispatchAsync(
-            Work(CommsMessageType.OcppRequest, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
-        await dispatcher.DispatchAsync(
-            Work(CommsMessageType.OcppResponse, Encoding.UTF8.GetBytes("[3,\"req-1\",{}]")));
-        await dispatcher.DispatchAsync(
-            Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-2\",\"BootNotification\",{}]")));
-
-        _routerMock.Verify(
-            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task DropMalformedEnvelopesAndKeepRunning()
-    {
-        _routerMock
-            .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var dispatcher = CreateDispatcher();
-        await dispatcher.DispatchAsync([0xFF, 0xFF, 0xFF, 0xFF]);
-        await dispatcher.DispatchAsync(
+        await CreateDispatcher().DispatchAsync(
             Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
 
         _routerMock.Verify(
@@ -239,7 +121,7 @@ public class CoreMessageDispatcherShould : IDisposable
                 RequestId = requestId,
                 Refresh = true,
             },
-        }.ToByteArray());
+        });
 
         Assert.Equal(ROUTING_KEY, channel);
         var reply = QueuedMessageResponse.Parser.ParseFrom(published);
@@ -260,6 +142,7 @@ public class CoreMessageDispatcherShould : IDisposable
             .ReturnsAsync(true);
         var services = new ServiceCollection();
         services.AddScoped<IChargerCredentialRotationService>(_ => rotations.Object);
+        services.AddScoped<KeyLoginReportHandler>();
         using var provider = services.BuildServiceProvider();
         var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
 
@@ -268,7 +151,7 @@ public class CoreMessageDispatcherShould : IDisposable
             ClientIdentifier = CLIENT_ID,
             RoutingKey = ROUTING_KEY,
             KeyLoginReport = new ChargerKeyLoginReport { KeyVersion = 3 },
-        }.ToByteArray());
+        });
 
         rotations.Verify(
             r => r.PromotePendingKeyAsync(CLIENT_ID, 3, It.IsAny<CancellationToken>()),
@@ -277,42 +160,55 @@ public class CoreMessageDispatcherShould : IDisposable
     }
 
     [Fact]
-    public async Task WorkerDispatchesReceivedMessagesUntilStopped()
+    public async Task LogAnErrorWhenTheRotationServiceIsMissing()
     {
-        var frame = Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]");
-        var message = Work(CommsMessageType.OcppFrame, frame);
+        var services = new ServiceCollection();
+        services.AddScoped<KeyLoginReportHandler>();
+        using var provider = services.BuildServiceProvider();
+        var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
 
-        var handled = new TaskCompletionSource<IngressFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _routerMock
-            .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
-            .Callback<IngressFrame, CancellationToken>((f, _) => handled.TrySetResult(f))
-            .Returns(Task.CompletedTask);
+        await dispatcher.DispatchAsync(new QueuedMessageRequest
+        {
+            ClientIdentifier = CLIENT_ID,
+            RoutingKey = ROUTING_KEY,
+            KeyLoginReport = new ChargerKeyLoginReport { KeyVersion = 3 },
+        });
 
-        var calls = 0;
-        _receiverMock
-            .Setup(r => r.ReceiveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns<string, CancellationToken>(async (_, ct) =>
-            {
-                if (Interlocked.Increment(ref calls) == 1)
-                {
-                    return message;
-                }
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+    }
 
-                await Task.Delay(Timeout.Infinite, ct);
-                return null;
-            });
+    [Fact]
+    public async Task LogTheChargerIdWhenAHandlerThrows()
+    {
+        var rotations = new Mock<IChargerCredentialRotationService>();
+        rotations
+            .Setup(r => r.PromotePendingKeyAsync(CLIENT_ID, 3, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("rotation failed"));
+        var services = new ServiceCollection();
+        services.AddScoped<IChargerCredentialRotationService>(_ => rotations.Object);
+        services.AddScoped<KeyLoginReportHandler>();
+        using var provider = services.BuildServiceProvider();
+        var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
+        var request = new QueuedMessageRequest
+        {
+            ClientIdentifier = CLIENT_ID,
+            RoutingKey = ROUTING_KEY,
+            KeyLoginReport = new ChargerKeyLoginReport { KeyVersion = 3 },
+        };
 
-        var worker = new RedisWorkQueueWorker(
-            _receiverMock.Object,
-            _options,
-            CreateDispatcher(),
-            _workerLoggerMock.Object);
+        await dispatcher.DispatchAsync(request);
 
-        await worker.StartAsync(CancellationToken.None);
-        var dispatched = await handled.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await worker.StopAsync(CancellationToken.None);
-
-        Assert.Equal(CLIENT_ID, dispatched.ChargerId);
-        Assert.Equal(frame, dispatched.Payload);
+        _loggerMock.Verify(l => l.Log(
+            LogLevel.Error,
+            It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((message, _) =>
+                message.ToString()!.Contains(CLIENT_ID)),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 }

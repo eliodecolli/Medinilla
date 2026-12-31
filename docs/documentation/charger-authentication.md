@@ -132,8 +132,8 @@ replaced key.
 
 Login reporting uses `IChargerCredentialLoginReporter.ReportPendingKeyLoginAsync(chargerId, keyVersion)`.
 The monolith promotes the pending key directly. The split gateway publishes a `QueuedMessageRequest`
-with `KeyLoginReport { KeyVersion }` on the work queue, and Core's `CoreMessageDispatcher` calls
-`PromotePendingKeyAsync`. The split gateway allows the login as soon as the report is queued, so the
+with `KeyLoginReport { KeyVersion }` on the work queue, and Core's `KeyLoginReportHandler` (selected by
+`CoreMessageDispatcher`) calls `PromotePendingKeyAsync`. The split gateway allows the login as soon as the report is queued, so the
 old key still works until Core processes that report. If reporting fails, the authenticator logs a
 warning and still allows the login.
 
@@ -258,8 +258,9 @@ on the work queue (`medinilla.core.request`; the gateway binds `Comms:RequestQue
 protocol check and replies with a `QueuedMessageResponse` carrying
 `CredentialReply { RequestId, Status, Record }` on the gateway's delivery channel
 (`medinilla.ws.{instanceId}.response`). A pending-key login in the split deployment publishes the same
-envelope with `KeyLoginReport { KeyVersion }` instead; Core handles it before the payload and promotes
-the pending key without a reply. Until Core handles it, the old key still works. The delivery reader
+envelope with `KeyLoginReport { KeyVersion }` instead; Core selects `KeyLoginReportHandler` before the
+payload and promotes the pending key without a reply, and a missing rotation service is logged as an
+error by `CoreMessageDispatcher`. Until Core handles it, the old key still works. The delivery reader
 matches the reply by `RequestId`.
 
 Waiters for the same charger share one request; the tracker holds at most 1,000 pending requests,

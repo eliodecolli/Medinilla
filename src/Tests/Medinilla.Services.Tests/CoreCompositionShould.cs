@@ -38,6 +38,9 @@ public class CoreCompositionShould
         services.AssertSingle<BaseOcppRoutingTable>();
         services.AssertSingle<IChargerEventPublisher>();
         services.AssertSingle<IChargerCredentialNotifier>();
+        services.AssertSingle<RedisCredentialRequestHandler>();
+        services.AssertSingle<KeyLoginReportHandler>();
+        services.AssertSingle<OcppCommsHandler>();
         Assert.Equal(
             typeof(RedisChargerCredentialNotifier),
             Assert.Single(services, d => d.ServiceType == typeof(IChargerCredentialNotifier)).ImplementationType);
