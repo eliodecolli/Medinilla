@@ -1,4 +1,3 @@
-using Medinilla.Core;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;

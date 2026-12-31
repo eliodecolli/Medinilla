@@ -1,5 +1,4 @@
 using Medinilla.Core.Events;
-using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Services;
 

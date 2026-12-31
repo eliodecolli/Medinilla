@@ -6,7 +6,6 @@ using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models.ChargerConfig;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Constants;

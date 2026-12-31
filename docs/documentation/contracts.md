@@ -157,7 +157,7 @@ message ChargerKeyLoginReport {
 
 | Envelope | Queue | Written by | Read by |
 | --- | --- | --- | --- |
-| `QueuedMessageRequest` | `medinilla.core.request` (work queue, `RedisTransportOptions.WorkQueue`) | `RedisChargerIngress` (`Payload`), `RedisChargerCredentialSource` (`CredentialRequest`), `RedisChargerCredentialLoginReporter` (`KeyLoginReport`) | `RedisCoreMessageSource` → `CoreMessageDispatcher` |
+| `QueuedMessageRequest` | `medinilla.core.request` (work queue, `RedisTransportOptions.WorkQueue`) | `RedisChargerIngress` (`Payload`), `RedisChargerCredentialSource` (`CredentialRequest`), `RedisChargerCredentialLoginReporter` (`KeyLoginReport`) | `RedisWorkQueueWorker` → `CoreMessageDispatcher` |
 | `QueuedMessageResponse` | `medinilla.ws.{instanceId}.response` (`IInstanceIdentifier.RoutingKey`) | `ChargerTransport` (`Payload`), `RedisCredentialRequestHandler` (`CredentialReply`) | `RedisDeliveryReader` |
 
 The work queue is one shared list. Each gateway instance has its own delivery list; see

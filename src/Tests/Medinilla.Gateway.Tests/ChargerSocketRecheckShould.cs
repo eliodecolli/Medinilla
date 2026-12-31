@@ -1,5 +1,4 @@
 using Medinilla.Core.Abstractions.Security;
-using Medinilla.Core.Abstractions.Transport;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;

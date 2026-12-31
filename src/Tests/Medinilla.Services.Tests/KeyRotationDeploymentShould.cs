@@ -2,7 +2,6 @@ using System.Net;
 using Google.Protobuf;
 using System.Text;
 using Medinilla.Core;
-using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Core.Abstractions.WAMP;

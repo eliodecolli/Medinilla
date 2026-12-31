@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-
-namespace Medinilla.Core.DataAccess.Relational.Models.Audit;
+﻿namespace Medinilla.Core.DataAccess.Relational.Models.Audit;
 
 public class CommandExecution
 {

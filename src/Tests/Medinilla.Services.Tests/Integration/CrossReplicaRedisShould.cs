@@ -335,7 +335,7 @@ public class CrossReplicaRedisShould
             }
 
             await Replicas[replicaIndex % Replicas.Length].Dispatcher
-                .DispatchAsync(new WorkQueueMessage((byte[])value!));
+                .DispatchAsync((byte[])value!);
             return true;
         }
 

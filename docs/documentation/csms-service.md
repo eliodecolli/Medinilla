@@ -16,34 +16,19 @@ protocol registration.
 
 ```csharp
 internal sealed class RedisWorkQueueWorker(
-    ICoreMessageSource messageSource,
+    IReceiver receiver,
+    RedisTransportOptions options,
     CoreMessageDispatcher dispatcher,
     ILogger<RedisWorkQueueWorker> logger) : BackgroundService
 ```
 
-`ExecuteAsync` loops on `messageSource.ReceiveAsync(stoppingToken)` and dispatches each non-null message with `_ = Task.Run(() => dispatcher.DispatchAsync(message))`. Cancellation ends the loop; receive errors are logged and the loop continues. The core host opts in with `AddRedisWorkQueueWorker()`.
-
-`src/Core/Medinilla.Transport.Redis/Core/ICoreMessageSource.cs`
-
-```csharp
-public abstract record CoreMessage;
-public sealed record WorkQueueMessage(byte[] Envelope) : CoreMessage;
-
-public interface ICoreMessageSource
-{
-    Task<CoreMessage?> ReceiveAsync(CancellationToken ct);
-}
-```
+`ExecuteAsync` takes one of 100 slots (`GateLimit`) before each receive, calls `receiver.ReceiveAsync(options.WorkQueue, stoppingToken)` (default `medinilla.core.request`), and dispatches each non-null envelope with `_ = Task.Run(() => dispatcher.DispatchAsync(envelope))`. A null receive releases its slot and continues; receive errors are logged and release their slot. Cancellation ends the loop. On shutdown the worker waits for running handlers by reacquiring all 100 slots. The core host opts in with `AddRedisWorkQueueWorker()`.
 
 ## Work queue consumer
 
-`src/Core/Medinilla.Transport.Redis/Core/RedisCoreMessageSource.cs` — `internal sealed class RedisCoreMessageSource`
-
-Reads only `options.WorkQueue` (`medinilla.core.request`) through `IReceiver` and returns a `WorkQueueMessage` for each envelope.
-
 `src/Core/Medinilla.Transport.Redis/Core/CoreMessageDispatcher.cs` — `public sealed class CoreMessageDispatcher`
 
-`DispatchAsync(CoreMessage message)` creates a DI scope, parses `QueuedMessageRequest`, and handles two envelope kinds before the payload/protocol check: an envelope with `CredentialRequest` goes to `RedisCredentialRequestHandler` and returns; an envelope with `KeyLoginReport` goes to `IChargerCredentialRotationService.PromotePendingKeyAsync(clientIdentifier, KeyVersion)` when that service is registered and returns without a reply. Otherwise it dispatches its `Comms` payload to the keyed `IOcppCallRouter` for `Comms.Protocol`. An envelope with an empty protocol, or a protocol with no registered router, is logged at error level and dropped; there is no default protocol.
+`DispatchAsync(byte[] envelope)` creates a DI scope, parses `QueuedMessageRequest`, and handles two envelope kinds before the payload/protocol check: an envelope with `CredentialRequest` goes to `RedisCredentialRequestHandler` and returns; an envelope with `KeyLoginReport` goes to `IChargerCredentialRotationService.PromotePendingKeyAsync(clientIdentifier, KeyVersion)` when that service is registered and returns without a reply. Otherwise it dispatches its `Comms` payload to the keyed `IOcppCallRouter` for `Comms.Protocol`. An envelope with an empty protocol, or a protocol with no registered router, is logged at error level and dropped; there is no default protocol.
 
 | Message | Handler |
 | --- | --- |
@@ -54,7 +39,7 @@ Reads only `options.WorkQueue` (`medinilla.core.request`) through `IReceiver` an
 | `CommsMessageType.ClientDisconnect` | `HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier)` |
 | Anything else | Logged and dropped |
 
-A communications envelope without `Payload` is logged and dropped. Exceptions are caught and logged per message so malformed envelopes do not stop the worker.
+A communications envelope without `Payload` is logged and dropped. Exceptions are caught and logged per message with the envelope length so malformed envelopes do not stop the worker.
 
 ## Call router
 

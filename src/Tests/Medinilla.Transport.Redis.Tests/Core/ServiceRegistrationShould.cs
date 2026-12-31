@@ -3,7 +3,6 @@ using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.RealTime;
 using Medinilla.RealTime.Redis;
-using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Credentials;
 using Medinilla.Transport.Redis.Events;
@@ -35,7 +34,6 @@ public class ServiceRegistrationShould
 
         Assert.NotNull(resolved.GetRequiredService<IMessagePublisher>());
         Assert.NotNull(resolved.GetRequiredService<IReceiver>());
-        Assert.NotNull(resolved.GetRequiredService<ICoreMessageSource>());
         Assert.IsType<RedisChargerRouteTable>(resolved.GetRequiredService<IChargerRouteTable>());
         Assert.IsType<RedisRoutingTable>(resolved.GetRequiredService<BaseOcppRoutingTable>());
         Assert.IsType<ChargerTransport>(resolved.GetRequiredService<IChargerTransport>());

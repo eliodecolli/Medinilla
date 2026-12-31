@@ -1,8 +1,6 @@
-using Medinilla.Core;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.WAMP;
-using Medinilla.Core.Ocpp16;
 using Medinilla.Core.Ocpp16.Services;
 using Medinilla.Core.Routing;
 using Medinilla.Core.Services;

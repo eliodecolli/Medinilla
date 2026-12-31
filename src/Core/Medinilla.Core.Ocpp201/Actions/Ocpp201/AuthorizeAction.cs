@@ -1,4 +1,3 @@
-using Medinilla.Core.Authorization;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Services;

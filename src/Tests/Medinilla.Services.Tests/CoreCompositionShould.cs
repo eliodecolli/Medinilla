@@ -2,7 +2,6 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.Core.Ocpp201.Interfaces;
 using Medinilla.Services.Core;
 using Medinilla.Services.Tests.Integration;
 using Medinilla.Transport.Redis;

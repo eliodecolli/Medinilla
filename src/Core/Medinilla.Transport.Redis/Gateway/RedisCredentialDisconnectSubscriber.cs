@@ -1,4 +1,3 @@
-using Google.Protobuf;
 using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Credentials;

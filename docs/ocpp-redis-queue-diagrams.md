@@ -39,7 +39,6 @@ flowchart LR
 
     subgraph Core["Core.Service host (split Redis)"]
         LOOP["RedisWorkQueueWorker"]
-        SRC["RedisCoreMessageSource"]
         DISP["CoreMessageDispatcher"]
         CREDREQ["RedisCredentialRequestHandler"]
         ROT["ChargerProvisioningService<br/>IChargerCredentialRotationService"]
@@ -67,8 +66,7 @@ flowchart LR
     SUB -->|"CloseAsync"| REG
     DISC --> SUB
 
-    LOOP --> SRC
-    SRC -->|"BLPOP"| WORK
+    LOOP -->|"BLPOP"| WORK
     LOOP -->|"Task.Run"| DISP
     DISP --> CREDREQ
     DISP --> ROUTER
@@ -403,7 +401,6 @@ flowchart TD
 
     subgraph Core["Core.Service host (split Redis)"]
         WQ["RedisWorkQueueWorker"]
-        SRC["ICoreMessageSource<br/>RedisCoreMessageSource"]
         DISP["CoreMessageDispatcher"]
         REQ["RedisCredentialRequestHandler"]
         ROT["IChargerProvisioningService /<br/>IChargerCredentialRotationService<br/>ChargerProvisioningService"]
@@ -450,9 +447,8 @@ flowchart TD
     DS --> CONN
     RTGW --- KEY1
 
-    WQ --> SRC
     WQ --> DISP
-    SRC --> RECV
+    WQ --> RECV
     RECV -->|"BLPOP"| LIST1
     RECV -->|"BLPOP"| LIST2
     DISP --> REQ

@@ -7,7 +7,6 @@ using Medinilla.Core.Ocpp16.Configuration;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Interfaces.Services;
-using Medinilla.Core.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Medinilla.Core.Ocpp16.Services;

@@ -2,7 +2,6 @@ using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Events;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Core.Services;

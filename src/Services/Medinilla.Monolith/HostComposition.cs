@@ -8,10 +8,7 @@ using Medinilla.Sequencing;
 using Medinilla.Transport.InProcess;
 using Medinilla.Transport.Webhooks;
 using Medinilla.Transport.Webhooks.Configuration;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 
 namespace Medinilla.Services.Monolith;
 

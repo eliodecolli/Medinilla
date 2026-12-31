@@ -14,9 +14,6 @@ internal static class CoreRole
     {
         var producerMux = RedisUtils.ProducerConnectionMultiplexer;
 
-        services.AddSingleton<ICoreMessageSource>(sp =>
-            ActivatorUtilities.CreateInstance<RedisCoreMessageSource>(sp));
-
         services.TryAddSingleton<IChargerRouteTable>(sp => new RedisChargerRouteTable(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux)));
 

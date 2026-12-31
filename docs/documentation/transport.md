@@ -48,7 +48,7 @@ Registered as keyed singletons by `AddRedisMessaging` in `Messaging/Redis/RedisS
 | Key property | Value | Used by |
 | --- | --- | --- |
 | `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisChargerRouteTable`, `RedisChargerCredentialCache`, `RedisCredentialDisconnectBroadcaster`, `RedisChargerEventPublisher` |
-| `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (singleton `IReceiver`, used by `RedisCoreMessageSource` and `RedisDeliveryReader`), `RedisChargerEventFeed` |
+| `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (singleton `IReceiver`, used by `RedisWorkQueueWorker` and `RedisDeliveryReader`), `RedisChargerEventFeed` |
 | `RedisUtils.SubscriptionConnectionMultiplexer` | `medinilla.subscription` | `RedisCredentialDisconnectSubscriber` (gateway role) |
 
 Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so a process that never resolves a key never opens that connection; only the gateway role resolves the subscription key.
@@ -63,7 +63,6 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 | `IReceiver` | Singleton |
 | `IInstanceIdentifier` | Singleton |
 | `RedisDeliveryReader` | Scoped |
-| `ICoreMessageSource` (`RedisCoreMessageSource`) | Singleton |
 | `IChargerIngress` (`RedisChargerIngress`) | Scoped (Redis) or Singleton (`InProcessChargerIngress`) |
 | `IChargerTransport` (`ChargerTransport`) | Scoped (Redis) or Singleton (`InProcessChargerTransport`) |
 | `IChargerConnections` (`ConnectionRegistry`) | Singleton (registered by `AddOcppWebSocketGateway()`) |

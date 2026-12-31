@@ -1,8 +1,6 @@
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Webhooks;
 using Medinilla.Transport.Webhooks.Configuration;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Medinilla.Services.Webhooks;
 

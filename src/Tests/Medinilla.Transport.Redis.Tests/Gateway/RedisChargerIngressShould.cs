@@ -6,7 +6,6 @@ using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System.Text;
-using CommsMessage = Medinilla.Transport.Redis.Comms.Comms;
 
 namespace Medinilla.Transport.Redis.Tests.Gateway;
 

@@ -3,6 +3,7 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.RealTime;
+using Medinilla.RealTime.Redis;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Credentials;
@@ -19,7 +20,8 @@ public class CoreMessageDispatcherShould : IDisposable
     private const string CONNECTION_ID = "b2b0e0c6-4c62-4f0c-9a6d-4f5d9f2f9a11";
     private const string ROUTING_KEY = "medinilla.ws.deadbeef.response";
 
-    private readonly Mock<ICoreMessageSource> _messageSourceMock = new();
+    private readonly Mock<IReceiver> _receiverMock = new();
+    private readonly RedisTransportOptions _options = new();
     private readonly Mock<ILogger<CoreMessageDispatcher>> _loggerMock = new();
     private readonly Mock<ILogger<RedisWorkQueueWorker>> _workerLoggerMock = new();
     private readonly Mock<IOcppCallRouter> _routerMock = new();
@@ -42,13 +44,13 @@ public class CoreMessageDispatcherShould : IDisposable
     private CoreMessageDispatcher CreateDispatcher()
         => new(_serviceProvider, _loggerMock.Object);
 
-    private static WorkQueueMessage Work(
+    private static byte[] Work(
         CommsMessageType type,
         byte[] payload,
         string connectionId = CONNECTION_ID,
         string routingKey = ROUTING_KEY,
         string protocol = OcppProtocols.Ocpp201)
-        => new(new QueuedMessageRequest
+        => new QueuedMessageRequest
         {
             ClientIdentifier = CLIENT_ID,
             RoutingKey = routingKey,
@@ -60,9 +62,7 @@ public class CoreMessageDispatcherShould : IDisposable
                 Payload = ByteString.CopyFrom(payload),
                 Protocol = protocol,
             },
-        }.ToByteArray());
-
-    private sealed record UnknownMessage : CoreMessage;
+        }.ToByteArray();
 
     [Fact]
     public async Task DispatchOcppFramesToTheRouter()
@@ -186,23 +186,7 @@ public class CoreMessageDispatcherShould : IDisposable
             .Returns(Task.CompletedTask);
 
         var dispatcher = CreateDispatcher();
-        await dispatcher.DispatchAsync(new WorkQueueMessage([0xFF, 0xFF, 0xFF, 0xFF]));
-        await dispatcher.DispatchAsync(
-            Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
-
-        _routerMock.Verify(
-            r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task DropUnknownCoreMessagesAndKeepRunning()
-    {
-        _routerMock
-            .Setup(r => r.HandleFrameAsync(It.IsAny<IngressFrame>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var dispatcher = CreateDispatcher();
-        await dispatcher.DispatchAsync(new UnknownMessage());
+        await dispatcher.DispatchAsync([0xFF, 0xFF, 0xFF, 0xFF]);
         await dispatcher.DispatchAsync(
             Work(CommsMessageType.OcppFrame, Encoding.UTF8.GetBytes("[2,\"req-1\",\"BootNotification\",{}]")));
 
@@ -246,7 +230,7 @@ public class CoreMessageDispatcherShould : IDisposable
         using var provider = services.BuildServiceProvider();
         var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
 
-        await dispatcher.DispatchAsync(new WorkQueueMessage(new QueuedMessageRequest
+        await dispatcher.DispatchAsync(new QueuedMessageRequest
         {
             ClientIdentifier = CLIENT_ID,
             RoutingKey = ROUTING_KEY,
@@ -255,7 +239,7 @@ public class CoreMessageDispatcherShould : IDisposable
                 RequestId = requestId,
                 Refresh = true,
             },
-        }.ToByteArray()));
+        }.ToByteArray());
 
         Assert.Equal(ROUTING_KEY, channel);
         var reply = QueuedMessageResponse.Parser.ParseFrom(published);
@@ -279,12 +263,12 @@ public class CoreMessageDispatcherShould : IDisposable
         using var provider = services.BuildServiceProvider();
         var dispatcher = new CoreMessageDispatcher(provider, _loggerMock.Object);
 
-        await dispatcher.DispatchAsync(new WorkQueueMessage(new QueuedMessageRequest
+        await dispatcher.DispatchAsync(new QueuedMessageRequest
         {
             ClientIdentifier = CLIENT_ID,
             RoutingKey = ROUTING_KEY,
             KeyLoginReport = new ChargerKeyLoginReport { KeyVersion = 3 },
-        }.ToByteArray()));
+        }.ToByteArray());
 
         rotations.Verify(
             r => r.PromotePendingKeyAsync(CLIENT_ID, 3, It.IsAny<CancellationToken>()),
@@ -305,9 +289,9 @@ public class CoreMessageDispatcherShould : IDisposable
             .Returns(Task.CompletedTask);
 
         var calls = 0;
-        _messageSourceMock
-            .Setup(s => s.ReceiveAsync(It.IsAny<CancellationToken>()))
-            .Returns<CancellationToken>(async ct =>
+        _receiverMock
+            .Setup(r => r.ReceiveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns<string, CancellationToken>(async (_, ct) =>
             {
                 if (Interlocked.Increment(ref calls) == 1)
                 {
@@ -319,7 +303,8 @@ public class CoreMessageDispatcherShould : IDisposable
             });
 
         var worker = new RedisWorkQueueWorker(
-            _messageSourceMock.Object,
+            _receiverMock.Object,
+            _options,
             CreateDispatcher(),
             _workerLoggerMock.Object);
 

@@ -11,28 +11,16 @@ public sealed class CoreMessageDispatcher(
     IServiceProvider serviceProvider,
     ILogger<CoreMessageDispatcher> logger)
 {
-    public async Task DispatchAsync(CoreMessage message)
+    public async Task DispatchAsync(byte[] envelope)
     {
         try
         {
             using var scope = serviceProvider.CreateScope();
-
-            switch (message)
-            {
-                case WorkQueueMessage work:
-                    await DispatchWorkQueueAsync(scope.ServiceProvider, work.Envelope);
-                    break;
-
-                default:
-                    logger.LogWarning(
-                        "Dropping unsupported core message type {type}",
-                        message.GetType().Name);
-                    break;
-            }
+            await DispatchWorkQueueAsync(scope.ServiceProvider, envelope);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "InterfaceComms: error dispatching {messageType}", message.GetType().Name);
+            logger.LogError(ex, "InterfaceComms: error dispatching {length} byte envelope", envelope.Length);
         }
     }
 

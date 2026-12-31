@@ -11,7 +11,6 @@ using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Services;
 using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace Medinilla.Core.Ocpp16.Tests;
