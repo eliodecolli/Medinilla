@@ -5,15 +5,16 @@ using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Authorization;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Enums;
-using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Events;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Interfaces.Services;
 using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using AccountSettings = Medinilla.Core.DataAccess.Relational.Models.AccountSettings;
 using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
 using DbIdTokenType = Medinilla.Core.DataAccess.Relational.Enums.IdTokenType;
@@ -27,7 +28,7 @@ public sealed class TransactionService(
     IIdTokenService tokenService,
     IApplicationEventEmitter eventEmitter,
     TransactionLifecycleEventMapper lifecycleEventMapper,
-    ITransactionRecorder recorder,
+    Ocpp16SampleStore sampleStore,
     ConflictRetry conflictRetry) : ITransactionService
 {
     // Leaves room for the conversion from kilo units.
@@ -82,23 +83,26 @@ public sealed class TransactionService(
                 }
             }
 
-            var startOutcome = await recorder.StartAsync(new TransactionStarted(
-                station.Id,
-                OcppProtocols.Ocpp16,
-                WireId: null,
-                StartKey: startKey,
-                EvseId: null,
-                ConnectorId: request.ConnectorId,
-                PresentedToken: request.IdTag,
-                IdTokenId: token?.Id,
-                AuthorizationStatus: status.ToString(),
-                StartedAt: timestamp,
-                MeterStartWh: request.MeterStart));
+            var transaction = new Ocpp16Transaction
+            {
+                Id = Guid.NewGuid(),
+                ChargingStationId = station.Id,
+                StartKey = startKey,
+                ConnectorId = request.ConnectorId,
+                PresentedToken = request.IdTag,
+                IdTokenId = token?.Id,
+                AuthorizationStatus = status.ToString(),
+                StartedAt = timestamp,
+                MeterStartWh = request.MeterStart,
+                CreatedAt = TimestampPrecision.TruncateToMicroseconds(DateTime.UtcNow),
+                Version = 1,
+            };
+            context.Set<Ocpp16Transaction>().Add(transaction);
 
             return new StartWorkResult(
-                startOutcome.Transaction,
+                transaction,
                 station.AccountId,
-                startOutcome.WasNew,
+                WasNew: true,
                 status,
                 token?.ExpiryDate);
         });
@@ -133,7 +137,7 @@ public sealed class TransactionService(
             var station = await LoadStationAsync(clientIdentifier);
             var meterValues = request.MeterValue ?? [];
             var samples = MapSamples(meterValues, station.Account?.Settings);
-            Transaction? linked = null;
+            Ocpp16Transaction? linked = null;
 
             if (request.TransactionId is > 0)
             {
@@ -165,12 +169,11 @@ public sealed class TransactionService(
                 linked.Version++;
             }
 
-            await recorder.RecordSamplesAsync(new SamplesReported(
+            await sampleStore.RecordAsync(
                 station.Id,
                 linked?.Id,
-                EvseId: null,
                 request.ConnectorId,
-                samples));
+                samples);
             return 0;
         });
 
@@ -196,9 +199,9 @@ public sealed class TransactionService(
             // A merged stop leaves no open transaction behind, so its retry would otherwise look like a new stop.
             var replayed = await FindByStopKeyAsync(station.Id, stopKey);
 
-            Transaction? target = null;
-            List<Transaction>? stopCandidates = null;
-            List<Transaction> matchingCandidates = [];
+            Ocpp16Transaction? target = null;
+            List<Ocpp16Transaction>? stopCandidates = null;
+            List<Ocpp16Transaction> matchingCandidates = [];
             if (replayed is null && request.TransactionId == -1)
             {
                 stopCandidates = await FindStopCandidatesAsync(station.Id, timestamp, meterStop);
@@ -267,45 +270,75 @@ public sealed class TransactionService(
                         target.ReviewReason = null;
                     }
 
-                    var outcome = await recorder.StopAsync(new TransactionStopped(
-                        station.Id,
-                        target.Id,
-                        WireId: null,
-                        StopKey: request.TransactionId == -1 ? stopKey : null,
-                        Protocol: OcppProtocols.Ocpp16,
-                        ConnectorId: null,
-                        EndedAt: timestamp,
-                        MeterStopWh: meterStop,
-                        EnergyWh: energy,
-                        StopReason: reason,
-                        RawStopReason: rawReason,
-                        StopToken: hasIdTag ? request.IdTag : null,
-                        // Whoever stops a charge must not become the one who pays for it.
-                        IdTokenId: null,
-                        IdConfirmed: request.TransactionId > 0,
-                        ReviewReason: backwards ? TransactionReviewReason.MeterWentBackwards : null,
-                        PreserveExistingStop: true));
+                    var changed = false;
+                    if (target.EndedAt != timestamp)
+                    {
+                        target.EndedAt = timestamp;
+                        changed = true;
+                    }
+                    if (target.MeterStopWh != meterStop)
+                    {
+                        target.MeterStopWh = meterStop;
+                        changed = true;
+                    }
+                    if (energy.HasValue && target.EnergyWh != energy)
+                    {
+                        target.EnergyWh = energy;
+                        changed = true;
+                    }
+                    if (target.StopReason != reason)
+                    {
+                        target.StopReason = reason;
+                        changed = true;
+                    }
+                    if (rawReason is not null && target.RawStopReason != rawReason)
+                    {
+                        target.RawStopReason = rawReason;
+                        changed = true;
+                    }
+                    // IdTokenId stays as started: whoever stops a charge must not become the one who pays for it.
+                    var stopIdTag = hasIdTag ? request.IdTag : null;
+                    if (stopIdTag is not null && target.StopToken != stopIdTag)
+                    {
+                        target.StopToken = stopIdTag;
+                        changed = true;
+                    }
+                    if (request.TransactionId > 0 && !target.IdConfirmed)
+                    {
+                        target.IdConfirmed = true;
+                        changed = true;
+                    }
+                    if (backwards && target.ReviewReason != TransactionReviewReason.MeterWentBackwards)
+                    {
+                        target.ReviewReason = TransactionReviewReason.MeterWentBackwards;
+                        changed = true;
+                    }
+                    if (request.TransactionId == -1 && target.StopKey != stopKey)
+                    {
+                        target.StopKey = stopKey;
+                        changed = true;
+                    }
+                    if (changed)
+                    {
+                        target.Version++;
+                    }
 
                     var samples = MapSamples(request.TransactionData, station.Account?.Settings);
-                    await recorder.RecordSamplesAsync(new SamplesReported(
+                    await sampleStore.RecordAsync(
                         station.Id,
                         target.Id,
-                        EvseId: null,
                         target.ConnectorId,
-                        samples));
+                        samples);
 
-                    if (outcome.WasNewlyEnded)
+                    foreach (var centralToken in CentralTokens(station, target, stopToken))
                     {
-                        foreach (var centralToken in CentralTokens(station, target, stopToken))
-                        {
-                            await tokenService.ReleaseCentralToken(centralToken);
-                        }
+                        await tokenService.ReleaseCentralToken(centralToken);
                     }
 
                     return new StopWorkResult(
                         target,
                         station.AccountId,
-                        outcome.WasNewlyEnded,
+                        WasNewlyEnded: true,
                         status,
                         expiryDate,
                         timestamp);
@@ -315,23 +348,11 @@ public sealed class TransactionService(
                 var sameValue = target.MeterStopWh == meterStop;
                 if (!sameTime || !sameValue)
                 {
-                    await recorder.StopAsync(new TransactionStopped(
-                        station.Id,
-                        target.Id,
-                        WireId: null,
-                        StopKey: null,
-                        Protocol: OcppProtocols.Ocpp16,
-                        ConnectorId: null,
-                        EndedAt: timestamp,
-                        MeterStopWh: meterStop,
-                        EnergyWh: null,
-                        StopReason: null,
-                        RawStopReason: null,
-                        StopToken: null,
-                        IdTokenId: null,
-                        IdConfirmed: false,
-                        ReviewReason: TransactionReviewReason.ConflictingStop,
-                        PreserveExistingStop: true));
+                    if (target.ReviewReason != TransactionReviewReason.ConflictingStop)
+                    {
+                        target.ReviewReason = TransactionReviewReason.ConflictingStop;
+                        target.Version++;
+                    }
                 }
 
                 return new StopWorkResult(
@@ -359,28 +380,26 @@ public sealed class TransactionService(
             }
 
             var (stopReason, rawStopReason) = MapStopReason(request.Reason);
-            var unmatched = await recorder.StopAsync(new TransactionStopped(
-                station.Id,
-                TransactionId: null,
-                WireId: null,
-                StopKey: stopKey,
-                Protocol: OcppProtocols.Ocpp16,
-                ConnectorId: null,
-                EndedAt: timestamp,
-                MeterStopWh: meterStop,
-                EnergyWh: null,
-                StopReason: stopReason,
-                RawStopReason: rawStopReason,
-                StopToken: hasIdTag ? request.IdTag : null,
-                IdTokenId: null,
-                IdConfirmed: false,
-                ReviewReason: reviewReason,
-                PreserveExistingStop: true));
+            var unmatched = new Ocpp16Transaction
+            {
+                Id = Guid.NewGuid(),
+                ChargingStationId = station.Id,
+                StopKey = stopKey,
+                CreatedAt = TimestampPrecision.TruncateToMicroseconds(DateTime.UtcNow),
+                Version = 1,
+                EndedAt = timestamp,
+                MeterStopWh = meterStop,
+                StopReason = stopReason,
+                RawStopReason = rawStopReason,
+                StopToken = hasIdTag ? request.IdTag : null,
+                ReviewReason = reviewReason,
+            };
+            context.Set<Ocpp16Transaction>().Add(unmatched);
 
             return new StopWorkResult(
-                unmatched.Transaction,
+                unmatched,
                 station.AccountId,
-                unmatched.WasNewlyEnded,
+                WasNewlyEnded: true,
                 status,
                 expiryDate,
                 timestamp);
@@ -506,9 +525,9 @@ public sealed class TransactionService(
     private static bool SameToken(string? stored, string incoming) =>
         IdToken.NormalizeToken(stored ?? string.Empty) == IdToken.NormalizeToken(incoming);
 
-    private async Task<Transaction?> FindByStartKeyAsync(Guid stationId, string startKey)
+    private async Task<Ocpp16Transaction?> FindByStartKeyAsync(Guid stationId, string startKey)
     {
-        var local = context.Set<Transaction>().Local
+        var local = context.Set<Ocpp16Transaction>().Local
             .FirstOrDefault(transaction =>
                 transaction.ChargingStationId == stationId && transaction.StartKey == startKey);
         if (local is not null)
@@ -516,22 +535,21 @@ public sealed class TransactionService(
             return local;
         }
 
-        return await context.Set<Transaction>()
+        return await context.Set<Ocpp16Transaction>()
             .FirstOrDefaultAsync(transaction =>
                 transaction.ChargingStationId == stationId && transaction.StartKey == startKey);
     }
 
-    private Task<Transaction?> FindByStopKeyAsync(Guid stationId, string stopKey) =>
-        context.Set<Transaction>().FirstOrDefaultAsync(transaction =>
+    private Task<Ocpp16Transaction?> FindByStopKeyAsync(Guid stationId, string stopKey) =>
+        context.Set<Ocpp16Transaction>().FirstOrDefaultAsync(transaction =>
             transaction.ChargingStationId == stationId && transaction.StopKey == stopKey);
 
     // Unmatched stops have a number too, but no charger was ever given it.
-    private async Task<Transaction?> FindByNumberAsync(Guid stationId, int number)
+    private async Task<Ocpp16Transaction?> FindByNumberAsync(Guid stationId, int number)
     {
-        var local = context.Set<Transaction>().Local
+        var local = context.Set<Ocpp16Transaction>().Local
             .FirstOrDefault(transaction =>
                 transaction.ChargingStationId == stationId &&
-                transaction.Protocol == OcppProtocols.Ocpp16 &&
                 transaction.StartKey != null &&
                 transaction.Number == number);
         if (local is not null)
@@ -539,33 +557,30 @@ public sealed class TransactionService(
             return local;
         }
 
-        return await context.Set<Transaction>()
+        return await context.Set<Ocpp16Transaction>()
             .FirstOrDefaultAsync(transaction =>
                 transaction.ChargingStationId == stationId &&
-                transaction.Protocol == OcppProtocols.Ocpp16 &&
                 transaction.StartKey != null &&
                 transaction.Number == number);
     }
 
-    private async Task<List<Transaction>> LoadOpenTransactionsAsync(Guid stationId)
+    private async Task<List<Ocpp16Transaction>> LoadOpenTransactionsAsync(Guid stationId)
     {
-        var stored = await context.Set<Transaction>()
+        var stored = await context.Set<Ocpp16Transaction>()
             .Where(transaction =>
                 transaction.ChargingStationId == stationId &&
-                transaction.Protocol == OcppProtocols.Ocpp16 &&
                 transaction.EndedAt == null)
             .ToListAsync();
-        var local = context.Set<Transaction>().Local
+        var local = context.Set<Ocpp16Transaction>().Local
             .Where(transaction =>
                 transaction.ChargingStationId == stationId &&
-                transaction.Protocol == OcppProtocols.Ocpp16 &&
                 transaction.EndedAt == null &&
                 !stored.Contains(transaction));
         stored.AddRange(local);
         return stored;
     }
 
-    private async Task<List<Transaction>> FindStopCandidatesAsync(
+    private async Task<List<Ocpp16Transaction>> FindStopCandidatesAsync(
         Guid stationId,
         DateTime stopTimestamp,
         decimal meterStop)
@@ -582,7 +597,7 @@ public sealed class TransactionService(
             .ToList();
     }
 
-    private async Task<List<Transaction>> FindMeterValueCandidatesAsync(
+    private async Task<List<Ocpp16Transaction>> FindMeterValueCandidatesAsync(
         Guid stationId,
         int connectorId,
         DateTime timestamp)
@@ -603,9 +618,11 @@ public sealed class TransactionService(
             ? DateTime.UtcNow
             : meterValues.Min(meter => ToUtcTimestamp(meter.Timestamp));
 
-    private List<SampleReading> MapSamples(IEnumerable<MeterValue>? meterValues, AccountSettings? settings)
+    private List<Ocpp16TransactionSample> MapSamples(
+        IEnumerable<MeterValue>? meterValues,
+        AccountSettings? settings)
     {
-        var readings = new List<SampleReading>();
+        var readings = new List<Ocpp16TransactionSample>();
         if (meterValues is null)
         {
             return readings;
@@ -633,7 +650,7 @@ public sealed class TransactionService(
         return readings;
     }
 
-    private SampleReading? MapSample(SampledValue sample, DateTime timestamp)
+    private Ocpp16TransactionSample? MapSample(SampledValue sample, DateTime timestamp)
     {
         if (string.Equals(sample.Format, "SignedData", StringComparison.OrdinalIgnoreCase) ||
             (!string.IsNullOrWhiteSpace(sample.Format) &&
@@ -695,15 +712,16 @@ public sealed class TransactionService(
             }
         }
 
-        return new SampleReading(
-            timestamp,
-            measurand,
-            location,
-            context,
-            phase,
-            value,
-            sample.Unit,
-            0);
+        return new Ocpp16TransactionSample
+        {
+            Timestamp = timestamp,
+            Measurand = measurand,
+            Location = location,
+            Context = context,
+            Phase = phase,
+            Value = value,
+            Unit = sample.Unit ?? string.Empty,
+        };
     }
 
     private HashSet<Measurand>? ParseAllowedMeasurands(AccountSettings? settings)
@@ -770,7 +788,7 @@ public sealed class TransactionService(
 
     private static IEnumerable<DbIdToken> CentralTokens(
         ChargingStation station,
-        Transaction transaction,
+        Ocpp16Transaction transaction,
         DbIdToken? stopToken)
     {
         var tokens = new List<DbIdToken>();
@@ -800,14 +818,14 @@ public sealed class TransactionService(
         $"{transactionId}|{IdToken.NormalizeToken(stopToken ?? string.Empty)}|{timestamp:O}|{FormatDecimal(meterStop)}";
 
     private sealed record StartWorkResult(
-        Transaction Transaction,
+        Ocpp16Transaction Transaction,
         Guid AccountId,
         bool WasNew,
         AuthorizeStatusEnum Status,
         DateTime? ExpiryDate);
 
     private sealed record StopWorkResult(
-        Transaction Transaction,
+        Ocpp16Transaction Transaction,
         Guid AccountId,
         bool WasNewlyEnded,
         AuthorizeStatusEnum? Status,

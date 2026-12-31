@@ -8,6 +8,7 @@ using Medinilla.Core.Authorization;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Events;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Services;
@@ -15,7 +16,6 @@ using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
-using KernelTransaction = Medinilla.Core.DataAccess.Relational.Models.Transaction;
 
 namespace Medinilla.Persistence.Tests;
 
@@ -71,7 +71,7 @@ public class PostgresTransactionsShould : IAsyncLifetime
         Assert.Equal(ClientIdentifier, started.ChargerId);
 
         await using var verify = _database.CreateContext();
-        var stored = await verify.Set<KernelTransaction>().AsNoTracking().SingleAsync();
+        var stored = await verify.Set<Ocpp16Transaction>().AsNoTracking().SingleAsync();
         Assert.Equal(responses[0].TransactionId, stored.Number);
         Assert.Equal("Accepted", stored.AuthorizationStatus);
     }
@@ -117,7 +117,7 @@ public class PostgresTransactionsShould : IAsyncLifetime
         Assert.False(ended.HasReviewReason);
 
         await using var verify = _database.CreateContext();
-        var stored = await verify.Set<KernelTransaction>().AsNoTracking().SingleAsync();
+        var stored = await verify.Set<Ocpp16Transaction>().AsNoTracking().SingleAsync();
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(200m, stored.MeterStopWh);
         Assert.Equal(100m, stored.EnergyWh);
@@ -164,8 +164,8 @@ public class PostgresTransactionsShould : IAsyncLifetime
 
         Assert.All(responses, Assert.NotNull);
         await using var verify = _database.CreateContext();
-        var stored = await verify.Set<KernelTransaction>().AsNoTracking().SingleAsync();
-        var sample = await verify.Set<Medinilla.Core.DataAccess.Relational.Models.TransactionSample>()
+        var stored = await verify.Set<Ocpp16Transaction>().AsNoTracking().SingleAsync();
+        var sample = await verify.Set<Ocpp16TransactionSample>()
             .AsNoTracking()
             .SingleAsync();
         Assert.Equal(transactionId, stored.Number);
@@ -202,7 +202,7 @@ public class PostgresTransactionsShould : IAsyncLifetime
         Assert.False(ended.HasConsumptionWh);
 
         await using var verify = _database.CreateContext();
-        var stored = await verify.Set<KernelTransaction>().AsNoTracking().SingleAsync();
+        var stored = await verify.Set<Ocpp16Transaction>().AsNoTracking().SingleAsync();
         Assert.Equal(TransactionReviewReason.UnknownTransactionId, stored.ReviewReason);
         Assert.Equal(StartTime, stored.EndedAt);
         Assert.Equal(200m, stored.MeterStopWh);
@@ -236,7 +236,7 @@ public class PostgresTransactionsShould : IAsyncLifetime
         Assert.Equal(2, emitter.Count(WebhookEventTypes.TransactionStarted));
 
         await using var verify = _database.CreateContext();
-        var numbers = await verify.Set<KernelTransaction>()
+        var numbers = await verify.Set<Ocpp16Transaction>()
             .AsNoTracking()
             .OrderBy(transaction => transaction.Number)
             .Select(transaction => transaction.Number)
@@ -277,7 +277,7 @@ public class PostgresTransactionsShould : IAsyncLifetime
         new NoOpTokenService(),
         eventEmitter,
         new TransactionLifecycleEventMapper(),
-        new TransactionRecorder(context, NullLogger<TransactionRecorder>.Instance),
+        new Ocpp16SampleStore(context, NullLogger<Ocpp16SampleStore>.Instance),
         new ConflictRetry(context));
 
     private static StartTransactionRequest StartRequest(

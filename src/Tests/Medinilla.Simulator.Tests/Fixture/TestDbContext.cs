@@ -24,6 +24,9 @@ internal sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> opt
         modelBuilder.Entity<Transaction>()
             .Property(transaction => transaction.Number)
             .HasValueGenerator<SequentialNumberGenerator>();
+        modelBuilder.Entity<Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16Transaction>()
+            .Property(transaction => transaction.Number)
+            .HasValueGenerator<SequentialNumberGenerator>();
     }
 
     private sealed class SequentialNumberGenerator : ValueGenerator<int>

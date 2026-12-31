@@ -10,6 +10,8 @@ using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.DataAccess.Relational;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Services;
@@ -24,7 +26,7 @@ using Moq;
 using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
 using DbIdTokenType = Medinilla.Core.DataAccess.Relational.Enums.IdTokenType;
-using KernelTransaction = Medinilla.Core.DataAccess.Relational.Models.Transaction;
+using SharedTransaction = Medinilla.Core.DataAccess.Relational.Models.Transaction;
 
 namespace Medinilla.Core.Ocpp16.Tests;
 
@@ -38,6 +40,7 @@ public class TransactionActionsShould : IDisposable
     private readonly Mock<IIdTokenService> _tokenService = new();
     private readonly FakeApplicationEventEmitter _eventEmitter = new();
     private readonly RecordingLogger<TransactionService> _logger = new();
+    private readonly RecordingLogger<Ocpp16SampleStore> _sampleLogger = new();
     private readonly AuthorizeAction _authorizeAction;
     private readonly StartTransactionAction _startAction;
     private readonly MeterValuesAction _meterValuesAction;
@@ -60,7 +63,7 @@ public class TransactionActionsShould : IDisposable
             _tokenService.Object,
             _eventEmitter,
             new TransactionLifecycleEventMapper(),
-            new TransactionRecorder(_context, NullLogger<TransactionRecorder>.Instance),
+            new Ocpp16SampleStore(_context, _sampleLogger),
             new ConflictRetry(_context));
         _authorizeAction = new AuthorizeAction(service, NullLogger<AuthorizeAction>.Instance);
         _startAction = new StartTransactionAction(service, NullLogger<StartTransactionAction>.Instance);
@@ -151,8 +154,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(expectedStatus, stored.AuthorizationStatus);
         Assert.Equal("TAG", stored.PresentedToken);
         Assert.Equal(1, stored.ConnectorId);
-        Assert.Null(stored.EvseId);
-        Assert.Equal(OcppProtocols.Ocpp16, stored.Protocol);
         Assert.Equal(StartTime, stored.StartedAt);
         Assert.Equal(100m, stored.MeterStartWh);
         var webhook = Assert.Single(_eventEmitter.Events,
@@ -259,7 +260,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(3, capturedConnector);
         var stored = Assert.Single(await TransactionsAsync(station.Id));
         Assert.Equal(3, stored.ConnectorId);
-        Assert.Null(stored.EvseId);
         Assert.Equal("Blocked", stored.AuthorizationStatus);
     }
 
@@ -363,7 +363,7 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(result.Error);
         var sample = Assert.Single(await SamplesAsync(station.Id));
         Assert.Equal(fitting.Id, sample.TransactionId);
-        var storedFitting = await _context.Set<KernelTransaction>().AsNoTracking()
+        var storedFitting = await _context.Set<Ocpp16Transaction>().AsNoTracking()
             .SingleAsync(t => t.Id == fitting.Id);
         Assert.False(storedFitting.IdConfirmed);
     }
@@ -452,6 +452,62 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(first.Error);
         Assert.Null(second.Error);
         Assert.Single(await SamplesAsync(station.Id));
+    }
+
+    [Fact]
+    public async Task KeepTheFirstReadingAndLogAWarningWhenARepeatedValueDiffers()
+    {
+        var station = await AddStationAsync();
+        var start = await ExecuteStartAsync(StartPayload(1, "TAG", 100m, StartTime));
+        var transactionId = ReadResponse<StartTransactionResponse>(start).TransactionId;
+        var reading = Meter(StartTime.AddMinutes(1), Sample("100"));
+
+        await ExecuteMeterValuesAsync(MeterValuesPayload(1, transactionId, reading), "message-1");
+        await ExecuteMeterValuesAsync(MeterValuesPayload(1, transactionId, reading), "message-2");
+        await ExecuteMeterValuesAsync(
+            MeterValuesPayload(1, transactionId, Meter(StartTime.AddMinutes(1), Sample("200"))),
+            "message-3");
+
+        var stored = Assert.Single(await SamplesAsync(station.Id));
+        Assert.Equal(100m, stored.Value);
+        Assert.Single(_sampleLogger.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task SkipDuplicateReadingsWithinTheSameMessage()
+    {
+        var station = await AddStationAsync();
+
+        var result = await ExecuteMeterValuesAsync(MeterValuesPayload(
+            1,
+            null,
+            Meter(StartTime, Sample("100"), Sample("200"), Sample("100"))));
+
+        Assert.Null(result.Error);
+        var stored = Assert.Single(await SamplesAsync(station.Id));
+        Assert.Equal(100m, stored.Value);
+        Assert.Single(_sampleLogger.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task TruncateStoredTimestampsToMicroseconds()
+    {
+        var station = await AddStationAsync();
+        var timestampWithSubMicrosecondTicks = StartTime.AddTicks(7);
+        var start = await ExecuteStartAsync(
+            StartPayload(1, "TAG", 100m, timestampWithSubMicrosecondTicks));
+        var transactionId = ReadResponse<StartTransactionResponse>(start).TransactionId;
+
+        await ExecuteMeterValuesAsync(MeterValuesPayload(
+            1,
+            transactionId,
+            Meter(timestampWithSubMicrosecondTicks, Sample("100"))));
+
+        var stored = Assert.Single(await TransactionsAsync(station.Id));
+        Assert.Equal(StartTime, stored.StartedAt);
+        var sample = Assert.Single(await SamplesAsync(station.Id));
+        Assert.Equal(StartTime, sample.Timestamp);
+        Assert.Equal(0, sample.Timestamp.Ticks % TimeSpan.TicksPerMicrosecond);
     }
 
     [Fact]
@@ -647,7 +703,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal("Invalid", root.GetProperty("idTagInfo").GetProperty("status").GetString());
         var stored = Assert.Single(await TransactionsAsync(station.Id));
         Assert.True(stored.Number > 0);
-        Assert.Equal(OcppProtocols.Ocpp16, stored.Protocol);
         Assert.Null(stored.StartedAt);
         Assert.Null(stored.MeterStartWh);
         Assert.Null(stored.ConnectorId);
@@ -699,14 +754,14 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(result.Error);
         var root = ResponseSchemaAssertions.AssertMatches("StopTransactionResponse", result.Result!.Payload);
         Assert.Equal("Accepted", root.GetProperty("idTagInfo").GetProperty("status").GetString());
-        var storedCandidate = await _context.Set<KernelTransaction>().AsNoTracking()
+        var storedCandidate = await _context.Set<Ocpp16Transaction>().AsNoTracking()
             .SingleAsync(t => t.Id == candidate.Id);
         Assert.Equal(EndTime, storedCandidate.EndedAt);
         Assert.Equal(100m, storedCandidate.EnergyWh);
         Assert.Equal("tag-a", storedCandidate.StopToken);
         Assert.Equal(TransactionStopReason.EVDisconnected, storedCandidate.StopReason);
         Assert.False(storedCandidate.IdConfirmed);
-        var storedOther = await _context.Set<KernelTransaction>().AsNoTracking()
+        var storedOther = await _context.Set<Ocpp16Transaction>().AsNoTracking()
             .SingleAsync(t => t.Id == other.Id);
         Assert.Null(storedOther.EndedAt);
         var stationTransactions = await TransactionsAsync(station.Id);
@@ -911,8 +966,8 @@ public class TransactionActionsShould : IDisposable
         var otherStation = await AddStationAsync("station-2");
         var valid = await AddTransactionAsync(station, "TAG", connectorId: 1,
             startedAt: StartTime, meterStart: 100m);
-        var wrongProtocol = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 100m, protocol: OcppProtocols.Ocpp201);
+        var wrongProtocol = await AddSharedTransactionAsync(station, "TAG", OcppProtocols.Ocpp201, connectorId: 1,
+            startedAt: StartTime, meterStart: 100m);
         var confirmed = await AddTransactionAsync(station, "TAG", connectorId: 1,
             startedAt: StartTime, meterStart: 100m, idConfirmed: true);
         var superseded = await AddTransactionAsync(station, "TAG", connectorId: 1,
@@ -928,22 +983,25 @@ public class TransactionActionsShould : IDisposable
         var result = await ExecuteStopAsync(StopPayload(-1, 200m, EndTime, idTag: "TAG"));
 
         Assert.Null(result.Error);
-        var storedValid = await _context.Set<KernelTransaction>().AsNoTracking()
+        var storedValid = await _context.Set<Ocpp16Transaction>().AsNoTracking()
             .SingleAsync(t => t.Id == valid.Id);
         Assert.Equal(EndTime, storedValid.EndedAt);
         Assert.Equal(100m, storedValid.EnergyWh);
+        var storedShared = await _context.Set<SharedTransaction>().AsNoTracking()
+            .SingleAsync(t => t.Id == wrongProtocol.Id);
+        Assert.Null(storedShared.EndedAt);
         foreach (var excludedId in new[]
                  {
-                     wrongProtocol.Id, confirmed.Id, superseded.Id,
+                     confirmed.Id, superseded.Id,
                      startedLate.Id, meterStartTooHigh.Id, otherCharger.Id,
                  })
         {
-            var excluded = await _context.Set<KernelTransaction>().AsNoTracking()
+            var excluded = await _context.Set<Ocpp16Transaction>().AsNoTracking()
                 .SingleAsync(t => t.Id == excludedId);
             Assert.Null(excluded.EndedAt);
         }
         var stationTransactions = await TransactionsAsync(station.Id);
-        Assert.Equal(6, stationTransactions.Count);
+        Assert.Equal(5, stationTransactions.Count);
         Assert.DoesNotContain(stationTransactions,
             t => t.ReviewReason == TransactionReviewReason.StopWithoutId);
     }
@@ -1152,21 +1210,19 @@ public class TransactionActionsShould : IDisposable
         return entity;
     }
 
-    private async Task<KernelTransaction> AddTransactionAsync(
+    private async Task<Ocpp16Transaction> AddTransactionAsync(
         ChargingStation station,
         string presentedToken,
         int connectorId = 1,
         DateTime? startedAt = null,
         decimal meterStart = 100m,
-        string protocol = OcppProtocols.Ocpp16,
         bool idConfirmed = false,
         TransactionReviewReason? reviewReason = null)
     {
-        var transaction = new KernelTransaction
+        var transaction = new Ocpp16Transaction
         {
             Id = Guid.NewGuid(),
             ChargingStationId = station.Id,
-            Protocol = protocol,
             StartKey = Guid.NewGuid().ToString(),
             ConnectorId = connectorId,
             PresentedToken = presentedToken,
@@ -1178,20 +1234,47 @@ public class TransactionActionsShould : IDisposable
             CreatedAt = startedAt ?? StartTime,
             Version = 1,
         };
-        _context.Set<KernelTransaction>().Add(transaction);
+        _context.Set<Ocpp16Transaction>().Add(transaction);
         await _context.SaveChangesAsync();
         return transaction;
     }
 
-    private async Task<List<KernelTransaction>> TransactionsAsync(Guid stationId) =>
-        await _context.Set<KernelTransaction>()
+    private async Task<SharedTransaction> AddSharedTransactionAsync(
+        ChargingStation station,
+        string presentedToken,
+        string protocol,
+        int connectorId = 1,
+        DateTime? startedAt = null,
+        decimal meterStart = 100m)
+    {
+        var transaction = new SharedTransaction
+        {
+            Id = Guid.NewGuid(),
+            ChargingStationId = station.Id,
+            Protocol = protocol,
+            WireId = Guid.NewGuid().ToString(),
+            ConnectorId = connectorId,
+            PresentedToken = presentedToken,
+            AuthorizationStatus = "Accepted",
+            StartedAt = startedAt ?? StartTime,
+            MeterStartWh = meterStart,
+            CreatedAt = startedAt ?? StartTime,
+            Version = 1,
+        };
+        _context.Set<SharedTransaction>().Add(transaction);
+        await _context.SaveChangesAsync();
+        return transaction;
+    }
+
+    private async Task<List<Ocpp16Transaction>> TransactionsAsync(Guid stationId) =>
+        await _context.Set<Ocpp16Transaction>()
             .AsNoTracking()
             .Where(transaction => transaction.ChargingStationId == stationId)
             .OrderBy(transaction => transaction.Number)
             .ToListAsync();
 
-    private async Task<List<TransactionSample>> SamplesAsync(Guid stationId) =>
-        await _context.Set<TransactionSample>()
+    private async Task<List<Ocpp16TransactionSample>> SamplesAsync(Guid stationId) =>
+        await _context.Set<Ocpp16TransactionSample>()
             .AsNoTracking()
             .Where(sample => sample.ChargingStationId == stationId)
             .OrderBy(sample => sample.Timestamp)
@@ -1235,13 +1318,16 @@ public class TransactionActionsShould : IDisposable
     }
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options, [])
+        : MedinillaOcppDbContext(options, [new Ocpp16EntityModelContributor()])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
             modelBuilder.Entity<AuthorizationDetails>().Ignore(details => details.AuthBlob);
-            modelBuilder.Entity<KernelTransaction>()
+            modelBuilder.Entity<Ocpp16Transaction>()
+                .Property(transaction => transaction.Number)
+                .HasValueGenerator<SequentialNumberGenerator>();
+            modelBuilder.Entity<SharedTransaction>()
                 .Property(transaction => transaction.Number)
                 .HasValueGenerator<SequentialNumberGenerator>();
         }

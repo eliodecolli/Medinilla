@@ -90,11 +90,11 @@ public sealed class TransactionRecorder(
 
         foreach (var reading in fact.Samples)
         {
-            var (value, unit) = UnitNormalizer.Normalize(reading.Value, reading.Unit, reading.Multiplier);
-            if (string.IsNullOrWhiteSpace(reading.Unit) && !IsEnergy(reading.Measurand))
-            {
-                unit = string.Empty;
-            }
+            var (value, unit) = UnitNormalizer.Normalize(
+                reading.Value,
+                reading.Unit,
+                reading.Measurand,
+                reading.Multiplier);
             var timestamp = TimestampPrecision.TruncateToMicroseconds(reading.Timestamp);
             var key = new SampleKey(
                 fact.ChargingStationId,
@@ -343,10 +343,6 @@ public sealed class TransactionRecorder(
 
         return changed;
     }
-
-    // Wh is the protocols' default unit for energy only.
-    private static bool IsEnergy(Measurand measurand) =>
-        measurand.ToString().StartsWith("Energy", StringComparison.Ordinal);
 
     private static SampleKey KeyOf(Guid chargingStationId, TransactionSample sample) =>
         new(

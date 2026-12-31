@@ -1,3 +1,5 @@
+using Medinilla.Core.DataAccess.Relational.Enums;
+
 namespace Medinilla.Core.Services;
 
 public static class UnitNormalizer
@@ -17,7 +19,11 @@ public static class UnitNormalizer
             ["kvar"] = (1000m, "var"),
         };
 
-    public static (decimal Value, string Unit) Normalize(decimal value, string? unit, int multiplier = 0)
+    public static (decimal Value, string Unit) Normalize(
+        decimal value,
+        string? unit,
+        Measurand measurand,
+        int multiplier = 0)
     {
         var steps = Math.Min(Math.Abs((long)multiplier), 57);
         for (var i = 0; i < steps; i++)
@@ -27,7 +33,7 @@ public static class UnitNormalizer
 
         if (string.IsNullOrWhiteSpace(unit))
         {
-            return (value, "Wh");
+            return (value, IsEnergy(measurand) ? "Wh" : string.Empty);
         }
 
         if (!Units.TryGetValue(unit, out var normalization))
@@ -37,4 +43,8 @@ public static class UnitNormalizer
 
         return (value * normalization.Factor, normalization.Unit);
     }
+
+    // Wh is the protocols' default unit for energy only.
+    private static bool IsEnergy(Measurand measurand) =>
+        measurand.ToString().StartsWith("Energy", StringComparison.Ordinal);
 }

@@ -530,6 +530,144 @@ namespace Medinilla.Persistence.Migrations
                     b.ToTable("core_transaction_samples", (string)null);
                 });
 
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16Transaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AuthorizationStatus")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ChargingStationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("ConnectorId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EndedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("EnergyWh")
+                        .HasColumnType("numeric");
+
+                    b.Property<bool>("IdConfirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("IdTokenId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("MeterStartWh")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("MeterStopWh")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("Number")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Number"));
+
+                    b.Property<string>("PresentedToken")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RawStopReason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReviewReason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StartKey")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("StopKey")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StopReason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StopToken")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IdTokenId");
+
+                    b.HasIndex("Number")
+                        .IsUnique();
+
+                    b.HasIndex("ChargingStationId", "StartKey")
+                        .IsUnique();
+
+                    b.HasIndex("ChargingStationId", "StopKey")
+                        .IsUnique();
+
+                    b.ToTable("core_ocpp16_transactions", (string)null);
+                });
+
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16TransactionSample", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ChargingStationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("ConnectorId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Context")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Measurand")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Phase")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("TransactionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TransactionId");
+
+                    b.HasIndex("ChargingStationId", "TransactionId", "ConnectorId", "Timestamp", "Measurand", "Location", "Context", "Phase")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ChargingStationId", "TransactionId", "ConnectorId", "Timestamp", "Measurand", "Location", "Context", "Phase"), false);
+
+                    b.ToTable("core_ocpp16_transaction_samples", (string)null);
+                });
+
             modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.PendingConfigurationChange", b =>
                 {
                     b.Property<Guid>("Id")
@@ -930,6 +1068,42 @@ namespace Medinilla.Persistence.Migrations
                     b.Navigation("Transaction");
                 });
 
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16Transaction", b =>
+                {
+                    b.HasOne("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", "ChargingStation")
+                        .WithMany()
+                        .HasForeignKey("ChargingStationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken", "IdToken")
+                        .WithMany()
+                        .HasForeignKey("IdTokenId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("ChargingStation");
+
+                    b.Navigation("IdToken");
+                });
+
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16TransactionSample", b =>
+                {
+                    b.HasOne("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", "ChargingStation")
+                        .WithMany()
+                        .HasForeignKey("ChargingStationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16Transaction", "Transaction")
+                        .WithMany("Samples")
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("ChargingStation");
+
+                    b.Navigation("Transaction");
+                });
+
             modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.PendingConfigurationChange", b =>
                 {
                     b.HasOne("Medinilla.Core.DataAccess.Relational.Models.ChargingStation", "ChargingStation")
@@ -1027,6 +1201,11 @@ namespace Medinilla.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Medinilla.Core.DataAccess.Relational.Models.Transaction", b =>
+                {
+                    b.Navigation("Samples");
+                });
+
+            modelBuilder.Entity("Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16Transaction", b =>
                 {
                     b.Navigation("Samples");
                 });
