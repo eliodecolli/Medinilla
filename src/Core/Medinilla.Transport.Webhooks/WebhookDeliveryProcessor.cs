@@ -1,6 +1,5 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Events;
-using Medinilla.Transport.Webhooks.Configuration;
 using Medinilla.Transport.Webhooks.Delivery;
 using Microsoft.Extensions.Logging;
 

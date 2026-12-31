@@ -1,5 +1,4 @@
 using Medinilla.Core.DataAccess.Relational;
-using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.Configuration;
 using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;

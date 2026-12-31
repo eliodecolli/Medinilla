@@ -39,9 +39,10 @@ flowchart LR
 
     subgraph Core["Core.Service host (split Redis)"]
         LOOP["RedisWorkQueueWorker"]
-        SRC["RedisCoreMessageSource"]
         DISP["CoreMessageDispatcher"]
         CREDREQ["RedisCredentialRequestHandler"]
+        KEYLOGIN["KeyLoginReportHandler"]
+        COMMS["OcppCommsHandler"]
         ROT["ChargerProvisioningService<br/>IChargerCredentialRotationService"]
         O16["Ocpp16ConfigurationOperations"]
         ROUTER["OcppCallRouter<br/>keyed by protocol"]
@@ -67,12 +68,13 @@ flowchart LR
     SUB -->|"CloseAsync"| REG
     DISC --> SUB
 
-    LOOP --> SRC
-    SRC -->|"BLPOP"| WORK
+    LOOP -->|"BLPOP"| WORK
     LOOP -->|"Task.Run"| DISP
     DISP --> CREDREQ
-    DISP --> ROUTER
-    DISP -->|"KeyLoginReport"| ROT
+    DISP --> KEYLOGIN
+    DISP --> COMMS
+    KEYLOGIN -->|"PromotePendingKeyAsync"| ROT
+    COMMS --> ROUTER
     CREDREQ -->|"write cache if Found"| CACHE
     CREDREQ -->|"RPUSH CredentialReply"| DEL
     ROUTER -->|"GET"| ROUTE
@@ -109,7 +111,7 @@ sequenceDiagram
     alt inbound lane free
         GW->>R: RPUSH work queue<br/>QueuedMessageRequest(OcppFrame, protocol, connId, routingKey)
         R-->>C: RedisWorkQueueWorker BLPOP
-        C->>C: CoreMessageDispatcher -> keyed OcppCallRouter.HandleFrameAsync
+        C->>C: CoreMessageDispatcher -> OcppCommsHandler<br/>keyed OcppCallRouter.HandleFrameAsync
         C->>C: resolve action, validate boot state, execute
         C->>R: GET medinilla.ocpp.route.{c}
         Note over C: if no route, fall back to frame routingKey + connId
@@ -230,7 +232,7 @@ flowchart TD
         D1["ChargerSocket.EndAsync"] --> D2["ConnectionRegistry.Remove"]
         D2 --> D3["queue.Close() -> apply<br/>CALLERROR Error contacting charging station<br/>for in-flight and queued outbound CALLs"]
         D3 --> D4["RedisChargerIngress.DisconnectAsync<br/>unregister route if value matches<br/>RPUSH work queue ClientDisconnect"]
-        D4 --> D5["CoreMessageDispatcher -><br/>router.HandleDisconnectAsync (no-op)"]
+        D4 --> D5["CoreMessageDispatcher -> OcppCommsHandler -><br/>router.HandleDisconnectAsync (no-op)"]
     end
 
     subgraph Sweep["Sweep every SweepInterval (default 5s)"]
@@ -281,7 +283,7 @@ sequenceDiagram
     opt pending key matches
         GW->>R: RPUSH work queue<br/>QueuedMessageRequest(KeyLoginReport)
         Note over GW,C: gateway does not wait for promotion
-        R-->>C: CoreMessageDispatcher -> PromotePendingKeyAsync
+        R-->>C: CoreMessageDispatcher -> KeyLoginReportHandler<br/>PromotePendingKeyAsync
         C->>R: write cache, publish disconnect broadcast
     end
     alt allowed
@@ -403,9 +405,10 @@ flowchart TD
 
     subgraph Core["Core.Service host (split Redis)"]
         WQ["RedisWorkQueueWorker"]
-        SRC["ICoreMessageSource<br/>RedisCoreMessageSource"]
         DISP["CoreMessageDispatcher"]
         REQ["RedisCredentialRequestHandler"]
+        KEYLOGIN["KeyLoginReportHandler"]
+        COMMS["OcppCommsHandler"]
         ROT["IChargerProvisioningService /<br/>IChargerCredentialRotationService<br/>ChargerProvisioningService"]
         O16OPS["IOcpp16ConfigurationOperations<br/>Ocpp16ConfigurationOperations"]
         ROUTER["IOcppCallRouter keyed<br/>OcppCallRouter"]
@@ -450,14 +453,15 @@ flowchart TD
     DS --> CONN
     RTGW --- KEY1
 
-    WQ --> SRC
     WQ --> DISP
-    SRC --> RECV
+    WQ --> RECV
     RECV -->|"BLPOP"| LIST1
     RECV -->|"BLPOP"| LIST2
     DISP --> REQ
-    DISP --> ROT
-    DISP --> ROUTER
+    DISP --> KEYLOGIN
+    DISP --> COMMS
+    KEYLOGIN --> ROT
+    COMMS --> ROUTER
     REQ --> CWRITE
     REQ --> PUB
     ROT --> NOTIFY

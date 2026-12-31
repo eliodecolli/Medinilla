@@ -1,5 +1,3 @@
-using Medinilla.Core.Abstractions;
-
 namespace Medinilla.Core.Abstractions.Tests;
 
 public class OcppMessageParserShould

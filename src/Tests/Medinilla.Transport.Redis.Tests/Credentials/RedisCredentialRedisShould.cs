@@ -1,6 +1,6 @@
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Credentials;

@@ -1,4 +1,4 @@
-namespace Medinilla.RealTime;
+namespace Medinilla.Transport.Redis.Messaging;
 
 // A channel is an opaque logical name; each backend maps it to its own thing (a Redis list key today).
 // Delivery is at-most-once with no ack.

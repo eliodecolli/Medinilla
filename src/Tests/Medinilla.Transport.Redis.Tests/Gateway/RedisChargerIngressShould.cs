@@ -1,12 +1,11 @@
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Gateway;
 using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using System.Text;
-using CommsMessage = Medinilla.Transport.Redis.Comms.Comms;
 
 namespace Medinilla.Transport.Redis.Tests.Gateway;
 
@@ -68,7 +67,6 @@ public class RedisChargerIngressShould
         var envelope = QueuedMessageRequest.Parser.ParseFrom(raw);
         Assert.Equal(CLIENT_ID, envelope.ClientIdentifier);
         Assert.Equal(ROUTING_KEY, envelope.RoutingKey);
-        Assert.Equal(CLIENT_ID, envelope.Payload.ClientIdentifier);
         Assert.Equal(expectedType, envelope.Payload.MessageType);
         Assert.Equal(Session.ConnectionId, envelope.Payload.ConnectionIdentifier);
         Assert.Equal(PROTOCOL, envelope.Payload.Protocol);

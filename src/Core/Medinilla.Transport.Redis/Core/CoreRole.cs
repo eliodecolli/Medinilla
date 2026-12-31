@@ -1,6 +1,6 @@
 using Medinilla.Core.Abstractions.Security;
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Credentials;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,9 +14,6 @@ internal static class CoreRole
     {
         var producerMux = RedisUtils.ProducerConnectionMultiplexer;
 
-        services.AddSingleton<ICoreMessageSource>(sp =>
-            ActivatorUtilities.CreateInstance<RedisCoreMessageSource>(sp));
-
         services.TryAddSingleton<IChargerRouteTable>(sp => new RedisChargerRouteTable(
             sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux)));
 
@@ -28,6 +25,8 @@ internal static class CoreRole
                 sp.GetRequiredKeyedService<ConnectionMultiplexer>(producerMux).GetSubscriber()));
 
         services.AddScoped<RedisCredentialRequestHandler>();
+        services.AddScoped<KeyLoginReportHandler>();
+        services.AddScoped<OcppCommsHandler>();
         services.Replace(ServiceDescriptor.Scoped<IChargerCredentialNotifier, RedisChargerCredentialNotifier>());
         services.AddScoped<BaseOcppRoutingTable, RedisRoutingTable>();
         services.AddScoped<IChargerTransport, ChargerTransport>();

@@ -1,37 +1,78 @@
+using Google.Protobuf;
+using Medinilla.Transport.Redis.Messaging;
+using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Medinilla.Transport.Redis.Core;
 
 internal sealed class RedisWorkQueueWorker(
-    ICoreMessageSource messageSource,
+    IReceiver receiver,
+    RedisTransportOptions options,
     CoreMessageDispatcher dispatcher,
     ILogger<RedisWorkQueueWorker> logger) : BackgroundService
 {
+    internal const int GateLimit = 100;
+    private readonly SemaphoreSlim Gate = new SemaphoreSlim(GateLimit, GateLimit);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("Started core service...");
+        logger.LogInformation("Started Redis Work Queue worker...");
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var message = await messageSource.ReceiveAsync(stoppingToken);
-                if (message is null)
-                {
-                    continue;
-                }
-
-                _ = Task.Run(() => dispatcher.DispatchAsync(message));
+                await Gate.WaitAsync(stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
                 break;
             }
+            
+            try
+            {
+                var envelope = await receiver.ReceiveAsync(options.WorkQueue, stoppingToken);
+                if (envelope is null)
+                {
+                    Gate.Release();
+                    continue;
+                }
+
+                logger.LogInformation("[work-queue]: {len} bytes", envelope.Length);
+                var request = QueuedMessageRequest.Parser.ParseFrom(envelope);
+
+                _ = Task.Run(async () => {
+                    try
+                    {
+                        await dispatcher.DispatchAsync(request);
+                    }
+                    finally
+                    {
+                        Gate.Release();
+                    }
+                });
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                Gate.Release();
+                break;
+            }
+            catch (InvalidProtocolBufferException ex)
+            {
+                Gate.Release();
+                logger.LogError(ex, "Dropping malformed work queue envelope");
+            }
             catch (Exception ex)
             {
-                logger.LogError(ex, "InterfaceComms: error receiving from core message source");
+                Gate.Release();
+                logger.LogError(ex, "Error receiving work queue message");
             }
+        }
+
+        for (int i = 0; i < GateLimit; i++)
+        {
+            await Gate.WaitAsync();
         }
     }
 }

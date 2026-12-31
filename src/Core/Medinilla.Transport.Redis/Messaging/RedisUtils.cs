@@ -1,4 +1,4 @@
-﻿namespace Medinilla.RealTime.Redis;
+﻿namespace Medinilla.Transport.Redis.Messaging;
 
 public static class RedisUtils
 {

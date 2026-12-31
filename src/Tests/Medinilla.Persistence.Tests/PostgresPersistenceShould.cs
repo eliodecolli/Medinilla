@@ -8,7 +8,6 @@ using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.Events;
 using Medinilla.Core.Exceptions;
-using Medinilla.Core.Ocpp201.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;

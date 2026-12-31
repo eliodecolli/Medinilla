@@ -1,5 +1,3 @@
-using Medinilla.Core;
-using Medinilla.Core.Ocpp201;
 using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;

@@ -1,7 +1,7 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Core.Abstractions.Transport;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Microsoft.Extensions.Logging;
 using CommsMessage = Medinilla.Transport.Redis.Comms.Comms;
@@ -56,7 +56,6 @@ internal sealed class RedisChargerIngress(
             Payload = new CommsMessage
             {
                 MessageType = type,
-                ClientIdentifier = session.ChargerId,
                 Payload = payload is null ? ByteString.Empty : ByteString.CopyFrom(payload),
                 ConnectionIdentifier = session.ConnectionId,
                 Protocol = session.Protocol,

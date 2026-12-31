@@ -14,7 +14,7 @@ OCPP 2.0.1 and 1.6J chargers hold a WebSocket against a `Medinilla.Core.WebApi` 
 | --- | --- |
 | [Architecture](./architecture.md) | Kernel and modules, processes, queues, Redis keys, reply addressing |
 | [Components](./components.md) | Components, dependency rules, background work, host compositions |
-| [Contracts](./contracts.md) | Proto envelopes, credential messages, wire compatibility |
+| [Contracts](./contracts.md) | Proto envelopes, credential messages, parsing and delivery |
 | [Transport](./transport.md) | `IMessagePublisher` / `IReceiver`, Redis queue primitives and connections |
 | [Instance Identity](./instance-identity.md) | `IInstanceIdentifier`, delivery channel naming |
 | [Routing Table](./routing-table.md) | `BaseOcppRoutingTable`, keys, TTL, in-memory table |

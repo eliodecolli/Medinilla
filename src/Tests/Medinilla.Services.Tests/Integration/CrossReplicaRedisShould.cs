@@ -4,7 +4,7 @@ using Medinilla.Core.Abstractions.Transport;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Services;
 using Medinilla.Core.Routing;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Sequencing;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Comms;
@@ -335,7 +335,7 @@ public class CrossReplicaRedisShould
             }
 
             await Replicas[replicaIndex % Replicas.Length].Dispatcher
-                .DispatchAsync(new WorkQueueMessage((byte[])value!));
+                .DispatchAsync(QueuedMessageRequest.Parser.ParseFrom((byte[])value!));
             return true;
         }
 
@@ -406,10 +406,12 @@ public class CrossReplicaRedisShould
             };
 
             var dispatcherServices = new ServiceCollection();
+            dispatcherServices.AddLogging();
             foreach (var (protocol, router) in routers)
             {
                 dispatcherServices.AddKeyedSingleton<IOcppCallRouter>(protocol, (_, _) => router);
             }
+            dispatcherServices.AddScoped<OcppCommsHandler>();
 
             var dispatcherProvider = dispatcherServices.BuildServiceProvider();
             var dispatcher = new CoreMessageDispatcher(

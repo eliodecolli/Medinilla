@@ -1,5 +1,3 @@
-using Medinilla.Core.Abstractions.Events;
-
 namespace Medinilla.Core.Abstractions.Events;
 
 /// <summary>

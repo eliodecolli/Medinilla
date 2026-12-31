@@ -8,7 +8,7 @@ sidebar_position: 5
 
 Project: `Medinilla.Transport.Redis` (`src/Core/Medinilla.Transport.Redis`)
 
-`Messaging/` holds the RealTime queue primitives; their namespaces are `Medinilla.RealTime` and `Medinilla.RealTime.Redis`.
+`Messaging/` holds the queue primitives, in the `Medinilla.Transport.Redis.Messaging` namespace.
 
 ## Interfaces
 
@@ -21,7 +21,7 @@ public interface IMessagePublisher : IDisposable
 }
 ```
 
-`Messaging/Redis/RedisReceiverPrimitives.cs`
+`Messaging/IReceiver.cs`
 
 ```csharp
 public interface IReceiver : IDisposable
@@ -32,7 +32,7 @@ public interface IReceiver : IDisposable
 
 ## Redis implementations
 
-`Messaging/Redis/RedisQueue.cs`
+`Messaging/RedisQueue.cs`
 
 | Type | Command | Notes |
 | --- | --- | --- |
@@ -43,12 +43,12 @@ public interface IReceiver : IDisposable
 
 ## Connection multiplexers
 
-Registered as keyed singletons by `AddRedisMessaging` in `Messaging/Redis/RedisServiceCollectionExtensions.cs`. Keys are exposed on `RedisUtils`. `AddRedisTransport` calls `AddRedisMessaging` only when no `IMessagePublisher` is already registered; a pre-registered `IMessagePublisher` suppresses the keyed multiplexers, `IMessagePublisher` and `IReceiver` registrations.
+Registered as keyed singletons by `AddRedisMessaging` in `Messaging/RedisServiceCollectionExtensions.cs`. Keys are exposed on `RedisUtils`. `AddRedisTransport` calls `AddRedisMessaging` only when no `IMessagePublisher` is already registered; a pre-registered `IMessagePublisher` suppresses the keyed multiplexers, `IMessagePublisher` and `IReceiver` registrations.
 
 | Key property | Value | Used by |
 | --- | --- | --- |
 | `RedisUtils.ProducerConnectionMultiplexer` | `medinilla.producer` | `RedisSender`, `RedisRoutingTable`, `RedisChargerRouteTable`, `RedisChargerCredentialCache`, `RedisCredentialDisconnectBroadcaster`, `RedisChargerEventPublisher` |
-| `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (singleton `IReceiver`, used by `RedisCoreMessageSource` and `RedisDeliveryReader`), `RedisChargerEventFeed` |
+| `RedisUtils.ConsumerConnectionMultiplexer` | `medinilla.consumer` | `RedisReceiver` (singleton `IReceiver`, used by `RedisWorkQueueWorker` and `RedisDeliveryReader`), `RedisChargerEventFeed` |
 | `RedisUtils.SubscriptionConnectionMultiplexer` | `medinilla.subscription` | `RedisCredentialDisconnectSubscriber` (gateway role) |
 
 Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so a process that never resolves a key never opens that connection; only the gateway role resolves the subscription key.
@@ -63,7 +63,6 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 | `IReceiver` | Singleton |
 | `IInstanceIdentifier` | Singleton |
 | `RedisDeliveryReader` | Scoped |
-| `ICoreMessageSource` (`RedisCoreMessageSource`) | Singleton |
 | `IChargerIngress` (`RedisChargerIngress`) | Scoped (Redis) or Singleton (`InProcessChargerIngress`) |
 | `IChargerTransport` (`ChargerTransport`) | Scoped (Redis) or Singleton (`InProcessChargerTransport`) |
 | `IChargerConnections` (`ConnectionRegistry`) | Singleton (registered by `AddOcppWebSocketGateway()`) |
@@ -73,6 +72,7 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 | `IOcppMessageQueue` (`OcppJMessageQueue`) | Transient (one per `ChargerSocket`, registered by `AddOcppJSequencing()`) |
 | `BaseOcppRoutingTable` | Scoped (Redis) or Singleton (InProcess) |
 | `CoreMessageDispatcher` | Singleton |
+| `RedisCredentialRequestHandler`, `KeyLoginReportHandler`, `OcppCommsHandler` | Scoped |
 | `IChargerEventFeed` | Singleton (Redis or InProcess) |
 | `IChargerEventPublisher` | Scoped (Redis) or Singleton (InProcess) |
 | `ConnectionMultiplexer` (all keys) | Singleton |
@@ -81,7 +81,7 @@ Each multiplexer gets its own `ClientName`. Registrations are lazy factories, so
 
 ## Protocols
 
-The transport carries both OCPP 2.0.1 and OCPP 1.6J and does not parse frames. The gateway accepts `ocpp2.0.1` and `ocpp1.6` by default (`OcppProtocols`, `GatewayOptions.Protocols`; see [Gateway](./gateway.md#subprotocol-choice)). A session and its route store the negotiated subprotocol. `RedisChargerIngress` includes it in the work-queue `Comms` envelope. `CoreMessageDispatcher` resolves the keyed `IOcppCallRouter` for that protocol: `AddOcpp201()` registers `ocpp2.0.1` and `AddOcpp16()` registers `ocpp1.6`. It logs and drops an envelope whose protocol is empty or has no registered router. `InProcessChargerIngress` resolves the same keyed router directly.
+The transport carries both OCPP 2.0.1 and OCPP 1.6J and does not parse frames. The gateway accepts `ocpp2.0.1` and `ocpp1.6` by default (`OcppProtocols`, `GatewayOptions.Protocols`; see [Gateway](./gateway.md#subprotocol-choice)). A session and its route store the negotiated subprotocol. `RedisChargerIngress` includes it in the work-queue `Comms` envelope. The work-queue dispatcher selects `OcppCommsHandler`, which resolves the keyed `IOcppCallRouter` for that protocol: `AddOcpp201()` registers `ocpp2.0.1` and `AddOcpp16()` registers `ocpp1.6`. It logs and drops an envelope whose protocol is empty or has no registered router. `InProcessChargerIngress` resolves the same keyed router directly.
 
 ## Redis endpoint
 

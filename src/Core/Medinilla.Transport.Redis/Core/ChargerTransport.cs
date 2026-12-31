@@ -2,7 +2,7 @@ using Google.Protobuf;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Transport.Redis.Comms;
 using CommsMessage = Medinilla.Transport.Redis.Comms.Comms;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 
 namespace Medinilla.Transport.Redis.Core;
 
@@ -13,7 +13,6 @@ internal sealed class ChargerTransport(IMessagePublisher publisher) : IChargerTr
         var comms = new CommsMessage
         {
             MessageType = CommsMessageType.OcppFrame,
-            ClientIdentifier = chargerId,
             Payload = ByteString.CopyFrom(ocppFrame),
             ConnectionIdentifier = to.ConnectionId,
         };

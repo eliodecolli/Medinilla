@@ -14,12 +14,12 @@ sidebar_position: 10
 | 2 | `ChargerSocket.Consume` | Creates `ChargerSession(ChargerId, ConnectionId, Protocol)` with the negotiated subprotocol |
 | 3 | `ConnectionRegistry.Register` | Registers the socket for the charger before the route is registered (last registration wins) |
 | 4 | `ChargerSocket.Consume` | Calls `IChargerIngress.ConnectAsync(session)` |
-| 5 | `RedisChargerIngress.ConnectAsync` | Registers `ChargerRoute(IInstanceIdentifier.RoutingKey, session.ConnectionId, session.Protocol)` through `IChargerRouteTable.RegisterAsync`, writing `medinilla.ocpp.route.{chargerId}` as `routingKey\|connectionId\|protocol` with a 90-second TTL, and calls `GatewayRouteKeeper.Track`. No `ClientConnect` message is published. In-process, `InProcessChargerIngress` registers `ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol)` in `InMemoryChargerRouteTable` |
+| 5 | `RedisChargerIngress.ConnectAsync` | Registers `ChargerRoute(IInstanceIdentifier.RoutingKey, session.ConnectionId, session.Protocol)` through `IChargerRouteTable.RegisterAsync`, writing `medinilla.ocpp.route.{chargerId}` as `routingKey\|connectionId\|protocol` with a 90-second TTL, and calls `GatewayRouteKeeper.Track`. No connect message is published. In-process, `InProcessChargerIngress` registers `ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol)` in `InMemoryChargerRouteTable` |
 | 6 | `ChargerSocket.Consume` | For an authenticated connection with a credential version, rechecks `IChargerCredentialSource` immediately and then every 5 minutes; a revoked record or removed charger closes the socket, as does a record whose effective and pending key versions both differ from the authenticated version. A connection authenticated with the pending key stays open during rotation. See [Charger Authentication](./charger-authentication.md#live-connections) |
 | 7 | `ChargerSocket.Consume` | Starts the sweep loop: a `PeriodicTimer` for `queue.SweepInterval` calls `Apply(session, queue.Sweep())` (disabled when the interval is not positive) |
 | 8 | `ChargerSocket.Consume` | Enters the receive loop, passing each frame through `queue.FromCharger(frame)` and applying the returned actions: `ToCore` frames through `IChargerIngress.FrameAsync` first, then `ToCharger` frames written to the socket |
 
-On the core side no connect message arrives: Core ignores legacy `ClientConnect` (logged at debug) and reads the route key when addressing an outbound call or reply. `GatewayRouteKeeper` refreshes each tracked route every 30 seconds (`OcppSequencing.RouteRefreshInterval`); Core keeps no lane state. Each socket owns its queue.
+On the core side no connect message arrives: Core reads the route key when addressing an outbound call or reply. `GatewayRouteKeeper` refreshes each tracked route every 30 seconds (`OcppSequencing.RouteRefreshInterval`); Core keeps no lane state. Each socket owns its queue.
 
 ## Charger-initiated call
 
@@ -42,8 +42,9 @@ charger ──[2,"req-1","BootNotification",{}]──► ChargerSocket
                                                  ▼
                                     RedisWorkQueueWorker
                                       Task.Run -> CoreMessageDispatcher.DispatchAsync
-                                        keyed IOcppCallRouter for Payload.Protocol
-                                          validate -> action executes -> reply bytes
+                                        OcppCommsHandler
+                                          keyed IOcppCallRouter for Payload.Protocol
+                                            validate -> action executes -> reply bytes
                                                  │
                                     OcppCallRouter reply routing
                                       route table route, else frame routing key + connId
@@ -116,7 +117,7 @@ charger ──[3,"out-1",{}]──► ChargerSocket -> queue.FromCharger
 Apply -> IChargerIngress.FrameAsync (RedisChargerIngress publishes OcppFrame to medinilla.core.request)
         │
         ▼
-RedisWorkQueueWorker -> CoreMessageDispatcher -> keyed IOcppCallRouter.HandleFrameAsync
+RedisWorkQueueWorker -> CoreMessageDispatcher -> OcppCommsHandler -> keyed IOcppCallRouter.HandleFrameAsync
    OcppCallRouter.HandleOutboundReplyAsync:
      BaseOcppRoutingTable.TryGetValue(messageId) -> action; missing -> log and return
      BaseOcppRoutingTable.Remove(messageId)
@@ -169,7 +170,7 @@ Rules for the `ExecutionOutcome` a command returns (`Failed` becomes `Error`, `I
 
 ## OCPP 1.6
 
-OCPP 1.6 uses the same WebSocket endpoint, subprotocol negotiation, `ChargerSocket`, per-socket queue and `medinilla.core.request` envelope as 2.0.1. `ChargerSession.Protocol` is `ocpp1.6`; `CoreMessageDispatcher` selects the keyed `IOcppCallRouter` for `Payload.Protocol`. Replies use the same route table lookup and fallback. The 1.6 profile sets `ReplyToUnknownMessageType = false`, so unsupported message types are ignored; invalid CALLs get `FormationViolation` instead of `FormatViolation`.
+OCPP 1.6 uses the same WebSocket endpoint, subprotocol negotiation, `ChargerSocket`, per-socket queue and `medinilla.core.request` envelope as 2.0.1. `ChargerSession.Protocol` is `ocpp1.6`; `CoreMessageDispatcher` selects `OcppCommsHandler`, which selects the keyed `IOcppCallRouter` for `Payload.Protocol`. Replies use the same route table lookup and fallback. The 1.6 profile sets `ReplyToUnknownMessageType = false`, so unsupported message types are ignored; invalid CALLs get `FormationViolation` instead of `FormatViolation`.
 
 Charger-initiated actions registered for `ocpp1.6`: `BootNotification`, `Heartbeat`, `StatusNotification`, `DataTransfer`, `Authorize`, `StartTransaction`, `MeterValues`, `StopTransaction`. `Authorize` returns `IdTagInfo`; `Heartbeat` returns the current time; `StatusNotification` updates connector status (or station status when `connectorId` is 0) and emits the connector-status webhook; `DataTransfer` always returns `UnknownVendorId`. `BootNotification` updates station vendor, model and registration status, emits the bootup webhook, and is accepted for an unknown charger only when auto-registration is configured.
 
@@ -262,7 +263,7 @@ OCPP 1.6 `AuthorizationKey` rotation uses `Ocpp16Service.RotateAuthorizationKey`
 2. `OcppCallRouter.EnsureReachableAsync` checks the route and protocol before changing credentials. A missing route throws `ChargerNotConnectedException`. A route with another protocol records a failed `ChangeConfiguration` audit row and throws `OcppProtocolNotSupportedException`.
 3. `IChargerCredentialRotationService.StartRotationAsync` rejects a revoked credential, or an existing pending rotation when `replace_pending` is false, with `ProvisioningConflictException`. It stores the replacement key hash as pending with `PendingMessageId = messageId`, increments `Version`, leaves the effective key unchanged, and calls `IChargerCredentialNotifier.ChangedAsync(..., disconnect: false)`.
 4. `OcppCallRouter.SubmitCallAsync` sends the `ChangeConfiguration` CALL. A `ChargerNotConnectedException` or `OcppProtocolNotSupportedException` from submit cancels the pending rotation. A routing-table add or transport send failure leaves the pending rotation in place.
-5. `BasicChargerAuthenticator` accepts the pending key while one is stored and reports the pending-key login with the pending key version. The monolith calls `PromotePendingKeyAsync` directly; the gateway publishes `KeyLoginReport` on `medinilla.core.request` and Core's `CoreMessageDispatcher` calls `PromotePendingKeyAsync`. Promotion moves the pending hash to effective, sets `KeyVersion = PendingKeyVersion`, increments `Version`, clears pending, and notifies the credential cache with disconnect.
+5. `BasicChargerAuthenticator` accepts the pending key while one is stored and reports the pending-key login with the pending key version. The monolith calls `PromotePendingKeyAsync` directly; the gateway publishes `KeyLoginReport` on `medinilla.core.request` and Core's `KeyLoginReportHandler` (selected by `CoreMessageDispatcher`) calls `PromotePendingKeyAsync`. Promotion moves the pending hash to effective, sets `KeyVersion = PendingKeyVersion`, increments `Version`, clears pending, and notifies the credential cache with disconnect.
 6. `ChargerSocket` recheck accepts an authenticated version equal to either the effective or pending key version; another effective/pending version closes the socket with `Credential changed`.
 7. `ChangeConfigurationCommand.HandleResponse` handles the reply:
    - `Accepted`: `AcceptRotationAsync` promotes the pending key when no pending configuration change matched the message id.

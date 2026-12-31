@@ -1,5 +1,5 @@
 using Medinilla.Core.Abstractions.Sequencing;
-using Medinilla.RealTime.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
 

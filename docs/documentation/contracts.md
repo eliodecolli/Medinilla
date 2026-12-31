@@ -14,20 +14,15 @@ C# namespace: `Medinilla.Transport.Redis.Comms`
 
 ```proto
 enum CommsMessageType {
-    OcppRequest      = 0;   // legacy, not dispatched
-    OcppResponse     = 1;   // legacy, not dispatched
-    ClientDisconnect = 2;
-    OcppFrame        = 3;   // CALL, CALLRESULT or CALLERROR
-    ClientConnect    = 4;   // unused, ignored after the protocol check
+    OcppFrame        = 0;
+    ClientDisconnect = 1;
 }
 
 message Comms {
     CommsMessageType MessageType          = 1;
-    string           ClientIdentifier     = 2;
-    bytes            Payload              = 3;
-    string           ConnectionIdentifier = 4;
-    reserved 5;
-    string           Protocol             = 6;
+    string           ConnectionIdentifier = 2;
+    string           Protocol             = 3;
+    bytes            Payload              = 4;
 }
 ```
 
@@ -41,17 +36,15 @@ whose connection id is not the charger's latest registered connection.
 
 `Comms.Protocol` carries the negotiated subprotocol (`ocpp2.0.1` or `ocpp1.6`).
 `RedisChargerIngress` sets it on work-queue envelopes; `ChargerTransport` leaves it empty on
-delivery envelopes. `CoreMessageDispatcher` handles credential request and login report envelopes
-before the protocol check; for a `Comms` payload it logs and drops an envelope whose protocol is
-empty or has no registered router. There is no default router.
+delivery envelopes. `CoreMessageDispatcher` selects `RedisCredentialRequestHandler` for credential
+requests and `KeyLoginReportHandler` for login reports before `OcppCommsHandler` handles a `Comms`
+payload; `OcppCommsHandler` logs and drops an envelope whose protocol is empty or has no registered
+router. There is no default router.
 
 | Value | Name | Behaviour |
 | --- | --- | --- |
-| 0 | `OcppRequest` | Legacy type; `CoreMessageDispatcher` logs and drops it |
-| 1 | `OcppResponse` | Legacy type; `CoreMessageDispatcher` logs and drops it |
-| 2 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; dispatched to `IOcppCallRouter.HandleDisconnectAsync` |
-| 3 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
-| 4 | `ClientConnect` | Not published; `CoreMessageDispatcher` logs at debug and ignores it when the protocol resolves |
+| 0 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
+| 1 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; `OcppCommsHandler` dispatches it to `IOcppCallRouter.HandleDisconnectAsync` |
 
 ## `comms/QueuedMessage.proto`
 
@@ -77,11 +70,12 @@ message QueuedMessageResponse {
 - `CredentialRequest`: a gateway lookup for a charger credential. `RedisCredentialRequestHandler`
   looks it up through `IChargerCredentialSource`, writes the cache on `Found`, and publishes a
   `QueuedMessageResponse` with `CredentialReply` on the request's `RoutingKey`.
-- `KeyLoginReport`: a pending-key login report. `CoreMessageDispatcher` calls
-  `IChargerCredentialRotationService.PromotePendingKeyAsync(ClientIdentifier, KeyVersion)` when that
-  service is registered; there is no reply.
+- `KeyLoginReport`: a pending-key login report. `KeyLoginReportHandler` calls
+  `IChargerCredentialRotationService.PromotePendingKeyAsync(ClientIdentifier, KeyVersion)`; there is no
+  reply. A missing rotation service is logged as an error by `CoreMessageDispatcher`.
 
-`CoreMessageDispatcher` checks `CredentialRequest` first, then `KeyLoginReport`, then `Payload`.
+`CoreMessageDispatcher` checks `CredentialRequest` first, then `KeyLoginReport`, then selects
+`OcppCommsHandler` for `Payload`.
 `QueuedMessageResponse` carries either a `Payload` delivery or a `CredentialReply`.
 `RedisDeliveryReader` handles `CredentialReply` first and completes the pending request matched by
 `RequestId`; it sends nothing to a charger. Otherwise it requires `Payload` and forwards it to
@@ -119,9 +113,9 @@ message ChargerCredentialRequest {
 }
 
 message ChargerCredentialReply {
-    string                RequestId = 1;
-    CredentialLookupStatus Status   = 2;
-    ChargerCredentialRecord Record  = 3;
+    string                  RequestId = 1;
+    CredentialLookupStatus  Status    = 2;
+    ChargerCredentialRecord Record    = 3;
 }
 
 message ChargerCredentialDisconnect {
@@ -157,7 +151,7 @@ message ChargerKeyLoginReport {
 
 | Envelope | Queue | Written by | Read by |
 | --- | --- | --- | --- |
-| `QueuedMessageRequest` | `medinilla.core.request` (work queue, `RedisTransportOptions.WorkQueue`) | `RedisChargerIngress` (`Payload`), `RedisChargerCredentialSource` (`CredentialRequest`), `RedisChargerCredentialLoginReporter` (`KeyLoginReport`) | `RedisCoreMessageSource` → `CoreMessageDispatcher` |
+| `QueuedMessageRequest` | `medinilla.core.request` (work queue, `RedisTransportOptions.WorkQueue`) | `RedisChargerIngress` (`Payload`), `RedisChargerCredentialSource` (`CredentialRequest`), `RedisChargerCredentialLoginReporter` (`KeyLoginReport`) | `RedisWorkQueueWorker` → `CoreMessageDispatcher` |
 | `QueuedMessageResponse` | `medinilla.ws.{instanceId}.response` (`IInstanceIdentifier.RoutingKey`) | `ChargerTransport` (`Payload`), `RedisCredentialRequestHandler` (`CredentialReply`) | `RedisDeliveryReader` |
 
 The work queue is one shared list. Each gateway instance has its own delivery list; see
@@ -198,8 +192,7 @@ by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
 
 ## Field notes
 
-- `ClientIdentifier` appears on both the envelope and the inner `Comms`. Consumers read the envelope
-  copy; credential-only requests and replies have only that copy.
+- `ClientIdentifier` is only on the envelope, not on the inner `Comms`.
 - `RoutingKey` exists only on `QueuedMessageRequest`. Credential replies are published directly to
   it. For OCPP replies the route table takes precedence and `RoutingKey` is only the fallback when
   the table has no entry. A `KeyLoginReport` has no reply.
@@ -207,7 +200,7 @@ by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
   ID inside `Comms.Payload` and the connection id on `Comms`; the outbound routing table maps the
   message id to its command action. Credential requests and replies correlate by `RequestId`.
 
-## Wire compatibility
+## Parsing and delivery
 
 `QueuedMessageRequest` and `QueuedMessageResponse` are not interchangeable. Field 2 is a `string` in
 one and a `Comms` in the other, and field 3 is a `Comms` in the request and a
@@ -215,10 +208,6 @@ one and a `Comms` in the other, and field 3 is a `Comms` in the request and a
 no type check. A cross-parse may fail with `InvalidProtocolBufferException` (for example invalid
 UTF-8 or a nested-message error), but it is not a reliable rejection. Always parse with the type
 matching the queue.
-
-`OcppFrame`, `ClientConnect`, `Protocol` and the credential fields are additive; proto3 readers
-ignore unknown fields. Field 5 of `Comms` is reserved. A reader that only understands the legacy
-message types does not dispatch `OcppFrame`, and no mixed-version conversion layer exists.
 
 The work queue and delivery lists are consumed with a destructive `BLPOP`. A work queue frame popped
 but not yet handled is unrecoverable. Delivery is at-most-once: delivery items are popped before the

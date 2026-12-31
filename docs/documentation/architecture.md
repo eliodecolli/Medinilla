@@ -125,8 +125,10 @@ for the gateway consumer.
 | `medinilla.core.request` | WebApi → CSMS | `QueuedMessageRequest`: OCPP frames and `ClientDisconnect` (`Comms`), `ChargerCredentialRequest`, `ChargerKeyLoginReport` | `RedisTransportOptions.WorkQueue` (gateway `Comms:RequestQueue`; core `RequestQueue`) |
 | `medinilla.ws.{instanceId}.response` | CSMS → WebApi | `QueuedMessageResponse`: OCPP frames (`Comms`), `ChargerCredentialReply` | `IInstanceIdentifier.RoutingKey` |
 
-`CoreMessageDispatcher` handles credential requests and pending-key login reports before dispatching
-`Comms.Payload` to the keyed `IOcppCallRouter` for `Comms.Protocol` (see [CSMS Service](./csms-service.md)).
+`RedisWorkQueueWorker` parses each envelope and `CoreMessageDispatcher` selects one scoped handler: `RedisCredentialRequestHandler`
+for credential requests, `KeyLoginReportHandler` for pending-key login reports, otherwise
+`OcppCommsHandler`, which dispatches `Comms.Payload` to the keyed `IOcppCallRouter` for `Comms.Protocol`
+(see [CSMS Service](./csms-service.md)).
 
 In the Redis deployment, one work queue exists for the whole deployment and one delivery list exists per
 running WebApi process.

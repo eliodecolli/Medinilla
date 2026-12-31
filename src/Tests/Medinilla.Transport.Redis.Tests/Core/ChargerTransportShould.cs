@@ -2,7 +2,7 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Sequencing;
 using Medinilla.Transport.Redis.Core;
 using Medinilla.Transport.Redis.Comms;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Moq;
 using System.Text;
 
@@ -37,7 +37,6 @@ public class ChargerTransportShould
         var envelope = QueuedMessageResponse.Parser.ParseFrom(sent);
 
         Assert.Equal(CLIENT_ID, envelope.ClientIdentifier);
-        Assert.Equal(CLIENT_ID, envelope.Payload.ClientIdentifier);
         Assert.Equal(CommsMessageType.OcppFrame, envelope.Payload.MessageType);
         Assert.Equal(ConnectionId.ToString(), envelope.Payload.ConnectionIdentifier);
         Assert.Equal(Payload, envelope.Payload.Payload.ToByteArray());

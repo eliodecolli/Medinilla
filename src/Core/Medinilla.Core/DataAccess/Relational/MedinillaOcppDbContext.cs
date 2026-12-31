@@ -1,5 +1,4 @@
 ﻿using Medinilla.Core.DataAccess.Exceptions;
-using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Audit;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;

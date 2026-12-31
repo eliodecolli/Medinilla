@@ -2,9 +2,6 @@ using Medinilla.Gateway;
 using Medinilla.Sequencing;
 using Medinilla.Transport.Redis;
 using Medinilla.Transport.Redis.Gateway;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace Medinilla.Services.Gateway;
 

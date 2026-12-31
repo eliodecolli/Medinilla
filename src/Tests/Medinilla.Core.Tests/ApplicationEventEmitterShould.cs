@@ -1,5 +1,4 @@
 using Google.Protobuf;
-using Google.Protobuf.WellKnownTypes;
 using Medinilla.Core.Events;
 using Medinilla.Core.Abstractions.Events;
 using Microsoft.Extensions.Logging.Abstractions;

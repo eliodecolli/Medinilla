@@ -7,19 +7,18 @@ option csharp_namespace = "Medinilla.Transport.Redis.Comms";
 import "comms/CommunicationMessage.proto";
 import "comms/Credential.proto";
 
-// WebApi -> CSMS. Carries the routing metadata the CSMS needs to answer
-// without inferring anything from the payload.
+// Gateway -> Core.
 message QueuedMessageRequest {
-	string ClientIdentifier = 1;
-	string RoutingKey = 2;
-	Comms Payload = 3;
-	ChargerCredentialRequest CredentialRequest = 4;
-	ChargerKeyLoginReport KeyLoginReport = 5;
+    string ClientIdentifier = 1;
+    string RoutingKey = 2;
+    Comms Payload = 3;
+    ChargerCredentialRequest CredentialRequest = 4;
+    ChargerKeyLoginReport KeyLoginReport = 5;
 }
 
-// CSMS -> WebApi. The receiving instance fans out by ClientIdentifier.
+// Core -> gateway.
 message QueuedMessageResponse {
-	string ClientIdentifier = 1;
-	Comms Payload = 2;
-	ChargerCredentialReply CredentialReply = 3;
+    string ClientIdentifier = 1;
+    Comms Payload = 2;
+    ChargerCredentialReply CredentialReply = 3;
 }

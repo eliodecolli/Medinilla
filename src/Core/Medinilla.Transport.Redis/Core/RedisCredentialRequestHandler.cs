@@ -1,6 +1,6 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Security;
-using Medinilla.RealTime;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Comms;
 using Medinilla.Transport.Redis.Credentials;
 using Microsoft.Extensions.Logging;

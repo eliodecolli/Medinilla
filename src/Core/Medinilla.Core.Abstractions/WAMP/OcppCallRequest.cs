@@ -1,6 +1,5 @@
 ﻿using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Medinilla.Core.Abstractions.Exceptions;
 
 namespace Medinilla.Core.Abstractions.WAMP;

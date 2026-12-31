@@ -10,5 +10,4 @@ package medinilla.core.grpc.query;
 service QueryService {
     rpc GetCharger (GetChargerRequest) returns (GetChargerResponse) {}
     rpc ListChargers (ListChargersRequest) returns (ListChargersResponse) {}
-    // ListTransactionSnapshots RPC removed in the transaction-handling rewrite.
 }

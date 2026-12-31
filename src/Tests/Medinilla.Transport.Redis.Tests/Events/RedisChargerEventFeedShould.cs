@@ -1,7 +1,6 @@
 using Google.Protobuf;
 using Medinilla.Core.Abstractions.Events;
-using Medinilla.RealTime.Redis;
-using Medinilla.Transport.Redis;
+using Medinilla.Transport.Redis.Messaging;
 using Medinilla.Transport.Redis.Tests.Core;
 using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
