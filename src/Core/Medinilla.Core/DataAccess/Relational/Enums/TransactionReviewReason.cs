@@ -4,7 +4,6 @@ public enum TransactionReviewReason
 {
     ConflictingStop,
     MeterWentBackwards,
-    PossibleMissedStop,
     StopWithoutId,
     SupersededByNewStart,
     UnknownTransactionId,

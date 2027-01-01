@@ -35,7 +35,6 @@ namespace Medinilla.Persistence.Migrations
                     StopReason = table.Column<string>(type: "text", nullable: true),
                     RawStopReason = table.Column<string>(type: "text", nullable: true),
                     ReviewReason = table.Column<string>(type: "text", nullable: true),
-                    IdConfirmed = table.Column<bool>(type: "boolean", nullable: false),
                     CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     Version = table.Column<int>(type: "integer", nullable: false)
                 },

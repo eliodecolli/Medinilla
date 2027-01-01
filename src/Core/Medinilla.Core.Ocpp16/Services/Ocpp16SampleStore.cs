@@ -1,7 +1,6 @@
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
-using Medinilla.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -12,100 +11,45 @@ public sealed class Ocpp16SampleStore(
     ILogger<Ocpp16SampleStore> logger)
 {
     public async Task RecordAsync(
-        Guid chargingStationId,
+        Guid stationId,
         Guid? transactionId,
-        int? connectorId,
-        IReadOnlyCollection<Ocpp16TransactionSample> samples,
-        CancellationToken cancellationToken = default)
+        IReadOnlyCollection<Ocpp16TransactionSample> samples)
     {
         if (samples.Count == 0)
         {
             return;
         }
 
-        var timestamps = samples
-            .Select(sample => TimestampPrecision.TruncateToMicroseconds(sample.Timestamp))
-            .Distinct()
-            .ToList();
-        var stored = await context.Set<Ocpp16TransactionSample>()
+        var times = samples.Select(sample => sample.Timestamp).Distinct().ToList();
+        var known = await context.Set<Ocpp16TransactionSample>()
             .Where(sample =>
-                sample.ChargingStationId == chargingStationId &&
+                sample.ChargingStationId == stationId &&
                 sample.TransactionId == transactionId &&
-                timestamps.Contains(sample.Timestamp))
-            .ToListAsync(cancellationToken);
-        var local = context.Set<Ocpp16TransactionSample>().Local
-            .Where(sample =>
-                sample.ChargingStationId == chargingStationId &&
-                sample.TransactionId == transactionId);
-
-        var existing = new Dictionary<SampleKey, Ocpp16TransactionSample>();
-        foreach (var storedSample in stored.Concat(local))
-        {
-            existing.TryAdd(KeyOf(chargingStationId, storedSample), storedSample);
-        }
+                times.Contains(sample.Timestamp))
+            .ToDictionaryAsync(KeyOf);
 
         foreach (var sample in samples)
         {
-            var (value, unit) = UnitNormalizer.Normalize(sample.Value, sample.Unit, sample.Measurand);
-            var timestamp = TimestampPrecision.TruncateToMicroseconds(sample.Timestamp);
-            var key = new SampleKey(
-                chargingStationId,
-                transactionId,
-                connectorId,
-                timestamp,
-                sample.Measurand,
-                sample.Location,
-                sample.Context,
-                sample.Phase);
-
-            if (existing.TryGetValue(key, out var storedSample))
+            var key = KeyOf(sample);
+            if (known.TryAdd(key, sample))
             {
-                if (storedSample.Value != value)
-                {
-                    logger.LogWarning(
-                        "Duplicate sample for station {StationId} transaction {TransactionId} at {Timestamp} " +
-                        "kept value {StoredValue} {StoredUnit} and ignored {IncomingValue} {IncomingUnit}.",
-                        chargingStationId,
-                        transactionId,
-                        timestamp,
-                        storedSample.Value,
-                        storedSample.Unit,
-                        value,
-                        unit);
-                }
-                continue;
+                context.Set<Ocpp16TransactionSample>().Add(sample);
             }
-
-            sample.Id = Guid.NewGuid();
-            sample.ChargingStationId = chargingStationId;
-            sample.TransactionId = transactionId;
-            sample.ConnectorId = connectorId;
-            sample.Timestamp = timestamp;
-            sample.Unit = unit;
-            sample.Value = value;
-            context.Set<Ocpp16TransactionSample>().Add(sample);
-            existing[key] = sample;
+            else if (known[key].Value != sample.Value)
+            {
+                logger.LogWarning(
+                    "Repeated reading for station {StationId} transaction {TransactionId} at {Timestamp} " +
+                    "has a different value: kept {StoredValue}, ignored {IncomingValue}.",
+                    stationId,
+                    transactionId,
+                    sample.Timestamp,
+                    known[key].Value,
+                    sample.Value);
+            }
         }
     }
 
-    private static SampleKey KeyOf(Guid chargingStationId, Ocpp16TransactionSample sample) =>
-        new(
-            chargingStationId,
-            sample.TransactionId,
-            sample.ConnectorId,
-            sample.Timestamp,
-            sample.Measurand,
-            sample.Location,
-            sample.Context,
-            sample.Phase);
-
-    private readonly record struct SampleKey(
-        Guid ChargingStationId,
-        Guid? TransactionId,
-        int? ConnectorId,
-        DateTime Timestamp,
-        Measurand Measurand,
-        MeasurementLocation Location,
-        ReadingContext Context,
-        MeasurementPhase? Phase);
+    private static (int?, DateTime, Measurand, MeasurementLocation, ReadingContext, MeasurementPhase?) KeyOf(
+        Ocpp16TransactionSample sample) =>
+        (sample.ConnectorId, sample.Timestamp, sample.Measurand, sample.Location, sample.Context, sample.Phase);
 }

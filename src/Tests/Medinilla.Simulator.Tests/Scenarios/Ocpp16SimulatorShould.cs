@@ -465,7 +465,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MergeAStopWithMinusOneWhenTheIdTagMatches()
+    public async Task EndTheTransactionOnAMinusOneStopWithTheSameCard()
     {
         await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         await charger.BootAsync();
@@ -483,7 +483,6 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(100m, stored.EnergyWh);
         Assert.Equal("deadbeef", stored.StopToken);
-        Assert.False(stored.IdConfirmed);
         Assert.Null(stored.ReviewReason);
         var endedEvent = await WaitForLifecycleEventAsync(
             WebhookEventTypes.TransactionEnded,
@@ -493,7 +492,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     }
 
     [Fact]
-    public async Task StoreAMinusOneStopWithoutIdTagAsUnmatched()
+    public async Task StoreAMinusOneStopWithoutACardForReview()
     {
         await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         await charger.BootAsync();
@@ -510,7 +509,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(2, transactions.Count);
         var candidate = Assert.Single(transactions, transaction => transaction.Number == transactionId);
         Assert.Null(candidate.EndedAt);
-        Assert.Equal(TransactionReviewReason.PossibleMissedStop, candidate.ReviewReason);
+        Assert.Null(candidate.ReviewReason);
         var unmatched = Assert.Single(transactions, transaction => transaction.Number != transactionId);
         Assert.Null(unmatched.StartedAt);
         Assert.Equal(endedAt, unmatched.EndedAt);

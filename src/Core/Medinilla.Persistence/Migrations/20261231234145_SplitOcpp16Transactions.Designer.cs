@@ -13,7 +13,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Medinilla.Persistence.Migrations
 {
     [DbContext(typeof(MedinillaOcppDbContext))]
-    [Migration("20261231230516_SplitOcpp16Transactions")]
+    [Migration("20261231234145_SplitOcpp16Transactions")]
     partial class SplitOcpp16Transactions
     {
         /// <inheritdoc />
@@ -556,9 +556,6 @@ namespace Medinilla.Persistence.Migrations
 
                     b.Property<decimal?>("EnergyWh")
                         .HasColumnType("numeric");
-
-                    b.Property<bool>("IdConfirmed")
-                        .HasColumnType("boolean");
 
                     b.Property<Guid?>("IdTokenId")
                         .HasColumnType("uuid");

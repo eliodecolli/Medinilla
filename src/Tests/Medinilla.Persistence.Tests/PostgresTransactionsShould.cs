@@ -169,7 +169,6 @@ public class PostgresTransactionsShould : IAsyncLifetime
             .AsNoTracking()
             .SingleAsync();
         Assert.Equal(transactionId, stored.Number);
-        Assert.True(stored.IdConfirmed);
         Assert.Equal(stored.Id, sample.TransactionId);
         Assert.Equal(1, sample.ConnectorId);
         Assert.Equal(StartTime.AddMinutes(5), sample.Timestamp);
@@ -277,6 +276,7 @@ public class PostgresTransactionsShould : IAsyncLifetime
         new NoOpTokenService(),
         eventEmitter,
         new TransactionLifecycleEventMapper(),
+        new Ocpp16MeterValueMapper(NullLogger<Ocpp16MeterValueMapper>.Instance),
         new Ocpp16SampleStore(context, NullLogger<Ocpp16SampleStore>.Instance),
         new ConflictRetry(context));
 

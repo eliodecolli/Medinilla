@@ -73,8 +73,8 @@ OCPP 2.0.1 `TransactionEvent` and OCPP 1.6 `StartTransaction` / `StopTransaction
 stored numeric transaction ID as text, as for OCPP 1.6 and unmatched stops), `timestamp` (start
 time for `transaction.started`, end time for `transaction.ended`), optional
 `consumption_wh` when energy is known, and optional `review_reason` when the transaction
-was flagged (`ConflictingStop`, `MeterWentBackwards`, `PossibleMissedStop`,
-`StopWithoutId`, `SupersededByNewStart` or `UnknownTransactionId`). Retried starts and
+was flagged (`ConflictingStop`, `MeterWentBackwards`, `StopWithoutId`,
+`SupersededByNewStart` or `UnknownTransactionId`). Retried starts and
 stops, conflicting stops and duplicate meter values do not emit duplicate lifecycle
 events. See [Transaction webhooks](../../../docs/documentation/csms-service.md#transaction-webhooks)
 and [Review reasons](../../../docs/documentation/csms-service.md#review-reasons) for the

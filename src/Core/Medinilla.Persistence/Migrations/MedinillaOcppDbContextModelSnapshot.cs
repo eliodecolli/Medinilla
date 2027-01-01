@@ -554,9 +554,6 @@ namespace Medinilla.Persistence.Migrations
                     b.Property<decimal?>("EnergyWh")
                         .HasColumnType("numeric");
 
-                    b.Property<bool>("IdConfirmed")
-                        .HasColumnType("boolean");
-
                     b.Property<Guid?>("IdTokenId")
                         .HasColumnType("uuid");
 

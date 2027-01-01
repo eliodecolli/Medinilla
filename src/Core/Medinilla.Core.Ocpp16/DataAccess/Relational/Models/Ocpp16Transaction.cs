@@ -42,8 +42,6 @@ public class Ocpp16Transaction
 
     public TransactionReviewReason? ReviewReason { get; set; }
 
-    public bool IdConfirmed { get; set; }
-
     public DateTime CreatedAt { get; set; }
 
     public int Version { get; set; }
