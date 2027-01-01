@@ -10,6 +10,7 @@ using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp16.DataAccess.Relational;
 using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;

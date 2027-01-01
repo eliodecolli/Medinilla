@@ -9,7 +9,11 @@ public sealed class Ocpp201EntityModelContributor : IEntityModelContributor
 {
     public void Configure(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<TransactionEvent>().ToTable("core_transactions_event");
+        modelBuilder.Entity<TransactionEvent>().ToTable(
+            "core_ocpp201_transaction_events",
+            table => table.HasCheckConstraint(
+                "CK_core_ocpp201_transaction_events_TransactionId_not_blank",
+                @"""TransactionId"" ~ '\S'"));
         modelBuilder.Entity<TransactionEvent>().HasIndex(te => new
         {
             te.ChargingStationId,
@@ -31,6 +35,27 @@ public sealed class Ocpp201EntityModelContributor : IEntityModelContributor
             .WithMany()
             .HasForeignKey(te => te.IdTokenId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<TransactionSnapshot>().ToTable("core_ocpp201_transaction_snapshots");
+        modelBuilder.Entity<TransactionSnapshot>().HasIndex(ts => new { ts.ChargingStationId, ts.TransactionId })
+            .IsUnique();
+        modelBuilder.Entity<TransactionSnapshot>().Property(ts => ts.Version).IsConcurrencyToken();
+        modelBuilder.Entity<TransactionSnapshot>().HasOne(ts => ts.ChargingStation)
+            .WithMany()
+            .HasForeignKey(ts => ts.ChargingStationId);
+
+        modelBuilder.Entity<TransactionSample>().ToTable("core_ocpp201_transaction_samples");
+        modelBuilder.Entity<TransactionSample>().HasIndex(ts => new { ts.ChargingStationId, ts.TransactionId });
+        modelBuilder.Entity<TransactionSample>().Property(ts => ts.Measurand).HasConversion<string>();
+        modelBuilder.Entity<TransactionSample>().Property(ts => ts.Location).HasConversion<string>();
+        modelBuilder.Entity<TransactionSample>().Property(ts => ts.Context).HasConversion<string>();
+        modelBuilder.Entity<TransactionSample>().Property(ts => ts.Phase).HasConversion<string>();
+        modelBuilder.Entity<TransactionSample>().HasOne(ts => ts.ChargingStation)
+            .WithMany()
+            .HasForeignKey(ts => ts.ChargingStationId);
+        modelBuilder.Entity<TransactionSample>().HasOne(ts => ts.TransactionEvent)
+            .WithMany()
+            .HasForeignKey(ts => ts.TransactionEventId);
 
         modelBuilder.Entity<ReportBaseStatus>().ToTable("core_report_base_statuses");
         modelBuilder.Entity<ReportBaseStatus>().HasIndex(r => r.RequestId);

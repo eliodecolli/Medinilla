@@ -35,7 +35,7 @@ public class MonolithLoggingShould
                 var webhooks = logger.ForContext<WebhookDispatcher>();
                 webhooks.Warning("webhook failure");
                 webhooks.Debug("webhook detail");
-                logger.ForContext<TransactionRecorder>().Warning("core message");
+                logger.ForContext<IdTokenService>().Warning("core message");
                 logger.Warning("message without a source");
                 logger.ForContext("SourceContext", "System.Net.Http.HttpClient.medinilla-webhooks.ClientHandler")
                     .Write(LogEventLevel.Information, "http request");

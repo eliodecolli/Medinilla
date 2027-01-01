@@ -53,7 +53,7 @@ If the task involves a SQL file or migration:
 Example of what to look for (this exact trap hit a past session):
 ```sql
 -- seed.sql: "wipes every public.core_* table" then inserts random data
-DELETE FROM public.core_transactions_event;
+DELETE FROM public.core_ocpp201_transaction_events;
 DELETE FROM public.core_account;
 ```
 That file is a **data-loss script**. Running it twice destroyed pre-existing rows in the `medinilla` dev DB.

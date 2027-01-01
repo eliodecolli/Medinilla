@@ -3,6 +3,7 @@ using Medinilla.Core.Ocpp201.Interfaces.Services;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Abstractions.WAMP;
+using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -13,7 +14,10 @@ public class TransactionEventActionShould
     private readonly Mock<ITransactionService> _service = new(MockBehavior.Strict);
 
     private TransactionEventAction CreateAction() =>
-        new(NullLogger<TransactionEventAction>.Instance, _service.Object);
+        new(
+            NullLogger<TransactionEventAction>.Instance,
+            _service.Object,
+            new OcppProtocolProfile("test", new Ocpp201ErrorVocabulary(), ReplyToUnknownMessageType: true));
 
     private static OcppCallRequest CreateCall() => new("event-1", OcppActionNames.TransactionEvent, """
         {
@@ -94,6 +98,28 @@ public class TransactionEventActionShould
         Assert.NotNull(response);
         Assert.Null(response.TotalCost);
         Assert.Null(response.IdTokenInfo);
+    }
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{ "transactionId": "  " }""")]
+    public async Task RefuseAnEventWithoutATransactionId(string transactionInfo)
+    {
+        var call = new OcppCallRequest("event-1", OcppActionNames.TransactionEvent, $$"""
+            {
+                "eventType": "Started",
+                "timestamp": "2026-11-01T12:00:00Z",
+                "triggerReason": "CablePluggedIn",
+                "seqNo": 0,
+                "transactionInfo": {{transactionInfo}}
+            }
+            """);
+
+        var result = await CreateAction().Execute(call, "station-1");
+
+        Assert.Null(result.Result);
+        Assert.Equal("OccurrenceConstraintViolation", result.Error?.ErrorCode);
+        _service.VerifyNoOtherCalls();
     }
 
     [Fact]

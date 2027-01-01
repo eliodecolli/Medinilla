@@ -4,9 +4,9 @@ using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Authorization;
 using Medinilla.Core.DataAccess.Relational;
-using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Events;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
@@ -160,7 +160,12 @@ public sealed class TransactionService(
                 return new StopWorkResult(transaction, station.AccountId, WasNewlyEnded: true, idTagInfo);
             }
 
-            FlagConflictingStop(transaction, request.MeterStop, timestamp);
+            var isResend = transaction.EndedAt == timestamp && transaction.MeterStopWh == request.MeterStop;
+            if (!isResend)
+            {
+                FlagConflictingStop(transaction);
+            }
+
             return new StopWorkResult(transaction, station.AccountId, WasNewlyEnded: false, idTagInfo);
         });
 
@@ -280,14 +285,8 @@ public sealed class TransactionService(
         }
     }
 
-    private static void FlagConflictingStop(Ocpp16Transaction transaction, decimal meterStop, DateTime timestamp)
+    private static void FlagConflictingStop(Ocpp16Transaction transaction)
     {
-        var isResend = transaction.EndedAt == timestamp && transaction.MeterStopWh == meterStop;
-        if (isResend || transaction.ReviewReason == TransactionReviewReason.ConflictingStop)
-        {
-            return;
-        }
-
         transaction.ReviewReason = TransactionReviewReason.ConflictingStop;
         transaction.Version++;
     }

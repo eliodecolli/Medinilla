@@ -1,5 +1,5 @@
 using Medinilla.Core.DataAccess.Relational.Enums;
-using Medinilla.Core.DataAccess.Relational.Models;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
 
 namespace Medinilla.Core.Ocpp201.v1.Services;

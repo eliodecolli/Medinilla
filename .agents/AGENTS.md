@@ -31,6 +31,17 @@ When tasked to perform long horizon tasks, you will need to spawn a team of suba
 2. Once you have the information required, you will then propose an implementation plan (aka architecture decision/TRD/or whatever else relates to this). This is more like an architectural document, with design patterns, overall interfaces, and system components. Think of it as a TRD (technical requirements document), not just a single spec.
 3. After agreeing with the user about the implementation, you will then draft an action plan. This is essentially a list (or table) view of what needs to be done and in which order. The idea is to parallelize as much of the tasks as possible.
 
+### Tests first, then parallel subagents
+This is the default way to implement a plan:
+
+1. The orchestrator writes the interfaces, signatures and tests, with no behaviour behind them. The new tests must compile and fail.
+2. The user approves the tests. From then on they are the agreed behaviour, and no subagent may change them.
+3. Split the work into pieces that own different files and don't need each other's result. In the action plan, list each piece with the files it owns and the tests it must make pass. Only make a piece wait for another if it really needs its code.
+4. Launch all independent pieces at the same time. Give each subagent its own copy of the repo, including uncommitted changes, because agents sharing a folder break each other's builds. A piece is done when its own tests pass, not when the full build does.
+5. One last subagent brings the pieces together, fixes build errors and runs every test. Then review the combined diff.
+
+Keep very small pieces together with a related one. If a single subagent is the better choice, tell the user why before launching it.
+
 ### Plan structure
 Plans are made up 5 things:
 1. A plan status and summary.

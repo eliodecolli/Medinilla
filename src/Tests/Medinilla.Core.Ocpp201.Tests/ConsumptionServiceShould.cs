@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using Medinilla.Core.DataAccess.Relational.Enums;
-using Medinilla.Core.DataAccess.Relational.Models;
+using Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp201.v1.Services;
 
 namespace Medinilla.Core.Ocpp201.Tests;
@@ -167,6 +167,7 @@ public class ConsumptionServiceShould
     {
         return new TransactionSample
         {
+            TransactionId = "transaction-1",
             Timestamp = DateTime.UnixEpoch.AddMinutes(minute),
             Context = context,
             Value = value,

@@ -7,6 +7,7 @@ using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
 using Medinilla.Simulator.Tests.Fixture;
 using Medinilla.Simulator.Tests.Framing;
 using Medinilla.Simulator.Tests.Ocpp16;

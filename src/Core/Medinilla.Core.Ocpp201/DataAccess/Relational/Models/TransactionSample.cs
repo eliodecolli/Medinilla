@@ -1,6 +1,7 @@
 using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Models;
 
-namespace Medinilla.Core.DataAccess.Relational.Models;
+namespace Medinilla.Core.Ocpp201.DataAccess.Relational.Models;
 
 public class TransactionSample
 {
@@ -8,11 +9,9 @@ public class TransactionSample
 
     public Guid ChargingStationId { get; set; }
 
-    public Guid? TransactionId { get; set; }
+    public Guid TransactionEventId { get; set; }
 
-    public int? EvseId { get; set; }
-
-    public int? ConnectorId { get; set; }
+    public required string TransactionId { get; set; }
 
     public DateTime Timestamp { get; set; }
 
@@ -30,5 +29,5 @@ public class TransactionSample
 
     public virtual ChargingStation ChargingStation { get; set; } = null!;
 
-    public virtual Transaction? Transaction { get; set; }
+    public virtual TransactionEvent TransactionEvent { get; set; } = null!;
 }

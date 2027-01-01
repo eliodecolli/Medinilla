@@ -193,7 +193,7 @@ charger ──[2,id,"StartTransaction",{connectorId,idTag,meterStart,timestamp}]
     StartKey = connectorId | normalized idTag | timestamp | meterStart
     existing StartKey -> return the stored transaction number and authorization status
     otherwise authorize idTag; mark older open transactions on the connector SupersededByNewStart
-    record Transaction (ocpp1.6, WireId null, Number returned as transactionId)
+    record Ocpp16Transaction (Number returned as transactionId)
     emit transaction.started after recording, once per created transaction
 charger ◄─[3,id,{transactionId,idTagInfo}]──────────────────────────────────────┘
 ```

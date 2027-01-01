@@ -165,28 +165,6 @@ internal sealed class SimulatorHost : IAsyncDisposable
             .SingleAsync();
     }
 
-    public async Task<IReadOnlyList<Transaction>> GetTransactionsAsync(string chargerId)
-    {
-        await using var context = new TestDbContext(CreateOptions(_databaseName));
-        var stationId = await GetStationIdAsync(context, chargerId);
-        return await context.Set<Transaction>()
-            .AsNoTracking()
-            .Where(transaction => transaction.ChargingStationId == stationId)
-            .OrderBy(transaction => transaction.Number)
-            .ToListAsync();
-    }
-
-    public async Task<IReadOnlyList<TransactionSample>> GetSamplesAsync(string chargerId)
-    {
-        await using var context = new TestDbContext(CreateOptions(_databaseName));
-        var stationId = await GetStationIdAsync(context, chargerId);
-        return await context.Set<TransactionSample>()
-            .AsNoTracking()
-            .Where(sample => sample.ChargingStationId == stationId)
-            .OrderBy(sample => sample.Timestamp)
-            .ToListAsync();
-    }
-
     public async Task<IReadOnlyList<Ocpp16Transaction>> GetOcpp16TransactionsAsync(string chargerId)
     {
         await using var context = new TestDbContext(CreateOptions(_databaseName));
