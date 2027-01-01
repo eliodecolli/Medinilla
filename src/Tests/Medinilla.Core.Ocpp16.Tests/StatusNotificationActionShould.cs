@@ -1,7 +1,7 @@
 using Medinilla.Core.Abstractions.Exceptions;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.DataAccess.Relational.Enums;
-using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.Actions;
 using Medinilla.Core.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;

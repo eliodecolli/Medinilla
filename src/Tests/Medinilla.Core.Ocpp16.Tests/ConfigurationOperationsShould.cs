@@ -563,8 +563,8 @@ public class ConfigurationOperationsShould : IDisposable
         Assert.NotNull(_submitted);
         var root = RequestSchemaAssertions.AssertMatches("ChangeConfiguration", _submitted.Payload);
         var hex = root.GetProperty("value").GetString()!;
-        var changeLog = new RecordingLogger<Medinilla.Core.Ocpp16.Commands.Ocpp16.ChangeConfigurationCommand>();
-        var command = new Medinilla.Core.Ocpp16.Commands.Ocpp16.ChangeConfigurationCommand(
+        var changeLog = new RecordingLogger<Medinilla.Core.Ocpp16.Commands.ChangeConfigurationCommand>();
+        var command = new Medinilla.Core.Ocpp16.Commands.ChangeConfigurationCommand(
             changeLog,
             _store,
             provisioning);

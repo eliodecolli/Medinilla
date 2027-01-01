@@ -55,7 +55,6 @@ public static class ServiceExtensions
         services.AddScoped<IHeartbeatService, HeartbeatService>();
         services.AddScoped<IIdTokenService, IdTokenService>();
         services.AddScoped<IChargerCommandService, ChargerCommandService>();
-        services.AddScoped<ITariffService, TariffService>();
         services.AddScoped<ICommandExecutionService, CommandExecutionService>();
         services.AddScoped<IChargerService, ChargerService>();
         services.AddScoped<ChargerProvisioningService>();

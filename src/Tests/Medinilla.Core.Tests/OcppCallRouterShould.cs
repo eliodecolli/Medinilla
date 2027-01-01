@@ -756,11 +756,11 @@ public class OcppCallRouterShould
     }
 
     // ----------------------------------------------------------------
-    // Disconnect
+    // Reconnect
     // ----------------------------------------------------------------
 
     [Fact]
-    public async Task HandleFrameAsync_ForHeartbeatAfterDisconnectAndReconnectWithoutNewBoot_IsAccepted()
+    public async Task HandleFrameAsync_ForAnAcceptedChargerWithoutANewBoot_IsAccepted()
     {
         var options = new DbContextOptionsBuilder<MedinillaOcppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -795,7 +795,6 @@ public class OcppCallRouterShould
             _transportMock.Object,
             _routeTableMock.Object);
 
-        await router.HandleDisconnectAsync(CLIENT_ID, CONNECTION_ID);
         await router.HandleFrameAsync(CreateFrame(BuildCall("msg-1", KNOWN_ACTION, "{}")));
 
         Assert.Equal(1, fakeAction.ExecuteCallCount);

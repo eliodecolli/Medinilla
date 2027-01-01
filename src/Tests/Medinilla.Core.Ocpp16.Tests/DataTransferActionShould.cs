@@ -1,6 +1,6 @@
 using Medinilla.Core.Abstractions.Exceptions;
 using Medinilla.Core.Abstractions.WAMP;
-using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.Actions;
 
 namespace Medinilla.Core.Ocpp16.Tests;
 

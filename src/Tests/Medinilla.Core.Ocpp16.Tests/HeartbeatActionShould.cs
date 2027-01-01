@@ -1,5 +1,5 @@
 using Medinilla.Core.Abstractions.WAMP;
-using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.Actions;
 using Medinilla.Core.Services;
 using Moq;
 

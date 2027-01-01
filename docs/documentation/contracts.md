@@ -15,7 +15,6 @@ C# namespace: `Medinilla.Transport.Redis.Comms`
 ```proto
 enum CommsMessageType {
     OcppFrame        = 0;
-    ClientDisconnect = 1;
 }
 
 message Comms {
@@ -27,7 +26,7 @@ message Comms {
 ```
 
 `Comms.Payload` is the raw OCPP-J array as UTF-8 bytes for `OcppFrame`; it has no proto
-schema. `ClientDisconnect` carries an empty payload. OCPP 2.0.1 and OCPP 1.6J frames both use
+schema. OCPP 2.0.1 and OCPP 1.6J frames both use
 `OcppFrame`.
 
 `Comms.ConnectionIdentifier` is the WebApi socket's Guid, always set on charger envelopes and
@@ -44,7 +43,6 @@ router. There is no default router.
 | Value | Name | Behaviour |
 | --- | --- | --- |
 | 0 | `OcppFrame` | Every OCPP-J CALL, CALLRESULT or CALLERROR |
-| 1 | `ClientDisconnect` | Published by `RedisChargerIngress.DisconnectAsync` with an empty payload; `OcppCommsHandler` dispatches it to `IOcppCallRouter.HandleDisconnectAsync` |
 
 ## `comms/QueuedMessage.proto`
 
@@ -66,7 +64,7 @@ message QueuedMessageResponse {
 
 `QueuedMessageRequest` carries one of three kinds of work:
 
-- `Payload`: a `Comms` envelope with an OCPP frame or a disconnect.
+- `Payload`: a `Comms` envelope with an OCPP frame.
 - `CredentialRequest`: a gateway lookup for a charger credential. `RedisCredentialRequestHandler`
   looks it up through `IChargerCredentialSource`, writes the cache on `Found`, and publishes a
   `QueuedMessageResponse` with `CredentialReply` on the request's `RoutingKey`.
@@ -172,8 +170,7 @@ by the socket's `OcppJMessageQueue` (`Medinilla.Sequencing`).
   outbound timeout and a disconnect produce synthetic `CALLERROR`s (`"Timed out"` and `"Error
   contacting charging station"`). See [Sequencing](./sequencing.md).
 - Core handles traffic statelessly through the keyed `IOcppCallRouter`. It has four methods:
-  `HandleFrameAsync`, `HandleDisconnectAsync`, `EnsureReachableAsync` and `SubmitCallAsync`.
-  `HandleDisconnectAsync` does nothing: a disconnect does not change the charger's registration.
+  `HandleFrameAsync`, `EnsureReachableAsync` and `SubmitCallAsync`.
   On a CALL frame `HandleFrameAsync` validates, executes the action and sends the reply using the
   route table, falling back to the frame's routing key and connection id with the router's own
   protocol only when the table has no entry. Replies, including synthetic CALLERRORs, never write the

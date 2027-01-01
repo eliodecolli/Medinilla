@@ -18,7 +18,7 @@ including between services, but must never reach an outside component.
 | --- | --- | --- |
 | Kernel | `Medinilla.Core` (`DataAccess/`, `Services/`, `Authorization/`, `Events/`, `Routing/`, `Configuration/`) | Yes |
 | Contracts | `Medinilla.Core.Abstractions` (`WAMP/`, `Transport/`, `Sequencing/`, `Events/`, `Security/`, `Interfaces/`, `Protos/events/`) | No |
-| Protocol modules | `Medinilla.Core.Ocpp201` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `Interfaces/`, `v1/Services/`), `Medinilla.Core.Ocpp16` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `Services/`, `Interfaces/`, `Configuration/`) | Yes |
+| Protocol modules | `Medinilla.Core.Ocpp201` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `Interfaces/`, `Services/`), `Medinilla.Core.Ocpp16` (`Actions/`, `Commands/`, `DataTypes/`, `DataAccess/`, `Services/`, `Interfaces/`, `Configuration/`) | Yes |
 | Persistence | `Medinilla.Persistence` (`Migrations/`, design-time factory) | Yes |
 | Outside components | `Medinilla.Gateway`, `Medinilla.Sequencing`, `Medinilla.Transport.Redis`, `Medinilla.Transport.InProcess`, `Medinilla.Transport.Webhooks`, `Medinilla.Adapters.Grpc`, `Medinilla.Logging`, hosts (`Medinilla.Core.WebApi`, `Medinilla.Core.Service`, `Medinilla.Webhooks.Service`, `Medinilla.Monolith`) | No |
 | Transport contracts | `Medinilla.Adapters.Grpc.Contracts` protos, `Medinilla.Transport.Redis` `Protos/comms` protos | n/a |
@@ -108,7 +108,7 @@ subprotocol closes the connection before a session exists (see [Gateway](./gatew
 | Process | Instances | Role |
 | --- | --- | --- |
 | `Medinilla.Core.WebApi` | Many | Each `ChargerSocket` owns one sequencing queue; publishes socket traffic, credential requests and pending-key login reports to one shared work queue; writes and refreshes charger routes; subscribes to credential disconnect broadcasts; consumes its own per-instance delivery list |
-| `Medinilla.Core.Service` | One or more | Consumes the work queue (OCPP frames, disconnects, credential requests, pending-key login reports); handles OCPP statelessly; serves gRPC; reads charger routes; writes outbound routing entries, credential cache entries and disconnect broadcasts; publishes to per-instance delivery lists and the webhook event stream |
+| `Medinilla.Core.Service` | One or more | Consumes the work queue (OCPP frames, credential requests, pending-key login reports); handles OCPP statelessly; serves gRPC; reads charger routes; writes outbound routing entries, credential cache entries and disconnect broadcasts; publishes to per-instance delivery lists and the webhook event stream |
 | `Medinilla.Webhooks.Service` | One or more | Consumes the event stream as a consumer group; delivers webhooks over HTTP |
 | `Medinilla.Monolith` | One | Gateway, per-socket sequencing, core, webhooks and gRPC in one process with the in-process transport; no Redis; password changes, revocations and key promotions close local sockets directly |
 
@@ -122,7 +122,7 @@ for the gateway consumer.
 
 | Queue / key | Direction | Carries | Named by |
 | --- | --- | --- | --- |
-| `medinilla.core.request` | WebApi → CSMS | `QueuedMessageRequest`: OCPP frames and `ClientDisconnect` (`Comms`), `ChargerCredentialRequest`, `ChargerKeyLoginReport` | `RedisTransportOptions.WorkQueue` (gateway `Comms:RequestQueue`; core `RequestQueue`) |
+| `medinilla.core.request` | WebApi → CSMS | `QueuedMessageRequest`: OCPP frames (`Comms`), `ChargerCredentialRequest`, `ChargerKeyLoginReport` | `RedisTransportOptions.WorkQueue` (gateway `Comms:RequestQueue`; core `RequestQueue`) |
 | `medinilla.ws.{instanceId}.response` | CSMS → WebApi | `QueuedMessageResponse`: OCPP frames (`Comms`), `ChargerCredentialReply` | `IInstanceIdentifier.RoutingKey` |
 
 `RedisWorkQueueWorker` parses each envelope and `CoreMessageDispatcher` selects one scoped handler: `RedisCredentialRequestHandler`
@@ -199,7 +199,7 @@ whose route protocol differs from the router profile records a failed audit row 
 `OcppProtocolNotSupportedException` without adding a routing entry or sending. An outbound call that
 times out or is cut off by a disconnect reaches Core as a synthetic CALLERROR with `"Timed out"` or
 `"Error contacting charging station"` and fails the audit row through the normal reply path.
-`OcppCallRouter.HandleDisconnectAsync` does nothing: disconnect leaves the stored registration status
+Core is not told about a disconnect, which leaves the stored registration status
 unchanged, and `connected` comes from the route table. Deliveries whose connection id does not match the
 live socket are dropped by `ConnectionRegistry.SendAsync`. See
 [CSMS Service → Reply addressing](./csms-service.md#reply-addressing).

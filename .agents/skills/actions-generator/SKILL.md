@@ -8,7 +8,7 @@ description: Scaffold a new OCPP 2.0.1 inbound charger action end-to-end (action
 Everything needed to add a new **inbound** OCPP action (charger -> CSMS):
 
 1. The OCPP payload `Request` / `Response` DTOs in `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/` (plus any common types under `Contracts/Common/`).
-2. The action class in `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<NewAction>Action.cs` that implements `IOcppAction.Execute(...)` and returns a `RpcResult`.
+2. The action class in `src/Core/Medinilla.Core.Ocpp201/Actions/<NewAction>Action.cs` that implements `IOcppAction.Execute(...)` and returns a `RpcResult`.
 3. Keyed registration in `AddOcppActions` under `OcppProtocols.Ocpp201` and the action constant in `OcppActionNames`.
 
 The skill does **not** implement the rich business logic of `Execute` — that's left as a stub for the developer. The minimum required is to call `call.As<TRequest>()` to deserialize the payload and to return a populated `RpcResult` (either `Result = call.CreateResult(new TResponse(...))` or `Error = call.CreateErrorResult<TResponse>(code, msg)`), with `ReturnToCS = true` so the router sends the response back to the charger.
@@ -39,7 +39,7 @@ Use `<NewAction>` as the placeholder for the new OCPP action's PascalCase name (
 | --- | --- |
 | 1. OCPP payload DTOs | `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/<NewAction>Request.cs`, `.../<NewAction>Response.cs` |
 | 1. (optional) common type | `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/Common/<Name>.cs` |
-| 2. Action class | `src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<NewAction>Action.cs` |
+| 2. Action class | `src/Core/Medinilla.Core.Ocpp201/Actions/<NewAction>Action.cs` |
 | 3a. Action constant | `src/Core/Medinilla.Core.Abstractions/WAMP/OcppActionNames.cs` |
 | 3b. DI registration | `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs` (`AddOcppActions`) |
 
@@ -114,7 +114,7 @@ public sealed class <NewAction>Response
 
 ## Step 2 — Action skeleton
 
-`src/Core/Medinilla.Core.Ocpp201/Actions/Ocpp201/<NewAction>Action.cs`. The class implements `IOcppAction`, deserializes the inbound payload with `call.As<TRequest>()`, and returns a populated `RpcResult`. The `Execute` body is left as a stub — the developer fills in the actual business logic (DB writes, lookups, authorization checks, etc.) and the response shape.
+`src/Core/Medinilla.Core.Ocpp201/Actions/<NewAction>Action.cs`. The class implements `IOcppAction`, deserializes the inbound payload with `call.As<TRequest>()`, and returns a populated `RpcResult`. The `Execute` body is left as a stub — the developer fills in the actual business logic (DB writes, lookups, authorization checks, etc.) and the response shape.
 
 Match the existing per-action style: `HeartbeatAction` is `internal class`, `BootNotificationAction` is `public sealed class` with primary-constructor DI, `AuthorizeAction` is `public sealed class` with primary-constructor DI. Pick whichever style is closest to the new action's role:
 
@@ -129,7 +129,7 @@ using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging;
 
-namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
+namespace Medinilla.Core.Ocpp201.Actions;
 
 public sealed class <NewAction>Action(ILogger<<NewAction>Action> logger) : IOcppAction
 {
@@ -162,7 +162,7 @@ using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging;
 
-namespace Medinilla.Core.Ocpp201.Actions.Ocpp201;
+namespace Medinilla.Core.Ocpp201.Actions;
 
 internal class <NewAction>Action : IOcppAction
 {

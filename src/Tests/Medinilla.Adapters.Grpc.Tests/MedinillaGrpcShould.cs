@@ -461,9 +461,6 @@ public class MedinillaGrpcShould : IDisposable
         public Task HandleFrameAsync(IngressFrame frame, CancellationToken ct = default) =>
             Task.CompletedTask;
 
-        public Task HandleDisconnectAsync(string chargerId, string connectionId, CancellationToken ct = default) =>
-            Task.CompletedTask;
-
         public Task EnsureReachableAsync(string chargerId, OcppCallRequest request, CancellationToken ct = default) =>
             Task.CompletedTask;
 

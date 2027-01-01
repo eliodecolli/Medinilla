@@ -3,7 +3,7 @@ using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Exceptions;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
-using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.Ocpp201.Services;
 using Medinilla.Core.Services;
 using Moq;
 using OcppIdToken = Medinilla.Core.Ocpp201.DataTypes.Contracts.Common.IdToken;
