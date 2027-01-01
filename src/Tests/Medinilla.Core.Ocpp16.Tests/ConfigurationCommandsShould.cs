@@ -2,7 +2,7 @@ using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
-using Medinilla.Core.Ocpp16.Commands.Ocpp16;
+using Medinilla.Core.Ocpp16.Commands;
 using Medinilla.Core.Ocpp16.DataAccess.Relational;
 using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.Services;

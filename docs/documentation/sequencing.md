@@ -93,12 +93,12 @@ A late reply for a timed-out call no longer matches the lane id and is logged an
 
 ## Disconnect
 
-`ChargerSocket.EndAsync` removes the connection from `ConnectionRegistry`, calls `queue.Close()` and applies the returned actions, then sends the disconnect to Core through `IChargerIngress.DisconnectAsync`. `Close` marks the queue closed, then:
+`ChargerSocket.EndAsync` removes the connection from `ConnectionRegistry`, calls `queue.Close()` and applies the returned actions, then removes the charger route through `IChargerIngress.DisconnectAsync`. `Close` marks the queue closed, then:
 
 1. Returns a synthetic `[4,id,"GenericError","Error contacting charging station",{}]` in `ToCore` for the in-flight outbound CALL and every queued outbound CALL, in that order.
 2. Drops the in-flight and queued inbound CALLs.
 
-The socket forwards the synthetic errors to Core before the disconnect, and the synthetic errors are how Core closes command audit rows. Core keeps no lane state of its own.
+The socket forwards the synthetic errors to Core before the route is removed, and the synthetic errors are how Core closes command audit rows. Core keeps no lane state of its own.
 
 ## Wiring
 

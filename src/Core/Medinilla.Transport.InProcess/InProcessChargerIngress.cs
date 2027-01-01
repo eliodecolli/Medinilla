@@ -28,17 +28,11 @@ internal sealed class InProcessChargerIngress(IServiceProvider serviceProvider) 
             ct);
     }
 
-    public async Task DisconnectAsync(ChargerSession session, CancellationToken ct = default)
-    {
-        await serviceProvider
+    public Task DisconnectAsync(ChargerSession session, CancellationToken ct = default)
+        => serviceProvider
             .GetRequiredService<IChargerRouteTable>()
             .UnregisterAsync(
                 session.ChargerId,
                 new ChargerRoute(InProcessTransport.RoutingKey, session.ConnectionId, session.Protocol),
                 ct);
-
-        using var scope = serviceProvider.CreateScope();
-        var router = scope.ServiceProvider.GetRequiredKeyedService<IOcppCallRouter>(session.Protocol);
-        await router.HandleDisconnectAsync(session.ChargerId, session.ConnectionId, ct);
-    }
 }

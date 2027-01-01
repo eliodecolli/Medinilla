@@ -1,5 +1,5 @@
 using Medinilla.Core.Abstractions.WAMP;
-using Medinilla.Core.Ocpp16.Commands.Ocpp16;
+using Medinilla.Core.Ocpp16.Commands;
 using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging.Abstractions;
 

@@ -5,7 +5,7 @@ using Medinilla.Core.Services;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Authorization;
-using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.Ocpp201.Services;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational;
 using Medinilla.Core.DataAccess.Relational.Enums;

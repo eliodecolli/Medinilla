@@ -38,7 +38,6 @@ public class InProcessTransportShould
         var route = await provider.GetRequiredService<IChargerRouteTable>().GetAsync(CHARGER);
         Assert.Equal(new ChargerRoute(InProcessTransport.RoutingKey, CONNECTION, PROTOCOL), route);
         Assert.Empty(router.Frames);
-        Assert.Empty(router.Disconnects);
     }
 
     [Fact]
@@ -58,7 +57,7 @@ public class InProcessTransportShould
     }
 
     [Fact]
-    public async Task DisconnectUnregistersTheRouteThenCallsHandleDisconnect()
+    public async Task DisconnectUnregistersTheRoute()
     {
         var (provider, router, _) = BuildServices();
         await using var _provider = provider;
@@ -67,16 +66,9 @@ public class InProcessTransportShould
         await ingress.ConnectAsync(Session);
         Assert.NotNull(await table.GetAsync(CHARGER));
 
-        ChargerRoute? routeAtDisconnect = null;
-        router.OnDisconnect = async (charger, _) => routeAtDisconnect = await table.GetAsync(charger);
-
         await ingress.DisconnectAsync(Session);
 
-        Assert.Null(routeAtDisconnect);
         Assert.Null(await table.GetAsync(CHARGER));
-        var disconnected = Assert.Single(router.Disconnects);
-        Assert.Equal(CHARGER, disconnected.ChargerId);
-        Assert.Equal(CONNECTION, disconnected.ConnectionId);
     }
 
     [Fact]

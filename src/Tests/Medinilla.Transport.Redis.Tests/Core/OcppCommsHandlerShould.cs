@@ -78,24 +78,6 @@ public class OcppCommsHandlerShould : IDisposable
     }
 
     [Fact]
-    public async Task DispatchClientDisconnectToTheRouter()
-    {
-        (string ChargerId, string ConnectionId)? disconnected = null;
-        _routerMock
-            .Setup(r => r.HandleDisconnectAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, string, CancellationToken>((charger, connection, _) =>
-                disconnected = (charger, connection))
-            .Returns(Task.CompletedTask);
-
-        await CreateHandler().HandleAsync(
-            Work(CommsMessageType.ClientDisconnect, []));
-
-        Assert.NotNull(disconnected);
-        Assert.Equal(CLIENT_ID, disconnected!.Value.ChargerId);
-        Assert.Equal(CONNECTION_ID, disconnected.Value.ConnectionId);
-    }
-
-    [Fact]
     public async Task ResolveTheRouterKeyedByTheEnvelopeProtocol()
     {
         var otherRouterMock = new Mock<IOcppCallRouter>();

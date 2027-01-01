@@ -95,25 +95,12 @@ public class RedisChargerIngressShould
     }
 
     [Fact]
-    public async Task PublishClientDisconnectEvenWhenUnregisterFails()
-    {
-        _routeTableMock
-            .Setup(t => t.UnregisterAsync(It.IsAny<string>(), It.IsAny<ChargerRoute>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("redis down"));
-
-        await CreateIngress().DisconnectAsync(Session);
-
-        AssertEnvelope(CommsMessageType.ClientDisconnect, []);
-    }
-
-    [Fact]
-    public async Task DisconnectUnregistersBeforePublishingClientDisconnect()
+    public async Task DisconnectUnregistersTheRouteAndPublishesNothing()
     {
         await CreateIngress().DisconnectAsync(Session);
 
-        AssertEnvelope(CommsMessageType.ClientDisconnect, []);
         _routeTableMock.Verify(
             t => t.UnregisterAsync(CLIENT_ID, Route, It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal(["unregister", "publish"], _events);
+        Assert.Empty(_published);
     }
 }

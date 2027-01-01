@@ -40,7 +40,6 @@ public class ServiceRegistrationShould
             typeof(IRouterServices),
             typeof(IChargingStationBootingService),
             typeof(IStatusNotificationService),
-            typeof(ITariffService),
             typeof(IApplicationEventEmitter),
             typeof(BootupEventMapper),
             typeof(StatusNotificationEventMapper),

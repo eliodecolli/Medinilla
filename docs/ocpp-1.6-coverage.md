@@ -5,8 +5,8 @@
 ---
 
 Medinilla is a CSMS. **Actions** are messages received from the charger
-(`src/Core/Medinilla.Core.Ocpp16/Actions/Ocpp16/`); **Commands** are messages sent to the
-charger (`src/Core/Medinilla.Core.Ocpp16/Commands/Ocpp16/`). Both are keyed services under
+(`src/Core/Medinilla.Core.Ocpp16/Actions/`); **Commands** are messages sent to the
+charger (`src/Core/Medinilla.Core.Ocpp16/Commands/`). Both are keyed services under
 `OcppProtocols.Ocpp16` (`"ocpp1.6"`); see [Architecture](documentation/architecture.md#kernel-and-modules) for
 the kernel and module structure.
 

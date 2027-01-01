@@ -23,31 +23,7 @@ internal sealed class RedisChargerIngress(
         routeKeeper.Track(session.ChargerId, route);
     }
 
-    public Task FrameAsync(ChargerSession session, byte[] frame, CancellationToken ct = default)
-        => PublishCommsAsync(session, CommsMessageType.OcppFrame, frame, ct);
-
-    public async Task DisconnectAsync(ChargerSession session, CancellationToken ct = default)
-    {
-        var route = new ChargerRoute(instance.RoutingKey, session.ConnectionId, session.Protocol);
-        routeKeeper.Untrack(session.ChargerId, route);
-        try
-        {
-            await routeTable.UnregisterAsync(session.ChargerId, route, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Core still has to hear about the disconnect; the stale route expires on its own.
-            logger.LogError(ex, "[{ClientId}] Could not remove route for connection {ConnectionId}", session.ChargerId, session.ConnectionId);
-        }
-
-        await PublishCommsAsync(session, CommsMessageType.ClientDisconnect, null, ct);
-    }
-
-    private async Task PublishCommsAsync(
-        ChargerSession session,
-        CommsMessageType type,
-        byte[]? payload,
-        CancellationToken ct)
+    public async Task FrameAsync(ChargerSession session, byte[] frame, CancellationToken ct = default)
     {
         var envelope = new QueuedMessageRequest
         {
@@ -55,8 +31,8 @@ internal sealed class RedisChargerIngress(
             RoutingKey = instance.RoutingKey,
             Payload = new CommsMessage
             {
-                MessageType = type,
-                Payload = payload is null ? ByteString.Empty : ByteString.CopyFrom(payload),
+                MessageType = CommsMessageType.OcppFrame,
+                Payload = ByteString.CopyFrom(frame),
                 ConnectionIdentifier = session.ConnectionId,
                 Protocol = session.Protocol,
             },
@@ -67,7 +43,14 @@ internal sealed class RedisChargerIngress(
         logger.LogInformation(
             "[{ClientId}] Comms: Sent {Type} to {Channel}",
             session.ChargerId,
-            Enum.GetName(type),
+            nameof(CommsMessageType.OcppFrame),
             options.WorkQueue);
+    }
+
+    public Task DisconnectAsync(ChargerSession session, CancellationToken ct = default)
+    {
+        var route = new ChargerRoute(instance.RoutingKey, session.ConnectionId, session.Protocol);
+        routeKeeper.Untrack(session.ChargerId, route);
+        return routeTable.UnregisterAsync(session.ChargerId, route, ct);
     }
 }

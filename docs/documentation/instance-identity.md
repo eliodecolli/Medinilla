@@ -42,7 +42,7 @@ services.AddRedisDeliveryWorker();
 
 | Consumer | Use |
 | --- | --- |
-| `RedisChargerIngress` | `RoutingKey` in the `ChargerRoute` written to the route table, and `QueuedMessageRequest.RoutingKey` on `OcppFrame` and `ClientDisconnect` envelopes |
+| `RedisChargerIngress` | `RoutingKey` in the `ChargerRoute` written to the route table, and `QueuedMessageRequest.RoutingKey` on `OcppFrame` envelopes |
 | `RedisChargerCredentialSource` | `QueuedMessageRequest.RoutingKey` on credential request envelopes; see [Charger Authentication](./charger-authentication.md) |
 | `RedisChargerCredentialLoginReporter` | `QueuedMessageRequest.RoutingKey` on key login report envelopes; see [Charger Authentication](./charger-authentication.md) |
 | `RedisDeliveryReader` | Channel passed to `IReceiver.ReceiveAsync`; reads frame deliveries and credential replies |

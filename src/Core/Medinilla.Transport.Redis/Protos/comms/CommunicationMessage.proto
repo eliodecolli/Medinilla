@@ -5,8 +5,7 @@ package medinilla.core.SharedContracts.comms;
 option csharp_namespace = "Medinilla.Transport.Redis.Comms";
 
 enum CommsMessageType {
-    OcppFrame        = 0;
-    ClientDisconnect = 1;
+    OcppFrame = 0;
 }
 
 message Comms {

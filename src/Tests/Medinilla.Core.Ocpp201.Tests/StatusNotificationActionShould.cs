@@ -1,4 +1,4 @@
-using Medinilla.Core.Ocpp201.Actions.Ocpp201;
+using Medinilla.Core.Ocpp201.Actions;
 using Medinilla.Core.DataAccess.Exceptions;
 using Medinilla.Core.DataAccess.Relational.Enums;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;

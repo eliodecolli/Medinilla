@@ -93,7 +93,7 @@ Use `<Name>` as the PascalCase payload name (`BootupEvent`, `FaultEvent`, etc.) 
 | 4. Materialized snapshot | `src/Core/Medinilla.Core/Events/CompletionSnapshots.cs` |
 | 5. Pure mapper | `src/Core/Medinilla.Core/Events/EventMappers.cs` |
 | 6. Mapper registration | `src/Core/Medinilla.Core/ServiceExtensions.cs` |
-| 7. Emission | The owning service under `src/Core/Medinilla.Core/Services/` (kernel) or `src/Core/Medinilla.Core.Ocpp201/v1/Services/` (module) |
+| 7. Emission | The owning service under `src/Core/Medinilla.Core/Services/` (kernel) or `src/Core/Medinilla.Core.Ocpp201/Services/` (module) |
 | 8. Tests | `src/Tests/Medinilla.Core.Tests/` (kernel) or `src/Tests/Medinilla.Core.Ocpp201.Tests/` (module) |
 | 9. Consumer docs | `src/Services/Medinilla.Webhooks.Service/README.md` |
 

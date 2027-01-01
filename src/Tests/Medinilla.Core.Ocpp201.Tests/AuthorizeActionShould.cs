@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Medinilla.Core.Authorization;
-using Medinilla.Core.Ocpp201.Actions.Ocpp201;
+using Medinilla.Core.Ocpp201.Actions;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Services;

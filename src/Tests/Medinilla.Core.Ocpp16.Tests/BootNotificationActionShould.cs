@@ -2,7 +2,7 @@ using System.Text.Json;
 using Medinilla.Core.Abstractions;
 using Medinilla.Core.Abstractions.Exceptions;
 using Medinilla.Core.Abstractions.WAMP;
-using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.Actions;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Interfaces.Services;

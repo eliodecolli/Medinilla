@@ -4,7 +4,7 @@ using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.Abstractions.Interfaces;
 using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Ocpp201.Interfaces.Services;
-using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.Ocpp201.Services;
 using Medinilla.Core.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -145,7 +145,6 @@ public class ServiceRegistrationShould
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IRouterServices));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IChargingStationBootingService));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IStatusNotificationService));
-        Assert.DoesNotContain(module, d => d.ServiceType == typeof(ITariffService));
         Assert.DoesNotContain(module, d => d.ServiceType == typeof(IOcppMessageParser));
         Assert.Contains(module, d => d.ServiceType == typeof(ITransactionService));
         Assert.Contains(module, d => d.ServiceType == typeof(IConsumptionService));

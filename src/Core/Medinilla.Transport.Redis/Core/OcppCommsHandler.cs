@@ -49,10 +49,6 @@ internal sealed class OcppCommsHandler(
                     comms.Payload.ToByteArray()));
                 break;
 
-            case CommsMessageType.ClientDisconnect:
-                await router.HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier);
-                break;
-
             default:
                 logger.LogWarning(
                     "Dropping unsupported message type {type} from {client}",

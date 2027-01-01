@@ -6,7 +6,7 @@ using Medinilla.Core.Ocpp201.DataAccess.Relational;
 using Medinilla.Core.Ocpp201.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp201.DataTypes.Core.Enums;
 using Medinilla.Core.Events;
-using Medinilla.Core.Ocpp201.v1.Services;
+using Medinilla.Core.Ocpp201.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;

@@ -39,7 +39,6 @@ internal sealed class RedisWorkQueueWorker(
 | `CredentialRequest` | `RedisCredentialRequestHandler.HandleAsync`: reads the credential through `IChargerCredentialSource` (PostgreSQL), fills the Redis cache on `Found`, and replies with `CredentialReply` on the request routing key. Unknown chargers are not cached. See [Charger Authentication](./charger-authentication.md#credential-lookup-and-the-redis-cache) |
 | `KeyLoginReport` | `KeyLoginReportHandler.HandleAsync`: calls `IChargerCredentialRotationService.PromotePendingKeyAsync(clientIdentifier, KeyVersion)`; no reply. Split gateways send this after a charger logs in with a pending rotated key |
 | `CommsMessageType.OcppFrame` | `OcppCommsHandler`: router call `HandleFrameAsync(new IngressFrame(request.ClientIdentifier, comms.ConnectionIdentifier, request.RoutingKey, comms.Payload.ToByteArray()))` |
-| `CommsMessageType.ClientDisconnect` | `OcppCommsHandler`: `HandleDisconnectAsync(request.ClientIdentifier, comms.ConnectionIdentifier)` |
 | Anything else | `OcppCommsHandler`: logged and dropped |
 
 ## Call router
@@ -51,7 +50,6 @@ internal sealed class RedisWorkQueueWorker(
 | Method | Behaviour |
 | --- | --- |
 | `HandleFrameAsync(frame)` | Parses the OCPP frame. CALL: validates, executes the action and sends the reply via the route table (falling back to the frame's routing key and connection id, with the router's own protocol, when there is no route). CALLRESULT/CALLERROR: routes the outbound reply. Other message types get a `MessageTypeNotSupported` CALLERROR when `OcppProtocolProfile.ReplyToUnknownMessageType` is true and are ignored otherwise. An invalid CALL with a readable message id gets the profile's format error CALLERROR (`FormatViolation` for 2.0.1, `FormationViolation` for 1.6); without one it is logged and dropped. Invalid replies are logged and dropped. |
-| `HandleDisconnectAsync(chargerId, connectionId)` | Does nothing. A disconnect leaves `RegistrationStatus` unchanged, so a charger can reconnect without a new `BootNotification`. |
 | `EnsureReachableAsync(chargerId, request)` | Runs the same route lookup and protocol check as `SubmitCallAsync` and sends nothing. A missing route throws `ChargerNotConnectedException`; a route whose protocol differs from the router profile registers a failed audit row, names both protocols in `OcppProtocolNotSupportedException` and throws. On success it does not open an audit row. |
 | `SubmitCallAsync(chargerId, request)` | Reads the route (`ChargerNotConnectedException` when absent). If the route protocol differs from the router profile, records the command as failed with an error naming both protocols and throws `OcppProtocolNotSupportedException` without sending. Otherwise registers the audit row, adds the routing-table entry and sends the CALL directly through `IChargerTransport`. |
 
@@ -95,7 +93,7 @@ The socket's queue drops replies that do not match the in-flight id before they 
 
 - Inbound timeout: clears the inbound lane and returns the next queued inbound CALL to Core (no synthetic error for the timed-out inbound CALL).
 - Outbound timeout: clears the outbound lane, returns a synthetic CALLERROR `GenericError` / `"Timed out"` to Core for the timed-out id, and returns the next queued outbound CALL for the socket to write.
-- Disconnect: `ChargerSocket.EndAsync` applies `queue.Close()` before sending the disconnect to Core; `Close` returns a synthetic CALLERROR `GenericError` / `"Error contacting charging station"` to Core for the in-flight and queued outbound CALLs and drops the in-flight and queued inbound CALLs.
+- Disconnect: `ChargerSocket.EndAsync` applies `queue.Close()` before removing the charger route; `Close` returns a synthetic CALLERROR `GenericError` / `"Error contacting charging station"` to Core for the in-flight and queued outbound CALLs and drops the in-flight and queued inbound CALLs.
 
 Core never sweeps lanes. See [Sequencing](./sequencing.md).
 

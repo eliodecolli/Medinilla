@@ -393,7 +393,7 @@ internal sealed class ChargerSocket : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[{ClientId}] Failed to publish ClientDisconnect", _clientIdentifier);
+            _logger.LogWarning(ex, "[{ClientId}] Failed to remove the charger route", _clientIdentifier);
         }
     }
 

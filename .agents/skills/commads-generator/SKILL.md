@@ -10,7 +10,7 @@ Everything needed to add a new outbound OCPP action (CSMS -> charger):
 2. The gRPC service method implementation in `src/Core/Medinilla.Adapters.Grpc/Services/MedinillaGrpc.cs`.
 3. The `gRPC -> OCPP payload` mapping as a partial `MedinillaMapping` class in `src/Core/Medinilla.Adapters.Grpc/Mapping/ocpp/<CommandName>Mapping.cs`.
 4. The OCPP payload `Request`/`Response` DTOs in `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/` (plus any common types under `Contracts/Common/`).
-5. The command class in `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/` (response handlers only — no mapping, no call-building).
+5. The command class in `src/Core/Medinilla.Core.Ocpp201/Commands/` (response handlers only — no mapping, no call-building).
 6. Keyed registration in `AddOcppChargerCommands` under `OcppProtocols.Ocpp201` and the action constant in `OcppActionNames`.
 
 The skill does **not** implement the rich `HandleResponse` logic — it is left as a minimal stub for the developer to fill in. The handler parses the response and returns an `ExecutionOutcome`; the router writes the audit row from that outcome. The command does **no mapping**: a single `OcppCallRequest` is built in the gRPC service method and handed to the router.
@@ -43,7 +43,7 @@ Use `<NewAction>` as the placeholder for the new OCPP action's PascalCase name (
 | 3. Mapping | `src/Core/Medinilla.Adapters.Grpc/Mapping/ocpp/<NewAction>Mapping.cs` |
 | 4. OCPP payload DTOs | `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/<NewAction>Request.cs`, `.../<NewAction>Response.cs` |
 | 4. (optional) common type | `src/Core/Medinilla.Core.Ocpp201/DataTypes/Contracts/Common/<Name>.cs` |
-| 5. Command class | `src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/<NewAction>Command.cs` |
+| 5. Command class | `src/Core/Medinilla.Core.Ocpp201/Commands/<NewAction>Command.cs` |
 | 6a. Action constant | `src/Core/Medinilla.Core.Abstractions/WAMP/OcppActionNames.cs` |
 | 6b. DI registration | `src/Core/Medinilla.Core.Ocpp201/ServiceExtensions.cs` (`AddOcppChargerCommands`) |
 
@@ -265,7 +265,7 @@ public class <NewAction>Response
 ---
 
 ## Step 5 — Command skeleton
-`src/Core/Medinilla.Core.Ocpp201/Commands/Ocpp201/<NewAction>Command.cs`. The command parses the response and returns an `ExecutionOutcome`; the router writes the audit row from it. There is no `HandleError` — the router handles every CALLERROR. If the command ever needs another service, take it as a constructor parameter.
+`src/Core/Medinilla.Core.Ocpp201/Commands/<NewAction>Command.cs`. The command parses the response and returns an `ExecutionOutcome`; the router writes the audit row from it. There is no `HandleError` — the router handles every CALLERROR. If the command ever needs another service, take it as a constructor parameter.
 
 Status-based response skeleton:
 
@@ -277,7 +277,7 @@ using Medinilla.Core.Abstractions.WAMP;
 using Medinilla.Core.Routing;
 using Microsoft.Extensions.Logging;
 
-namespace Medinilla.Core.Ocpp201.Commands.Ocpp201;
+namespace Medinilla.Core.Ocpp201.Commands;
 
 internal sealed class <NewAction>Command(ILogger<<NewAction>Command> log) : IOcppChargerCommand
 {
