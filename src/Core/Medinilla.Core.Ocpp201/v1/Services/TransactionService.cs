@@ -151,7 +151,9 @@ public class TransactionService(
     private Task<List<TransactionSample>> LoadSamples(Guid chargingStationId, string transactionId)
     {
         return context.Set<TransactionSample>()
-            .Where(s => s.ChargingStationId == chargingStationId && s.TransactionId == transactionId)
+            .Where(s => s.ChargingStationId == chargingStationId &&
+                s.TransactionId == transactionId &&
+                s.Measurand == Measurand.EnergyActiveImportRegister)
             .ToListAsync();
     }
 
