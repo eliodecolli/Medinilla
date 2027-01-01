@@ -1,10 +1,9 @@
-namespace Medinilla.Core.DataAccess.Relational.Enums;
+namespace Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
 
 public enum TransactionReviewReason
 {
     ConflictingStop,
     MeterWentBackwards,
-    PossibleMissedStop,
     StopWithoutId,
     SupersededByNewStart,
     UnknownTransactionId,

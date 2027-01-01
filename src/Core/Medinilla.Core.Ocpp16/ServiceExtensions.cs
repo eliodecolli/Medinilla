@@ -48,6 +48,8 @@ public static class ServiceExtensions
         AddOcppActions(services);
         AddOcppChargerCommands(services);
         services.AddScoped<ITransactionService, TransactionService>();
+        services.AddScoped<Ocpp16MeterValueMapper>();
+        services.AddScoped<Ocpp16SampleStore>();
         services.AddScoped<IOcpp16ConfigurationStore, Ocpp16ConfigurationStore>();
         services.AddScoped<IOcpp16ConfigurationOperations, Ocpp16ConfigurationOperations>();
         services.AddKeyedScoped<IChargerOperations, ChargerOperations>(OcppProtocols.Ocpp16);

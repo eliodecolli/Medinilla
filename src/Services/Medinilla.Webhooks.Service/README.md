@@ -69,14 +69,14 @@ JSON.
 
 OCPP 2.0.1 `TransactionEvent` and OCPP 1.6 `StartTransaction` / `StopTransaction` emit
 `transaction.started` and `transaction.ended`. `TransactionLifecycleEvent` carries
-`charger_id`, `account_id`, the public `transaction_id` (`WireId` when set, otherwise the
-stored numeric transaction ID as text, as for OCPP 1.6 and unmatched stops), `timestamp` (start
-time for `transaction.started`, end time for `transaction.ended`), optional
-`consumption_wh` when energy is known, and optional `review_reason` when the transaction
-was flagged (`ConflictingStop`, `MeterWentBackwards`, `PossibleMissedStop`,
-`StopWithoutId`, `SupersededByNewStart` or `UnknownTransactionId`). Retried starts and
-stops, conflicting stops and duplicate meter values do not emit duplicate lifecycle
-events. See [Transaction webhooks](../../../docs/documentation/csms-service.md#transaction-webhooks)
+`charger_id`, `account_id`, the public `transaction_id` (the charger's own transaction ID
+for OCPP 2.0.1; the stored numeric transaction ID as text for OCPP 1.6, including unmatched
+stops), `timestamp` (start time for `transaction.started`, end time for `transaction.ended`),
+optional `consumption_wh` when energy is known, and optional `review_reason` when an OCPP 1.6
+transaction was flagged (`ConflictingStop`, `MeterWentBackwards`, `StopWithoutId`,
+`SupersededByNewStart` or `UnknownTransactionId`). Retried starts and
+stops, a second OCPP 2.0.1 `Ended`, conflicting stops and duplicate OCPP 1.6 meter values do
+not emit duplicate lifecycle events. See [Transaction webhooks](../../../docs/documentation/csms-service.md#transaction-webhooks)
 and [Review reasons](../../../docs/documentation/csms-service.md#review-reasons) for the
 transaction rules.
 

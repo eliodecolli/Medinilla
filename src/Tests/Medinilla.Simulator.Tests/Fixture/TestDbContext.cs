@@ -21,7 +21,7 @@ internal sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> opt
             .HasConversion(
                 blob => blob.RootElement.GetRawText(),
                 json => JsonDocument.Parse(json, new JsonDocumentOptions()));
-        modelBuilder.Entity<Transaction>()
+        modelBuilder.Entity<Medinilla.Core.Ocpp16.DataAccess.Relational.Models.Ocpp16Transaction>()
             .Property(transaction => transaction.Number)
             .HasValueGenerator<SequentialNumberGenerator>();
     }

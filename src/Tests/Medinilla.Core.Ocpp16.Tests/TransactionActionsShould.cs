@@ -10,6 +10,9 @@ using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
 using Medinilla.Core.Events;
 using Medinilla.Core.Ocpp16.Actions.Ocpp16;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
+using Medinilla.Core.Ocpp16.DataAccess.Relational;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts;
 using Medinilla.Core.Ocpp16.DataTypes.Contracts.Common;
 using Medinilla.Core.Ocpp16.Services;
@@ -24,7 +27,6 @@ using Moq;
 using ChargingStation = Medinilla.Core.DataAccess.Relational.Models.ChargingStation;
 using DbIdToken = Medinilla.Core.DataAccess.Relational.Models.Authorization.IdToken;
 using DbIdTokenType = Medinilla.Core.DataAccess.Relational.Enums.IdTokenType;
-using KernelTransaction = Medinilla.Core.DataAccess.Relational.Models.Transaction;
 
 namespace Medinilla.Core.Ocpp16.Tests;
 
@@ -38,6 +40,8 @@ public class TransactionActionsShould : IDisposable
     private readonly Mock<IIdTokenService> _tokenService = new();
     private readonly FakeApplicationEventEmitter _eventEmitter = new();
     private readonly RecordingLogger<TransactionService> _logger = new();
+    private readonly RecordingLogger<Ocpp16SampleStore> _sampleLogger = new();
+    private readonly RecordingLogger<Ocpp16MeterValueMapper> _mapperLogger = new();
     private readonly AuthorizeAction _authorizeAction;
     private readonly StartTransactionAction _startAction;
     private readonly MeterValuesAction _meterValuesAction;
@@ -60,7 +64,8 @@ public class TransactionActionsShould : IDisposable
             _tokenService.Object,
             _eventEmitter,
             new TransactionLifecycleEventMapper(),
-            new TransactionRecorder(_context, NullLogger<TransactionRecorder>.Instance),
+            new Ocpp16MeterValueMapper(_mapperLogger),
+            new Ocpp16SampleStore(_context, _sampleLogger),
             new ConflictRetry(_context));
         _authorizeAction = new AuthorizeAction(service, NullLogger<AuthorizeAction>.Instance);
         _startAction = new StartTransactionAction(service, NullLogger<StartTransactionAction>.Instance);
@@ -151,8 +156,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(expectedStatus, stored.AuthorizationStatus);
         Assert.Equal("TAG", stored.PresentedToken);
         Assert.Equal(1, stored.ConnectorId);
-        Assert.Null(stored.EvseId);
-        Assert.Equal(OcppProtocols.Ocpp16, stored.Protocol);
         Assert.Equal(StartTime, stored.StartedAt);
         Assert.Equal(100m, stored.MeterStartWh);
         var webhook = Assert.Single(_eventEmitter.Events,
@@ -259,18 +262,15 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(3, capturedConnector);
         var stored = Assert.Single(await TransactionsAsync(station.Id));
         Assert.Equal(3, stored.ConnectorId);
-        Assert.Null(stored.EvseId);
         Assert.Equal("Blocked", stored.AuthorizationStatus);
     }
 
     [Fact]
-    public async Task LinkKnownMeterValuesBothBeforeAndAfterTheStopAndConfirmTheId()
+    public async Task LinkKnownMeterValuesBothBeforeAndAfterTheStop()
     {
         var station = await AddStationAsync();
         var start = await ExecuteStartAsync(StartPayload(1, "TAG", 100m, StartTime));
         var transactionId = ReadResponse<StartTransactionResponse>(start).TransactionId;
-        var stored = Assert.Single(await TransactionsAsync(station.Id));
-        Assert.False(stored.IdConfirmed);
 
         var beforeStop = await ExecuteMeterValuesAsync(MeterValuesPayload(
             1,
@@ -278,8 +278,7 @@ public class TransactionActionsShould : IDisposable
             Meter(StartTime.AddMinutes(1), Sample("120"))));
         Assert.Null(beforeStop.Error);
         ResponseSchemaAssertions.AssertMatches("MeterValuesResponse", beforeStop.Result!.Payload);
-        stored = Assert.Single(await TransactionsAsync(station.Id));
-        Assert.True(stored.IdConfirmed);
+        var stored = Assert.Single(await TransactionsAsync(station.Id));
 
         var stop = await ExecuteStopAsync(StopPayload(transactionId, 150m, EndTime));
         Assert.Null(stop.Error);
@@ -340,45 +339,10 @@ public class TransactionActionsShould : IDisposable
     }
 
     [Fact]
-    public async Task LinkMinusOneMeterValuesToTheSingleFittingOpenTransaction()
+    public async Task StoreMinusOneMeterValuesWithoutTransactionEvenWhenOneIsOpen()
     {
         var station = await AddStationAsync();
-        var fitting = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime.AddMinutes(-10));
-        await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime.AddMinutes(-9), idConfirmed: true);
-        await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime.AddMinutes(-8),
-            reviewReason: TransactionReviewReason.SupersededByNewStart);
-        await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime.AddMinutes(10));
-        await AddTransactionAsync(station, "TAG", connectorId: 2,
-            startedAt: StartTime.AddMinutes(-7));
-
-        var result = await ExecuteMeterValuesAsync(MeterValuesPayload(
-            1,
-            -1,
-            Meter(StartTime, Sample("120"))));
-
-        Assert.Null(result.Error);
-        var sample = Assert.Single(await SamplesAsync(station.Id));
-        Assert.Equal(fitting.Id, sample.TransactionId);
-        var storedFitting = await _context.Set<KernelTransaction>().AsNoTracking()
-            .SingleAsync(t => t.Id == fitting.Id);
-        Assert.False(storedFitting.IdConfirmed);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(2)]
-    public async Task StoreMinusOneMeterValuesWithoutTransactionWhenNotExactlyOneFits(int candidateCount)
-    {
-        var station = await AddStationAsync();
-        for (var i = 0; i < candidateCount; i++)
-        {
-            await AddTransactionAsync(station, "TAG", connectorId: 1,
-                startedAt: StartTime.AddMinutes(-10 - i));
-        }
+        await AddTransactionAsync(station, "TAG", connectorId: 1, startedAt: StartTime.AddMinutes(-10));
 
         var result = await ExecuteMeterValuesAsync(MeterValuesPayload(
             1,
@@ -388,8 +352,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(result.Error);
         var sample = Assert.Single(await SamplesAsync(station.Id));
         Assert.Null(sample.TransactionId);
-        var transactions = await TransactionsAsync(station.Id);
-        Assert.All(transactions, transaction => Assert.False(transaction.IdConfirmed));
     }
 
     [Fact]
@@ -432,7 +394,7 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(MeasurementLocation.Inlet, sample.Location);
         Assert.Equal(MeasurementPhase.L1N, sample.Phase);
         Assert.Equal("V", sample.Unit);
-        Assert.True(_logger.Entries.Count(entry => entry.Level == LogLevel.Warning) >= 4);
+        Assert.True(_mapperLogger.Entries.Count(entry => entry.Level == LogLevel.Warning) >= 4);
     }
 
     [Fact]
@@ -452,6 +414,62 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(first.Error);
         Assert.Null(second.Error);
         Assert.Single(await SamplesAsync(station.Id));
+    }
+
+    [Fact]
+    public async Task KeepTheFirstReadingAndLogAWarningWhenARepeatedValueDiffers()
+    {
+        var station = await AddStationAsync();
+        var start = await ExecuteStartAsync(StartPayload(1, "TAG", 100m, StartTime));
+        var transactionId = ReadResponse<StartTransactionResponse>(start).TransactionId;
+        var reading = Meter(StartTime.AddMinutes(1), Sample("100"));
+
+        await ExecuteMeterValuesAsync(MeterValuesPayload(1, transactionId, reading), "message-1");
+        await ExecuteMeterValuesAsync(MeterValuesPayload(1, transactionId, reading), "message-2");
+        await ExecuteMeterValuesAsync(
+            MeterValuesPayload(1, transactionId, Meter(StartTime.AddMinutes(1), Sample("200"))),
+            "message-3");
+
+        var stored = Assert.Single(await SamplesAsync(station.Id));
+        Assert.Equal(100m, stored.Value);
+        Assert.Single(_sampleLogger.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task SkipDuplicateReadingsWithinTheSameMessage()
+    {
+        var station = await AddStationAsync();
+
+        var result = await ExecuteMeterValuesAsync(MeterValuesPayload(
+            1,
+            null,
+            Meter(StartTime, Sample("100"), Sample("200"), Sample("100"))));
+
+        Assert.Null(result.Error);
+        var stored = Assert.Single(await SamplesAsync(station.Id));
+        Assert.Equal(100m, stored.Value);
+        Assert.Single(_sampleLogger.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task TruncateStoredTimestampsToMicroseconds()
+    {
+        var station = await AddStationAsync();
+        var timestampWithSubMicrosecondTicks = StartTime.AddTicks(7);
+        var start = await ExecuteStartAsync(
+            StartPayload(1, "TAG", 100m, timestampWithSubMicrosecondTicks));
+        var transactionId = ReadResponse<StartTransactionResponse>(start).TransactionId;
+
+        await ExecuteMeterValuesAsync(MeterValuesPayload(
+            1,
+            transactionId,
+            Meter(timestampWithSubMicrosecondTicks, Sample("100"))));
+
+        var stored = Assert.Single(await TransactionsAsync(station.Id));
+        Assert.Equal(StartTime, stored.StartedAt);
+        var sample = Assert.Single(await SamplesAsync(station.Id));
+        Assert.Equal(StartTime, sample.Timestamp);
+        Assert.Equal(0, sample.Timestamp.Ticks % TimeSpan.TicksPerMicrosecond);
     }
 
     [Fact]
@@ -490,7 +508,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(TransactionStopReason.Remote, stored.StopReason);
         Assert.Equal("Remote", stored.RawStopReason);
         Assert.Equal("token1", stored.StopToken);
-        Assert.True(stored.IdConfirmed);
         var sample = Assert.Single(await SamplesAsync(station.Id));
         Assert.Equal(stored.Id, sample.TransactionId);
         _tokenService.Verify(s => s.ReleaseCentralToken(token), Times.Once);
@@ -521,7 +538,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Null(stored.RawStopReason);
         Assert.Null(stored.StopToken);
         Assert.Equal(50m, stored.EnergyWh);
-        Assert.True(stored.IdConfirmed);
         _tokenService.Verify(s => s.ReleaseCentralToken(It.IsAny<DbIdToken>()), Times.Never);
         Assert.False(token.Blocked);
         var ended = Assert.Single(_eventEmitter.Events,
@@ -647,7 +663,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal("Invalid", root.GetProperty("idTagInfo").GetProperty("status").GetString());
         var stored = Assert.Single(await TransactionsAsync(station.Id));
         Assert.True(stored.Number > 0);
-        Assert.Equal(OcppProtocols.Ocpp16, stored.Protocol);
         Assert.Null(stored.StartedAt);
         Assert.Null(stored.MeterStartWh);
         Assert.Null(stored.ConnectorId);
@@ -659,7 +674,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal("UNKNOWN", stored.StopToken);
         Assert.Equal(TransactionReviewReason.UnknownTransactionId, stored.ReviewReason);
         Assert.NotNull(stored.StopKey);
-        Assert.False(stored.IdConfirmed);
         var ended = Assert.Single(_eventEmitter.Events,
             e => e.EventType == WebhookEventTypes.TransactionEnded);
         var webhookPayload = Assert.IsType<TransactionLifecycleEvent>(ended.Payload);
@@ -676,83 +690,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(stored.Version, afterRetry.Version);
         Assert.Single(_eventEmitter.Events,
             e => e.EventType == WebhookEventTypes.TransactionEnded);
-    }
-
-    [Fact]
-    public async Task MergeMinusOneWhenTheIdTagMatchesExactlyOneCandidate()
-    {
-        var station = await AddStationAsync();
-        await AddTokenAsync(station, "TAG-A");
-        await AddTokenAsync(station, "TAG-B");
-        var candidate = await AddTransactionAsync(station, "TAG-A", connectorId: 1,
-            startedAt: StartTime.AddMinutes(-10), meterStart: 100m);
-        var other = await AddTransactionAsync(station, "TAG-B", connectorId: 2,
-            startedAt: StartTime.AddMinutes(-5), meterStart: 50m);
-
-        var result = await ExecuteStopAsync(StopPayload(
-            -1,
-            200m,
-            EndTime,
-            idTag: "tag-a",
-            reason: "EVDisconnected"));
-
-        Assert.Null(result.Error);
-        var root = ResponseSchemaAssertions.AssertMatches("StopTransactionResponse", result.Result!.Payload);
-        Assert.Equal("Accepted", root.GetProperty("idTagInfo").GetProperty("status").GetString());
-        var storedCandidate = await _context.Set<KernelTransaction>().AsNoTracking()
-            .SingleAsync(t => t.Id == candidate.Id);
-        Assert.Equal(EndTime, storedCandidate.EndedAt);
-        Assert.Equal(100m, storedCandidate.EnergyWh);
-        Assert.Equal("tag-a", storedCandidate.StopToken);
-        Assert.Equal(TransactionStopReason.EVDisconnected, storedCandidate.StopReason);
-        Assert.False(storedCandidate.IdConfirmed);
-        var storedOther = await _context.Set<KernelTransaction>().AsNoTracking()
-            .SingleAsync(t => t.Id == other.Id);
-        Assert.Null(storedOther.EndedAt);
-        var stationTransactions = await TransactionsAsync(station.Id);
-        Assert.Equal(2, stationTransactions.Count);
-        Assert.DoesNotContain(stationTransactions, t => t.ReviewReason == TransactionReviewReason.StopWithoutId);
-        var ended = Assert.Single(_eventEmitter.Events,
-            e => e.EventType == WebhookEventTypes.TransactionEnded);
-        Assert.Equal(
-            candidate.Number.ToString(),
-            Assert.IsType<TransactionLifecycleEvent>(ended.Payload).TransactionId);
-    }
-
-    [Fact]
-    public async Task ChangeNothingWhenAMergedMinusOneStopIsRepeated()
-    {
-        var station = await AddStationAsync();
-        await AddTransactionAsync(station, "TAG");
-        // Another open charge with the same card: the repeat must not end this one either.
-        await AddTransactionAsync(station, "TAG", connectorId: 2, meterStart: 900m);
-        var payload = StopPayload(-1, 200m, EndTime, idTag: "TAG");
-
-        await ExecuteStopAsync(payload, messageId: "message-1");
-        var before = await TransactionsAsync(station.Id);
-        var retry = await ExecuteStopAsync(payload, messageId: "message-2");
-
-        Assert.Null(retry.Error);
-        var after = await TransactionsAsync(station.Id);
-        Assert.Equal(2, after.Count);
-        Assert.Equal(before.Select(t => (t.EndedAt, t.Version)), after.Select(t => (t.EndedAt, t.Version)));
-        Assert.Single(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
-    }
-
-    [Fact]
-    public async Task MergeAMinusOneStopAfterMinusOneMeterValues()
-    {
-        var station = await AddStationAsync();
-        var transaction = await AddTransactionAsync(station, "TAG");
-
-        await ExecuteMeterValuesAsync(MeterValuesPayload(1, -1, Meter(StartTime.AddMinutes(5), Sample("120"))));
-        await ExecuteMeterValuesAsync(MeterValuesPayload(1, -1, Meter(StartTime.AddMinutes(10), Sample("140"))));
-        await ExecuteStopAsync(StopPayload(-1, 200m, EndTime, idTag: "TAG"));
-
-        var stored = Assert.Single(await TransactionsAsync(station.Id));
-        Assert.Equal(EndTime, stored.EndedAt);
-        Assert.Equal(100m, stored.EnergyWh);
-        Assert.All(await SamplesAsync(station.Id), sample => Assert.Equal(transaction.Id, sample.TransactionId));
     }
 
     [Fact]
@@ -785,19 +722,34 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(100m, Assert.Single(await TransactionsAsync(station.Id)).EnergyWh);
     }
 
-    [Theory]
-    [InlineData(TransactionReviewReason.SupersededByNewStart)]
-    [InlineData(TransactionReviewReason.PossibleMissedStop)]
-    public async Task ClearTheDoubtWhenTheRealStopArrives(TransactionReviewReason reason)
+    [Fact]
+    public async Task ClearTheDoubtWhenTheRealStopArrives()
     {
         var station = await AddStationAsync();
-        var transaction = await AddTransactionAsync(station, "TAG", reviewReason: reason);
+        var transaction = await AddTransactionAsync(station, "TAG",
+            reviewReason: TransactionReviewReason.SupersededByNewStart);
 
         await ExecuteStopAsync(StopPayload(transaction.Number, 200m, EndTime));
 
         var stored = Assert.Single(await TransactionsAsync(station.Id));
         Assert.Equal(EndTime, stored.EndedAt);
         Assert.Null(stored.ReviewReason);
+    }
+
+    [Fact]
+    public async Task StoreAStopForReviewWhenItPredatesItsTransaction()
+    {
+        var station = await AddStationAsync();
+        var transaction = await AddTransactionAsync(station, "TAG", startedAt: StartTime);
+
+        var payload = StopPayload(transaction.Number, 200m, StartTime.AddMinutes(-1));
+        await ExecuteStopAsync(payload, messageId: "message-1");
+        await ExecuteStopAsync(payload, messageId: "message-2");
+
+        var transactions = await TransactionsAsync(station.Id);
+        Assert.Equal(2, transactions.Count);
+        Assert.Null(Assert.Single(transactions, t => t.Id == transaction.Id).EndedAt);
+        Assert.Single(transactions, t => t.ReviewReason == TransactionReviewReason.UnknownTransactionId);
     }
 
     [Fact]
@@ -831,11 +783,69 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(ReadingContext.Other, sample.Context);
     }
 
+    [Fact]
+    public async Task EndTheOnlyOpenTransactionWithTheSameCardOnAMinusOneStop()
+    {
+        var station = await AddStationAsync();
+        var transaction = await AddTransactionAsync(station, "TAG", startedAt: StartTime, meterStart: 100m);
+        await AddTransactionAsync(station, "OTHER", connectorId: 2, startedAt: StartTime);
+        await AddTransactionAsync(station, "TAG", connectorId: 2, startedAt: StartTime,
+            reviewReason: TransactionReviewReason.SupersededByNewStart);
+        await AddTransactionAsync(station, "TAG", connectorId: 3, startedAt: EndTime.AddMinutes(1));
+
+        await ExecuteStopAsync(StopPayload(-1, 200m, EndTime, idTag: "tag"));
+
+        var transactions = await TransactionsAsync(station.Id);
+        Assert.Equal(4, transactions.Count);
+        var ended = Assert.Single(transactions, t => t.EndedAt is not null);
+        Assert.Equal(transaction.Id, ended.Id);
+        Assert.Equal(EndTime, ended.EndedAt);
+        Assert.Equal(100m, ended.EnergyWh);
+        Assert.Null(ended.ReviewReason);
+        var webhook = Assert.Single(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+        Assert.Equal(
+            transaction.Number.ToString(),
+            Assert.IsType<TransactionLifecycleEvent>(webhook.Payload).TransactionId);
+    }
+
+    [Fact]
+    public async Task ChangeNothingWhenAMatchedMinusOneStopIsResent()
+    {
+        var station = await AddStationAsync();
+        await AddTransactionAsync(station, "TAG");
+        var payload = StopPayload(-1, 200m, EndTime, idTag: "TAG");
+        await ExecuteStopAsync(payload, messageId: "message-1");
+        // Without the stop key, the resend would end this one.
+        await AddTransactionAsync(station, "TAG", connectorId: 2);
+        var before = await TransactionsAsync(station.Id);
+
+        await ExecuteStopAsync(payload, messageId: "message-2");
+
+        var after = await TransactionsAsync(station.Id);
+        Assert.Equal(
+            before.Select(t => (t.Id, t.EndedAt, t.Version)).ToHashSet(),
+            after.Select(t => (t.Id, t.EndedAt, t.Version)).ToHashSet());
+        Assert.Single(_eventEmitter.Events, e => e.EventType == WebhookEventTypes.TransactionEnded);
+    }
+
+    [Fact]
+    public async Task StoreAMinusOneStopForReviewWhenSeveralTransactionsHaveTheSameCard()
+    {
+        var station = await AddStationAsync();
+        await AddTransactionAsync(station, "TAG", connectorId: 1);
+        await AddTransactionAsync(station, "TAG", connectorId: 2);
+
+        await ExecuteStopAsync(StopPayload(-1, 200m, EndTime, idTag: "TAG"));
+
+        var transactions = await TransactionsAsync(station.Id);
+        Assert.Equal(2, transactions.Count(t => t.EndedAt is null && t.ReviewReason is null));
+        Assert.Single(transactions, t => t.ReviewReason == TransactionReviewReason.StopWithoutId);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("OTHER")]
-    public async Task StoreMinusOneWithoutTransactionAndFlagPossibleMissedStopWhenIdTagDoesNotMatch(
-        string? idTag)
+    public async Task StoreAMinusOneStopOnceForReviewAndLeaveTheOpenTransactionAlone(string? idTag)
     {
         var station = await AddStationAsync();
         var candidate = await AddTransactionAsync(station, "TAG-A", connectorId: 1,
@@ -857,7 +867,7 @@ public class TransactionActionsShould : IDisposable
         var transactions = await TransactionsAsync(station.Id);
         var storedCandidate = Assert.Single(transactions, t => t.Id == candidate.Id);
         Assert.Null(storedCandidate.EndedAt);
-        Assert.Equal(TransactionReviewReason.PossibleMissedStop, storedCandidate.ReviewReason);
+        Assert.Null(storedCandidate.ReviewReason);
         var unmatched = Assert.Single(transactions, t => t.Id != candidate.Id);
         Assert.Equal(TransactionReviewReason.StopWithoutId, unmatched.ReviewReason);
         Assert.Null(unmatched.StartedAt);
@@ -879,73 +889,6 @@ public class TransactionActionsShould : IDisposable
         Assert.Equal(2, (await TransactionsAsync(station.Id)).Count);
         Assert.Single(_eventEmitter.Events,
             e => e.EventType == WebhookEventTypes.TransactionEnded);
-    }
-
-    [Fact]
-    public async Task StoreMinusOneAsStopWithoutIdWhenSeveralCandidatesMatchTheIdTag()
-    {
-        var station = await AddStationAsync();
-        var first = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime.AddMinutes(-10), meterStart: 100m);
-        var second = await AddTransactionAsync(station, "TAG", connectorId: 2,
-            startedAt: StartTime.AddMinutes(-9), meterStart: 100m);
-
-        var result = await ExecuteStopAsync(StopPayload(-1, 200m, EndTime, idTag: "TAG"));
-
-        Assert.Null(result.Error);
-        var transactions = await TransactionsAsync(station.Id);
-        var unmatched = Assert.Single(transactions, t => t.ReviewReason == TransactionReviewReason.StopWithoutId);
-        Assert.Null(unmatched.StartedAt);
-        var storedFirst = Assert.Single(transactions, t => t.Id == first.Id);
-        var storedSecond = Assert.Single(transactions, t => t.Id == second.Id);
-        Assert.Null(storedFirst.EndedAt);
-        Assert.Null(storedSecond.EndedAt);
-        Assert.Null(storedFirst.ReviewReason);
-        Assert.Null(storedSecond.ReviewReason);
-    }
-
-    [Fact]
-    public async Task MergeMinusOneOnlyWithCandidatesFittingEveryRule()
-    {
-        var station = await AddStationAsync();
-        var otherStation = await AddStationAsync("station-2");
-        var valid = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 100m);
-        var wrongProtocol = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 100m, protocol: OcppProtocols.Ocpp201);
-        var confirmed = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 100m, idConfirmed: true);
-        var superseded = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 100m,
-            reviewReason: TransactionReviewReason.SupersededByNewStart);
-        var startedLate = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: EndTime.AddMinutes(1), meterStart: 100m);
-        var meterStartTooHigh = await AddTransactionAsync(station, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 300m);
-        var otherCharger = await AddTransactionAsync(otherStation, "TAG", connectorId: 1,
-            startedAt: StartTime, meterStart: 100m);
-
-        var result = await ExecuteStopAsync(StopPayload(-1, 200m, EndTime, idTag: "TAG"));
-
-        Assert.Null(result.Error);
-        var storedValid = await _context.Set<KernelTransaction>().AsNoTracking()
-            .SingleAsync(t => t.Id == valid.Id);
-        Assert.Equal(EndTime, storedValid.EndedAt);
-        Assert.Equal(100m, storedValid.EnergyWh);
-        foreach (var excludedId in new[]
-                 {
-                     wrongProtocol.Id, confirmed.Id, superseded.Id,
-                     startedLate.Id, meterStartTooHigh.Id, otherCharger.Id,
-                 })
-        {
-            var excluded = await _context.Set<KernelTransaction>().AsNoTracking()
-                .SingleAsync(t => t.Id == excludedId);
-            Assert.Null(excluded.EndedAt);
-        }
-        var stationTransactions = await TransactionsAsync(station.Id);
-        Assert.Equal(6, stationTransactions.Count);
-        Assert.DoesNotContain(stationTransactions,
-            t => t.ReviewReason == TransactionReviewReason.StopWithoutId);
     }
 
     [Theory]
@@ -1152,46 +1095,42 @@ public class TransactionActionsShould : IDisposable
         return entity;
     }
 
-    private async Task<KernelTransaction> AddTransactionAsync(
+    private async Task<Ocpp16Transaction> AddTransactionAsync(
         ChargingStation station,
         string presentedToken,
         int connectorId = 1,
         DateTime? startedAt = null,
         decimal meterStart = 100m,
-        string protocol = OcppProtocols.Ocpp16,
-        bool idConfirmed = false,
         TransactionReviewReason? reviewReason = null)
     {
-        var transaction = new KernelTransaction
+        var transaction = new Ocpp16Transaction
         {
             Id = Guid.NewGuid(),
             ChargingStationId = station.Id,
-            Protocol = protocol,
             StartKey = Guid.NewGuid().ToString(),
             ConnectorId = connectorId,
             PresentedToken = presentedToken,
             AuthorizationStatus = "Accepted",
             StartedAt = startedAt ?? StartTime,
             MeterStartWh = meterStart,
-            IdConfirmed = idConfirmed,
             ReviewReason = reviewReason,
             CreatedAt = startedAt ?? StartTime,
             Version = 1,
         };
-        _context.Set<KernelTransaction>().Add(transaction);
+        _context.Set<Ocpp16Transaction>().Add(transaction);
         await _context.SaveChangesAsync();
         return transaction;
     }
 
-    private async Task<List<KernelTransaction>> TransactionsAsync(Guid stationId) =>
-        await _context.Set<KernelTransaction>()
+    private async Task<List<Ocpp16Transaction>> TransactionsAsync(Guid stationId) =>
+        await _context.Set<Ocpp16Transaction>()
             .AsNoTracking()
             .Where(transaction => transaction.ChargingStationId == stationId)
             .OrderBy(transaction => transaction.Number)
             .ToListAsync();
 
-    private async Task<List<TransactionSample>> SamplesAsync(Guid stationId) =>
-        await _context.Set<TransactionSample>()
+    private async Task<List<Ocpp16TransactionSample>> SamplesAsync(Guid stationId) =>
+        await _context.Set<Ocpp16TransactionSample>()
             .AsNoTracking()
             .Where(sample => sample.ChargingStationId == stationId)
             .OrderBy(sample => sample.Timestamp)
@@ -1235,13 +1174,13 @@ public class TransactionActionsShould : IDisposable
     }
 
     private sealed class TestDbContext(DbContextOptions<MedinillaOcppDbContext> options)
-        : MedinillaOcppDbContext(options, [])
+        : MedinillaOcppDbContext(options, [new Ocpp16EntityModelContributor()])
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
             modelBuilder.Entity<AuthorizationDetails>().Ignore(details => details.AuthBlob);
-            modelBuilder.Entity<KernelTransaction>()
+            modelBuilder.Entity<Ocpp16Transaction>()
                 .Property(transaction => transaction.Number)
                 .HasValueGenerator<SequentialNumberGenerator>();
         }

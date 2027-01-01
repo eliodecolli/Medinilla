@@ -7,6 +7,7 @@ using Medinilla.Adapters.Grpc.Contracts.Query;
 using Medinilla.Adapters.Grpc.Contracts.Service;
 using Medinilla.Core.Abstractions.Events;
 using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
 using Medinilla.Simulator.Tests.Fixture;
 using Medinilla.Simulator.Tests.Framing;
 using Medinilla.Simulator.Tests.Ocpp16;
@@ -330,13 +331,13 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.False(endedEvent.HasReviewReason);
         Assert.Equal(endedAt, endedEvent.Timestamp.ToDateTime());
 
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(transactionId, stored.Number);
         Assert.Equal(StartTime, stored.StartedAt);
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(100m, stored.EnergyWh);
         Assert.Equal(TransactionStopReason.Local, stored.StopReason);
-        var samples = await _host.GetSamplesAsync(ChargerId);
+        var samples = await _host.GetOcpp16SamplesAsync(ChargerId);
         Assert.Equal(2, samples.Count);
         Assert.All(samples, sample => Assert.Equal(stored.Id, sample.TransactionId));
     }
@@ -385,7 +386,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.True(endedEvent.HasConsumptionWh);
         Assert.Equal(100d, endedEvent.ConsumptionWh);
 
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(StartTime, stored.StartedAt);
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(TransactionStopReason.PowerLoss, stored.StopReason);
@@ -421,7 +422,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         var webhooks = _host.Webhooks.Events.Select(captured => captured.Event).ToList();
         Assert.Single(webhooks, webhook => webhook.EventType == WebhookEventTypes.TransactionStarted);
         Assert.Single(webhooks, webhook => webhook.EventType == WebhookEventTypes.TransactionEnded);
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(transactionId, stored.Number);
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Null(stored.ReviewReason);
@@ -440,7 +441,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         var transactionId = startPayload.GetProperty("transactionId").GetInt32();
         Assert.True(transactionId > 0);
 
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal("Invalid", stored.AuthorizationStatus);
         Assert.Equal("NOT-A-TAG", stored.PresentedToken);
         Assert.Equal(StartTime, stored.StartedAt);
@@ -459,13 +460,13 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
             transactionId.ToString());
         Assert.True(endedEvent.HasConsumptionWh);
         Assert.Equal(50d, endedEvent.ConsumptionWh);
-        stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(50m, stored.EnergyWh);
     }
 
     [Fact]
-    public async Task MergeAStopWithMinusOneWhenTheIdTagMatches()
+    public async Task EndTheTransactionOnAMinusOneStopWithTheSameCard()
     {
         await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         await charger.BootAsync();
@@ -478,12 +479,11 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
 
         Assert.Equal(3, stop[0].GetInt32());
         Assert.Equal("Accepted", stop[2].GetProperty("idTagInfo").GetProperty("status").GetString());
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(transactionId, stored.Number);
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(100m, stored.EnergyWh);
         Assert.Equal("deadbeef", stored.StopToken);
-        Assert.False(stored.IdConfirmed);
         Assert.Null(stored.ReviewReason);
         var endedEvent = await WaitForLifecycleEventAsync(
             WebhookEventTypes.TransactionEnded,
@@ -493,7 +493,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
     }
 
     [Fact]
-    public async Task StoreAMinusOneStopWithoutIdTagAsUnmatched()
+    public async Task StoreAMinusOneStopWithoutACardForReview()
     {
         await using var charger = await Ocpp16Charger.ConnectAsync(_host, ChargerId, Password);
         await charger.BootAsync();
@@ -506,11 +506,11 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
 
         Assert.Equal(3, stop[0].GetInt32());
         Assert.Equal("{}", stop[2].GetRawText());
-        var transactions = await _host.GetTransactionsAsync(ChargerId);
+        var transactions = await _host.GetOcpp16TransactionsAsync(ChargerId);
         Assert.Equal(2, transactions.Count);
         var candidate = Assert.Single(transactions, transaction => transaction.Number == transactionId);
         Assert.Null(candidate.EndedAt);
-        Assert.Equal(TransactionReviewReason.PossibleMissedStop, candidate.ReviewReason);
+        Assert.Null(candidate.ReviewReason);
         var unmatched = Assert.Single(transactions, transaction => transaction.Number != transactionId);
         Assert.Null(unmatched.StartedAt);
         Assert.Equal(endedAt, unmatched.EndedAt);
@@ -544,10 +544,10 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(3, minusOne[0].GetInt32());
         Assert.Equal("{}", minusOne[2].GetRawText());
 
-        var samples = await _host.GetSamplesAsync(ChargerId);
+        var samples = await _host.GetOcpp16SamplesAsync(ChargerId);
         Assert.Equal(2, samples.Count);
         Assert.All(samples, sample => Assert.Null(sample.TransactionId));
-        Assert.Empty(await _host.GetTransactionsAsync(ChargerId));
+        Assert.Empty(await _host.GetOcpp16TransactionsAsync(ChargerId));
     }
 
     [Fact]
@@ -583,11 +583,11 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(ChargerId, startedEvent.ChargerId);
         Assert.Equal(150d, endedEvent.ConsumptionWh);
 
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(transactionId, stored.Number);
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(150m, stored.EnergyWh);
-        var sample = Assert.Single(await _host.GetSamplesAsync(ChargerId));
+        var sample = Assert.Single(await _host.GetOcpp16SamplesAsync(ChargerId));
         Assert.Equal(stored.Id, sample.TransactionId);
         Assert.Equal(180m, sample.Value);
     }
@@ -642,7 +642,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
         Assert.Equal(3, stop[0].GetInt32());
         Assert.Equal("Accepted", stop[2].GetProperty("idTagInfo").GetProperty("status").GetString());
 
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(transactionId, stored.Number);
         Assert.Equal(token, stored.PresentedToken);
         Assert.NotNull(stored.IdTokenId);
@@ -692,7 +692,7 @@ public class Ocpp16SimulatorShould : IAsyncLifetime
             reason: "Remote");
         Assert.Equal(3, stop[0].GetInt32());
 
-        var stored = Assert.Single(await _host.GetTransactionsAsync(ChargerId));
+        var stored = Assert.Single(await _host.GetOcpp16TransactionsAsync(ChargerId));
         Assert.Equal(endedAt, stored.EndedAt);
         Assert.Equal(120m, stored.EnergyWh);
         Assert.Equal(TransactionStopReason.Remote, stored.StopReason);

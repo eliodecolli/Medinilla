@@ -84,50 +84,6 @@ public class MedinillaOcppDbContext(
             .WithMany(c => c.AuthorizationUsers)
             .HasForeignKey(c => c.ChargingStationId);
 
-        modelBuilder.Entity<Transaction>().ToTable("core_transactions");
-        modelBuilder.Entity<Transaction>().Property(t => t.Number)
-            .ValueGeneratedOnAdd()
-            .UseIdentityByDefaultColumn();
-        modelBuilder.Entity<Transaction>().HasIndex(t => t.Number).IsUnique();
-        modelBuilder.Entity<Transaction>().HasIndex(t => new { t.ChargingStationId, t.WireId }).IsUnique();
-        modelBuilder.Entity<Transaction>().HasIndex(t => new { t.ChargingStationId, t.StartKey }).IsUnique();
-        modelBuilder.Entity<Transaction>().HasIndex(t => new { t.ChargingStationId, t.StopKey }).IsUnique();
-        modelBuilder.Entity<Transaction>().Property(t => t.StopReason).HasConversion<string>();
-        modelBuilder.Entity<Transaction>().Property(t => t.ReviewReason).HasConversion<string>();
-        modelBuilder.Entity<Transaction>().Property(t => t.Version).IsConcurrencyToken();
-        modelBuilder.Entity<Transaction>().HasOne(t => t.ChargingStation)
-            .WithMany()
-            .HasForeignKey(t => t.ChargingStationId);
-        modelBuilder.Entity<Transaction>().HasOne(t => t.IdToken)
-            .WithMany()
-            .HasForeignKey(t => t.IdTokenId)
-            .OnDelete(DeleteBehavior.SetNull);
-
-        modelBuilder.Entity<TransactionSample>().ToTable("core_transaction_samples");
-        modelBuilder.Entity<TransactionSample>().HasIndex(s => new
-        {
-            s.ChargingStationId,
-            s.TransactionId,
-            s.EvseId,
-            s.ConnectorId,
-            s.Timestamp,
-            s.Measurand,
-            s.Location,
-            s.Context,
-            s.Phase,
-        }).IsUnique().AreNullsDistinct(false);
-        modelBuilder.Entity<TransactionSample>().Property(s => s.Measurand).HasConversion<string>();
-        modelBuilder.Entity<TransactionSample>().Property(s => s.Location).HasConversion<string>();
-        modelBuilder.Entity<TransactionSample>().Property(s => s.Context).HasConversion<string>();
-        modelBuilder.Entity<TransactionSample>().Property(s => s.Phase).HasConversion<string>();
-        modelBuilder.Entity<TransactionSample>().HasOne(s => s.ChargingStation)
-            .WithMany()
-            .HasForeignKey(s => s.ChargingStationId);
-        modelBuilder.Entity<TransactionSample>().HasOne(s => s.Transaction)
-            .WithMany(t => t.Samples)
-            .HasForeignKey(s => s.TransactionId)
-            .OnDelete(DeleteBehavior.SetNull);
-
         modelBuilder.Entity<CommandExecution>().ToTable("core_command_executions");
         modelBuilder.Entity<CommandExecution>().HasIndex(ce => ce.MessageId);
 

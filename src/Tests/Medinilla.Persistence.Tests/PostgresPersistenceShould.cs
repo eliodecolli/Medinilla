@@ -224,28 +224,10 @@ public class PostgresPersistenceShould : IAsyncLifetime
     {
         if (_database is null) return;
 
+        await SeedStationAsync();
+
         await using (var setup = _database.CreateContext())
         {
-            var account = new Account { Id = Guid.NewGuid(), Name = "Test account" };
-            account.Settings = new AccountSettings
-            {
-                AccountId = account.Id,
-                Account = account,
-                AllowedMeasurands = string.Empty,
-            };
-            setup.Add(account);
-            setup.Add(new ChargingStation
-            {
-                Id = Guid.NewGuid(),
-                AccountId = account.Id,
-                Account = account,
-                ClientIdentifier = "station-1",
-                Model = "Model",
-                Vendor = "Vendor",
-                CreatedAt = DateTime.UtcNow,
-            });
-            await setup.SaveChangesAsync();
-
             await CreateTransactionService(setup).IngestEvent(
                 "station-1",
                 CreateTransactionEvent(TransactionEventEnum.Started, 0));
@@ -268,6 +250,32 @@ public class PostgresPersistenceShould : IAsyncLifetime
         await using var verify = _database.CreateContext();
         Assert.Equal(1, await verify.Set<TransactionEvent>().CountAsync(
             stored => stored.TransactionId == "tx-1" && stored.SeqNo == 1));
+    }
+
+    [Fact]
+    public async Task RecordBothTimesAndConsumptionWhen201StartedAndEndedArriveInParallel()
+    {
+        if (_database is null) return;
+        await SeedStationAsync();
+
+        var started = CreateTransactionEvent(TransactionEventEnum.Started, 0);
+        started.MeterValue = [CreateMeter(started.Timestamp, 100m, ReadingContextEnum.TransactionBegin)];
+        var ended = CreateTransactionEvent(TransactionEventEnum.Ended, 1);
+        ended.MeterValue = [CreateMeter(ended.Timestamp, 150m, ReadingContextEnum.TransactionEnd)];
+        var barrier = new SaveChangesBarrier(2);
+        await using var firstContext = _database.CreateContext(barrier);
+        await using var secondContext = _database.CreateContext(barrier);
+
+        await Task.WhenAll(
+            CreateTransactionService(firstContext).IngestEvent("station-1", started),
+            CreateTransactionService(secondContext).IngestEvent("station-1", ended));
+
+        await using var verify = _database.CreateContext();
+        var snapshot = await verify.Set<TransactionSnapshot>().AsNoTracking().SingleAsync();
+        Assert.Equal(started.Timestamp, snapshot.StartedAt);
+        Assert.Equal(ended.Timestamp, snapshot.EndedAt);
+        Assert.Equal(50m, snapshot.Consumption);
+        Assert.Equal(2, await verify.Set<TransactionEvent>().CountAsync());
     }
 
     private static ChargerProvisioningService CreateProvisioningService(
@@ -293,7 +301,6 @@ public class PostgresPersistenceShould : IAsyncLifetime
         new ConsumptionService(),
         new NoOpEventEmitter(),
         new TransactionLifecycleEventMapper(),
-        new TransactionRecorder(context, NullLogger<TransactionRecorder>.Instance),
         new ConflictRetry(context));
 
     private static TransactionEventRequest CreateTransactionEvent(
@@ -306,6 +313,36 @@ public class PostgresPersistenceShould : IAsyncLifetime
         SeqNo = seqNo,
         TransactionInfo = new Transaction { TransactionId = "tx-1" },
     };
+
+    private static MeterValue CreateMeter(DateTime timestamp, decimal value, ReadingContextEnum context) => new()
+    {
+        Timestamp = timestamp,
+        SampledValue = [new SampledValue { Value = value, Context = context }],
+    };
+
+    private async Task SeedStationAsync()
+    {
+        await using var setup = _database!.CreateContext();
+        var account = new Account { Id = Guid.NewGuid(), Name = "Test account" };
+        account.Settings = new AccountSettings
+        {
+            AccountId = account.Id,
+            Account = account,
+            AllowedMeasurands = string.Empty,
+        };
+        setup.Add(account);
+        setup.Add(new ChargingStation
+        {
+            Id = Guid.NewGuid(),
+            AccountId = account.Id,
+            Account = account,
+            ClientIdentifier = "station-1",
+            Model = "Model",
+            Vendor = "Vendor",
+            CreatedAt = DateTime.UtcNow,
+        });
+        await setup.SaveChangesAsync();
+    }
 
     private static async Task<PasswordChangeOutcome> CapturePasswordChangeAsync(
         ChargerProvisioningService service,

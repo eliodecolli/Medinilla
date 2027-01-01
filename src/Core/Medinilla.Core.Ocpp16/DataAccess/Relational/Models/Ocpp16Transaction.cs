@@ -1,25 +1,20 @@
-using Medinilla.Core.DataAccess.Relational.Enums;
+using Medinilla.Core.DataAccess.Relational.Models;
 using Medinilla.Core.DataAccess.Relational.Models.Authorization;
+using Medinilla.Core.Ocpp16.DataAccess.Relational.Enums;
 
-namespace Medinilla.Core.DataAccess.Relational.Models;
+namespace Medinilla.Core.Ocpp16.DataAccess.Relational.Models;
 
-public class Transaction
+public class Ocpp16Transaction
 {
     public Guid Id { get; set; }
 
     public Guid ChargingStationId { get; set; }
 
-    public string Protocol { get; set; } = string.Empty;
-
     public int Number { get; set; }
-
-    public string? WireId { get; set; }
 
     public string? StartKey { get; set; }
 
     public string? StopKey { get; set; }
-
-    public int? EvseId { get; set; }
 
     public int? ConnectorId { get; set; }
 
@@ -47,8 +42,6 @@ public class Transaction
 
     public TransactionReviewReason? ReviewReason { get; set; }
 
-    public bool IdConfirmed { get; set; }
-
     public DateTime CreatedAt { get; set; }
 
     public int Version { get; set; }
@@ -57,5 +50,5 @@ public class Transaction
 
     public virtual IdToken? IdToken { get; set; }
 
-    public virtual ICollection<TransactionSample> Samples { get; set; } = new List<TransactionSample>();
+    public virtual ICollection<Ocpp16TransactionSample> Samples { get; set; } = new List<Ocpp16TransactionSample>();
 }
